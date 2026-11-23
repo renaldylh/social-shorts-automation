@@ -1,0 +1,429 @@
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from app.ai import get_ai_config  # noqa: E402
+from app.prompts import fallback_script  # noqa: E402
+from app.queue import slugify  # noqa: E402
+from app.storyboard import captions_for_platform, generate_prompt_markdown, make_scenes  # noqa: E402
+from app.subtitles import extract_word_timestamps, make_karaoke_ass, phrase_timings, split_phrases  # noqa: E402
+from app.video import find_font  # noqa: E402
+from app.voice import split_text  # noqa: E402
+from app.radar import get_curated_knowledge_bank, get_random_viral_idea  # noqa: E402
+from app.quiz import is_quiz_topic, build_quiz_script  # noqa: E402
+from app.infographics import detect_statistics  # noqa: E402
+from app.audio_assets import ensure_audio_assets, detect_contextual_sfx  # noqa: E402
+from app.splitscreen import ASSETS_SPLIT_DIR  # noqa: E402
+from app.mascot import ensure_mascot_sprites  # noqa: E402
+from app.multilang import translate_script_content, get_voice_for_language  # noqa: E402
+from app.uploader import prepare_upload_manifest  # noqa: E402
+
+
+def test_captions():
+    draft = {"title": "Kenapa X?", "script_data": {"hook": "Kenapa X?", "closing": "Selesai.", "facts": ["fakta 1"]}}
+    assert captions_for_platform(draft, "instagram")
+    assert len(captions_for_platform(draft, "x")) <= 280
+    assert captions_for_platform(draft, "tiktok")
+    assert captions_for_platform(draft, "youtube")
+
+
+def test_prompts_and_scenes():
+    fb = fallback_script("Kenapa air kloset sengaja disisain?", "Kenapa air kloset sengaja disisain?")
+    assert "hook" in fb
+    assert "script" in fb
+    assert len(fb["facts"]) >= 1
+
+    draft = {
+        "id": "test-slug",
+        "title": "Kenapa air kloset sengaja disisain?",
+        "topic": "air kloset",
+        "animation_style": 1,
+        "script_data": fb,
+    }
+    scenes = make_scenes(draft, style=1)
+    assert len(scenes) == 4
+    assert scenes[0]["scene"] == 1
+    assert "visual_prompt" in scenes[0]
+
+    draft["scenes"] = scenes
+    md = generate_prompt_markdown(draft)
+    assert "PANDUAN PROMPT VIDEO AI" in md
+    assert "SCENE 1" in md
+
+
+def test_subtitles():
+    text = "Halo ini tes subtitle pendek. Apakah ini bisa berjalan dengan lancar dan baik?"
+    phrases = split_phrases(text)
+    assert len(phrases) >= 1
+    assert all(len(p) <= 45 for p in phrases)
+
+    timings = phrase_timings(phrases, 10.0)
+    assert len(timings) == len(phrases)
+    assert timings[0][0] < timings[0][1]
+
+
+def test_karaoke_ass():
+    script = "Kenapa AC tidak dingin? Ternyata ini penyebab utamanya!"
+    words = extract_word_timestamps(None, script_text=script, total_seconds=5.0)
+    assert len(words) > 0
+    assert words[0]["word"] == "Kenapa"
+    assert words[0]["start"] < words[0]["end"]
+
+    test_ass_file = ROOT / "data" / "test_karaoke_smoke.ass"
+    try:
+        make_karaoke_ass(words, test_ass_file)
+        assert test_ass_file.exists()
+        content = test_ass_file.read_text(encoding="utf-8")
+        assert "[Script Info]" in content
+        assert "Style: Hormozi" in content
+        assert "Dialogue:" in content
+        assert "\\c&H0000FFFF&" in content
+        assert "\\fscx115\\fscy115" in content
+    finally:
+        test_ass_file.unlink(missing_ok=True)
+
+
+def test_voice_split():
+    long_text = "Kalimat pertama. " * 30
+    chunks = split_text(long_text, max_chars=200)
+    assert len(chunks) > 1
+    assert all(len(c) <= 200 for c in chunks)
+
+
+def test_find_font():
+    font = find_font()
+    assert Path(font).exists()
+
+
+def test_ai_config_and_slugify():
+    base_url, model, _key = get_ai_config()
+    assert base_url
+    assert model
+    assert slugify("Kenapa Air Kloset Sengaja Disisain?") == "kenapa-air-kloset-sengaja-disisain"
+
+
+def test_radar_and_quiz():
+    ideas = get_curated_knowledge_bank()
+    assert len(ideas) >= 10
+    random_idea = get_random_viral_idea()
+    assert "title" in random_idea
+
+    assert is_quiz_topic("Kuis 3 detik: Manakah yang lebih cepat?")
+    assert not is_quiz_topic("Tutorial memasak telur dadar")
+
+    quiz_script = build_quiz_script("Pilihan mana?", "A", "B", "A", "Karena A lebih akurat")
+    assert "hook" in quiz_script
+    assert len(quiz_script["facts"]) == 3
+
+
+def test_infographics_and_sfx():
+    stats = detect_statistics("Sebanyak 98.4% orang tidak tahu kalau suhu mobil bisa 60 derajat!")
+    assert "98.4%" in stats
+    assert any("60 derajat" in s for s in stats)
+
+    words = [
+        {"word": "uang", "start": 1.2, "end": 1.5},
+        {"word": "salah", "start": 3.0, "end": 3.4},
+        {"word": "rahasia", "start": 5.0, "end": 5.5},
+    ]
+    sfx_events = detect_contextual_sfx(words)
+    assert len(sfx_events) == 3
+    assert sfx_events[0][1] == "kaching"
+    assert sfx_events[1][1] == "buzzer"
+    assert sfx_events[2][1] == "ding"
+
+    assets = ensure_audio_assets()
+    assert "bgm" in assets
+    assert "whoosh" in assets
+    assert "ding" in assets
+    assert "kaching" in assets
+    assert "buzzer" in assets
+    assert "tick" in assets
+
+
+def test_new_pro_features():
+    # 1. Test mascot sprites
+    closed_p, open_p = ensure_mascot_sprites()
+    assert closed_p.exists()
+    assert open_p.exists()
+
+    # 2. Test multilang voices
+    assert get_voice_for_language("en") == "en-US-ChristopherNeural"
+    assert get_voice_for_language("es") == "es-ES-AlvaroNeural"
+    assert get_voice_for_language("id") == "id-ID-ArdiNeural"
+    trans = translate_script_content("Kuis 3 detik!", target_lang="en")
+    assert len(trans) > 0
+
+    # 3. Test Hermes, GLM-4, and Qwen in DEFAULT_PROVIDERS
+    from app.ai import DEFAULT_PROVIDERS
+    assert "hermes" in DEFAULT_PROVIDERS
+    assert "hermes3" in DEFAULT_PROVIDERS["hermes-ollama"]["model"]
+    assert "huggingface" in DEFAULT_PROVIDERS
+    assert "glm-4" in DEFAULT_PROVIDERS
+    assert "qwen-2.5" in DEFAULT_PROVIDERS
+    assert "deepseek-r1" in DEFAULT_PROVIDERS
+
+    # Test B-roll contextual keyword extraction
+    from app.broll import extract_keywords_from_scene
+    kw = extract_keywords_from_scene({"visual_prompt": "Vertical short video showing human brain neuroscience macro"})
+    assert "brain" in kw or "neuroscience" in kw or len(kw) > 0
+
+    # 4. Test Telegram agent initialization without crashing
+    from app.telegram_bot import TelegramShortsAgent
+    agent = TelegramShortsAgent(token="dummy_token_test")
+    kb = agent.get_main_keyboard()
+    assert "inline_keyboard" in kb
+    assert len(kb["inline_keyboard"]) >= 2
+
+    # 5. Test Wikipedia Radar Scraper
+    from app.radar import fetch_wikipedia_did_you_know
+    wiki_facts = fetch_wikipedia_did_you_know(limit=3)
+    assert len(wiki_facts) > 0
+    assert "title" in wiki_facts[0]
+
+    # 6. Test Affiliate & Thread Generator
+    from app.uploader import generate_affiliate_and_thread_assets, schedule_weekly_batch
+    test_dir = ROOT / "data" / "output" / "test_smoke_pkg"
+    test_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        pinned, thread = generate_affiliate_and_thread_assets(
+            test_dir, "Kenapa Kloset Disisain Air?",
+            {"hook": "Kenapa air kloset?", "facts": ["Fakta A", "Fakta B"], "twist": "Twist C", "closing": "Closing D"}
+        )
+        assert pinned.exists()
+        assert "REKOMENDASI PRODUK" in pinned.read_text(encoding="utf-8")
+        assert thread.exists()
+        assert "THREAD FAKTA" in thread.read_text(encoding="utf-8")
+
+        # 7. Test Seamless Infinite Loop in fallback
+        fb = fallback_script("Kenapa kloset tidak habis?", "Kenapa kloset?")
+        assert "..." in fb["closing"] or "alasan" in fb["closing"].lower() or "rahasia" in fb["closing"].lower()
+
+        # 8. Test Carousel Slide Generation
+        from app.carousel import generate_carousel_slides
+        slides = generate_carousel_slides(
+            test_dir / "carousel",
+            "Kenapa Kloset Disisain Air?",
+            {"hook": "Kenapa kloset ada airnya?", "facts": ["Mencegah bau got", "Menahan gas metana"], "twist": "Ditemukan abad 18", "closing": "Jangan dikuras!"}
+        )
+        assert len(slides) == 6
+        assert all(s.exists() for s in slides)
+
+        # 9. Test Analytics & Sequel Generation
+        from app.analytics import record_production_event, get_analytics_summary, generate_sequel_topic, format_daily_dispatch_report
+        record_production_event("test_smoke_slug", "Kenapa Kloset Disisain Air?", category="sains", languages=["id", "en"])
+        summary = get_analytics_summary()
+        assert summary["total_productions"] >= 1
+        sequel = generate_sequel_topic("Kenapa Kloset Disisain Air?")
+        title = sequel.get("sequel_title", str(sequel)) if isinstance(sequel, dict) else str(sequel)
+        assert "Part 2" in title or "Bagian 2" in title or len(title) > 10
+        report = format_daily_dispatch_report()
+        assert "LAPORAN HARIAN" in report
+
+        # 10. Test Web UI Endpoints with Test Client
+        from app.web_ui import app as flask_app
+        client = flask_app.test_client()
+        res_ana = client.get("/api/analytics")
+        assert res_ana.status_code == 200
+        assert "total_productions" in res_ana.get_json()
+
+        res_seq = client.post("/api/sequel", json={"topic": "Kenapa Kucing Takut Air?"})
+        assert res_seq.status_code == 200
+        assert "sequel" in res_seq.get_json()
+
+        # 11. Test Remotion Three.js Engine Style 5
+        from app.remotion_bridge import is_remotion_available
+        from app.video import ANIMATION_STYLES, visual_prompt_for_style
+        assert is_remotion_available()
+        assert 5 in ANIMATION_STYLES
+        assert "3D Toon Remotion" in ANIMATION_STYLES[5]["name"]
+        vp = visual_prompt_for_style(5, "London Bridge", "Soldiers marching")
+        assert "Three.js" in vp
+
+        # 12. Test faster-whisper transcriber module
+        from app.whisper_transcriber import transcribe_audio_with_whisper
+        assert transcribe_audio_with_whisper(Path("nonexistent_test.wav")) == []
+
+        # 13. Test yt-dlp B-roll module
+        import yt_dlp
+        assert yt_dlp is not None
+        from app.broll_downloader import download_broll_clip
+        assert callable(download_broll_clip)
+
+    finally:
+        import json
+        import shutil
+        shutil.rmtree(test_dir, ignore_errors=True)
+        try:
+            from app.analytics import ANALYTICS_FILE
+            if ANALYTICS_FILE.exists():
+                hist = json.loads(ANALYTICS_FILE.read_text(encoding="utf-8"))
+                cleaned = [h for h in hist if h.get("id") != "test_smoke_slug"]
+                if len(cleaned) != len(hist):
+                    ANALYTICS_FILE.write_text(json.dumps(cleaned, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def test_explainer_upgrade_features():
+    import os
+    from app.ai import AIProviderError, _clean_json_response, generate_script
+    from app.explainer_director import build_explainer_props
+    from app.prompts import VALID_ILLUSTRATIONS, VALID_LAYOUTS, VALID_THEMES, fallback_script
+    from app.storyboard import _get_contextual_settings
+    from app.subtitles import group_words_into_captions
+    from app.video import ANIMATION_STYLES
+
+    # 1. Style 6 terdaftar
+    assert 6 in ANIMATION_STYLES
+    assert "Motion Graphics 2D" in ANIMATION_STYLES[6]["name"]
+
+    # 2. _clean_json_response membuang blok <think>...</think>
+    raw = '<think>Sedang berpikir panjang...</think>\n```json\n{"hook":"Halo","script":"Tes naskah."}\n```'
+    assert _clean_json_response(raw) == '{"hook":"Halo","script":"Tes naskah."}'
+
+    # 3. Storyboard kucing tidak salah masuk ke kloset/pipa
+    cat_settings = _get_contextual_settings("Kenapa kucing takut air?")
+    joined_cat = " ".join(s[0] + " " + s[1] for s in cat_settings).lower()
+    assert "toilet" not in joined_cat and "septic" not in joined_cat
+    assert "cat" in joined_cat
+
+    # 4. Strict AI mode melempar AIProviderError jika semua provider gagal/kosong
+    old_env = {k: os.environ.get(k) for k in ["AI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN", "AI_PROVIDER", "AI_BASE_URL"]}
+    try:
+        for k in ["AI_API_KEY", "GROQ_API_KEY", "GEMINI_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN"]:
+            os.environ[k] = ""
+        os.environ["AI_PROVIDER"] = "groq"
+        os.environ["AI_BASE_URL"] = "https://api.groq.com/openai/v1"
+        raised = False
+        try:
+            generate_script("Kenapa langit biru?", "Kenapa langit biru?", strict=True)
+        except AIProviderError as exc:
+            raised = True
+            assert "GROQ_API_KEY" in str(exc) or "GEMINI_API_KEY" in str(exc)
+        assert raised
+    finally:
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    # 5. Explainer director: penyelarasan beat kontinu & custom script tanpa beats
+    fb = fallback_script("Kenapa otak bisa lupa apa yang mau diambil saat lewat pintu?", "Doorway Effect")
+    assert fb["theme"] in VALID_THEMES
+    assert len(fb["beats"]) >= 8
+    words = fb["script"].split()
+    t = 0.1
+    word_timings = []
+    for w in words:
+        word_timings.append({"word": w, "start": round(t, 3), "end": round(t + 0.28, 3)})
+        t += 0.30
+    props = build_explainer_props({"title": "Doorway", "topic": "otak lupa pintu", "script_data": fb}, word_timings, t + 0.2)
+    assert props["width"] == 1080 and props["height"] == 1920 and props["fps"] == 30
+    assert props["beats"][0]["startSec"] == 0.0
+    assert abs(props["beats"][-1]["endSec"] - props["durationSec"]) < 0.01
+    for i, b in enumerate(props["beats"]):
+        assert b["layout"] in VALID_LAYOUTS
+        assert b["illustration"] in VALID_ILLUSTRATIONS
+        if i > 0:
+            assert b["startSec"] == props["beats"][i - 1]["endSec"]
+
+    custom_props = build_explainer_props(
+        {"title": "Tes", "topic": "baterai hp", "script_data": {"script": "Kenapa baterai cepat habis? Karena layar menyala terang 90% sepanjang hari. Solusinya redupkan layar sekarang."}},
+        [
+            {"word": w, "start": i * 0.35, "end": i * 0.35 + 0.3}
+            for i, w in enumerate("Kenapa baterai cepat habis? Karena layar menyala terang 90% sepanjang hari. Solusinya redupkan layar sekarang.".split())
+        ],
+        6.5,
+    )
+    assert len(custom_props["beats"]) >= 3
+
+    # 6. Group kinetic captions 2-3 kata
+    bursts = group_words_into_captions(word_timings[:10], max_chars=20, max_words=3)
+    assert len(bursts) >= 3
+    assert all(1 <= len(b["words"]) <= 3 for b in bursts)
+
+    # 7. World / Country story demo & scene_setting choreography
+    from app.prompts import VALID_SCENE_SETTINGS
+    jp_script = fallback_script("Kenapa Jepang hampir tidak punya tempat sampah?", "Jepang Bersih")
+    assert jp_script["theme"] == "world_atlas"
+    assert len(jp_script["beats"]) >= 8
+    assert any(b.get("layout") in ("world_spotlight", "story_panel") for b in jp_script["beats"])
+    assert all(b.get("scene_setting") in VALID_SCENE_SETTINGS for b in jp_script["beats"])
+    jp_words = [
+        {"word": w, "start": round(i * 0.28 + 0.1, 3), "end": round(i * 0.28 + 0.34, 3)}
+        for i, w in enumerate(jp_script["script"].split())
+    ]
+    jp_props = build_explainer_props(
+        {"title": "Jepang Bersih", "topic": "Kenapa Jepang hampir tidak punya tempat sampah?", "script_data": jp_script},
+        jp_words,
+        jp_words[-1]["end"] + 0.3,
+    )
+    assert all(b.get("sceneSetting") in VALID_SCENE_SETTINGS for b in jp_props["beats"])
+
+    # 8. Natural sentence-level prosody variation & human voice presets in app.voice
+    from app.voice import HUMAN_VOICE_PRESETS, _classify_sentence_prosody
+    assert "emma" in HUMAN_VOICE_PRESETS and "ava" in HUMAN_VOICE_PRESETS and "thalita" in HUMAN_VOICE_PRESETS
+    q_prosody = _classify_sentence_prosody("Kok bisa bersih banget ya?", 0, 5, base_rate_pct=3)
+    e_prosody = _classify_sentence_prosody("Ternyata ada alasannya!", 1, 5, base_rate_pct=3)
+    s_prosody = _classify_sentence_prosody("Warga membawa kantong sendiri.", 2, 5, base_rate_pct=3)
+    assert len({q_prosody, e_prosody, s_prosody}) == 3
+    assert q_prosody[1] != s_prosody[1] and e_prosody[0] != s_prosody[0]
+
+    # 9. Smart hashtags, A/B titles, monetization publishers, deep video audit & Telegram Studio Center
+    from app.storyboard import _smart_hashtags, generate_ab_titles
+    from app.publishers import get_monetization_platforms_status, publish_video_package
+    from app.analytics import analyze_video_package, format_video_audit_html
+    from app.telegram_bot import TelegramShortsAgent
+
+    jp_tags = _smart_hashtags("Kenapa Jepang bersih?", "Fakta Jepang")
+    assert "#jepang" in jp_tags and "#shorts" in jp_tags
+    ab_titles = generate_ab_titles({"title": "Kenapa Jepang Bersih?", "topic": "Jepang bersih", "script_data": {"hook": "Kok nggak ada tong sampah?"}})
+    assert len(ab_titles) == 3 and all(len(t) <= 95 for t in ab_titles)
+
+    plat_rows = get_monetization_platforms_status()
+    assert len(plat_rows) >= 6
+    assert plat_rows[0]["name"] == "youtube" and plat_rows[0]["monetization_tier"] == 5
+
+    # Uji analyze_video_package & dry-run publish_video_package pada folder output yang ada
+    sample_dir = ROOT / "data" / "output" / "kenapa-jepang-hampir-tidak-punya-tempat-sampah-tapi-negarany"
+    if sample_dir.exists() and (sample_dir / "video-final.mp4").exists():
+        audit = analyze_video_package(sample_dir)
+        assert 0 <= audit["viral_score"] <= 100
+        assert audit["exists"] is True
+        audit_html = format_video_audit_html(audit)
+        assert "AUDIT VIRAL VIDEO" in audit_html
+        dry_results = publish_video_package(sample_dir, live=False)
+        assert len(dry_results) >= 5
+        assert all(r["status"] == "dry-run" for r in dry_results)
+
+    # Uji TelegramShortsAgent short-token callback (<= 64 byte) & HTML escape tanpa koneksi internet
+    tg = TelegramShortsAgent(token="dummy_token_test")
+    sent_messages = []
+    tg.api_call = lambda method, data=None, files=None, timeout=None: (sent_messages.append((method, data)) or {"message_id": 1})
+    cb_tok = tg._cb_put("gen_fast", "Kenapa <script> & 'topik' sangat panjang sekali lebih dari 64 byte" * 2)
+    assert len(cb_tok.encode("utf-8")) <= 32
+    assert tg._cb_get(cb_tok)[0] == "gen_fast"
+    tg.handle_message(12345, "/sosmed")
+    tg.handle_message(12345, "/help")
+    tg.handle_message(12345, "/dunia")
+    tg.handle_message(12345, "/suara")
+    assert any(m == "sendMessage" for m, _ in sent_messages)
+
+
+if __name__ == "__main__":
+    test_captions()
+    test_prompts_and_scenes()
+    test_subtitles()
+    test_voice_split()
+    test_find_font()
+    test_ai_config_and_slugify()
+    test_karaoke_ass()
+    test_radar_and_quiz()
+    test_infographics_and_sfx()
+    test_new_pro_features()
+    test_explainer_upgrade_features()
+    print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

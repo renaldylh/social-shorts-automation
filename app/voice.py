@@ -1,0 +1,572 @@
+"""Voiceover Bahasa Indonesia terpadu dengan ekstraksi timestamp WordBoundary milidetik.
+
+Tingkatan Provider (VOICE_PROVIDER=auto):
+  1. ElevenLabs (berbayar) — jika ELEVENLABS_API_KEY & ELEVENLABS_VOICE_ID terisi.
+  2. Gemini Native TTS (opsional) — jika VOICE_PROVIDER=gemini atau GEMINI_TTS_ENABLED=true.
+  3. Microsoft Edge TTS (100% GRATIS tanpa API key, prosodi dongeng per kalimat + WordBoundary).
+  4. gTTS (Google TTS) — fallback darurat jika Edge TTS gagal terhubung.
+"""
+
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+import requests
+
+from .config import env
+
+
+HUMAN_VOICE_PRESETS: dict[str, tuple[str, str]] = {
+    "emma": ("en-US-EmmaMultilingualNeural", "Emma — Ceria & Natural (Default)"),
+    "ava": ("en-US-AvaMultilingualNeural", "Ava — Hangat & Dongeng"),
+    "thalita": ("pt-BR-ThalitaMultilingualNeural", "Thalita — Lembut & Elegan"),
+}
+
+
+def _parse_rate_pct(rate_str: str | None, default: int = 3) -> int:
+    """Ambil nilai persen rate TTS sebagai integer (mis. '+3%' -> 3)."""
+    if not rate_str:
+        return default
+    m = re.search(r"([+-]?\d+)", str(rate_str))
+    return int(m.group(1)) if m else default
+
+
+def _classify_sentence_prosody(
+    sentence: str, idx: int, total: int, base_rate_pct: int = 15
+) -> tuple[str, str, float]:
+    """Tentukan rate cepat luwes, pitch, dan jeda napas pendek agar narasi hidup & tidak kaku."""
+    s = (sentence or "").strip()
+    low = s.lower()
+
+    if s.endswith("?"):
+        rate = base_rate_pct + 2
+        pitch = "+2Hz"
+        pause_sec = 0.065
+    elif s.endswith("!") or low.startswith(
+        ("ternyata", "uniknya", "bayangkan", "wah", "hebatnya", "ajaib", "nah", "hah", "tunggu", "wow", "eh,", "eh ", "seriusan", "gokilnya", "pantesan")
+    ):
+        rate = base_rate_pct + 4
+        pitch = "+3Hz"
+        pause_sec = 0.050
+    elif low.startswith(("padahal", "rahasia", "sejak", "konon", "anehnya", "tapi")):
+        rate = base_rate_pct - 1
+        pitch = "-1Hz"
+        pause_sec = 0.075
+    elif idx == max(0, total - 1) or s.endswith("..."):
+        rate = base_rate_pct
+        pitch = "+1Hz"
+        pause_sec = 0.040
+    else:
+        pitch = "+0Hz" if idx % 2 == 0 else "+1Hz"
+        rate = base_rate_pct + (0 if idx % 2 == 0 else 2)
+        pause_sec = 0.050
+
+    rate = max(-5, min(24, rate))
+    return f"{rate:+d}%", pitch, pause_sec
+
+
+def _resolve_sentence_speakers(
+    sentences: list[str],
+    beat_speakers: list[str] | None,
+    dialogue_enabled: bool,
+) -> list[str]:
+    """Tentukan pembicara ('narrator' | 'momo') untuk tiap kalimat secara variatif."""
+    if not dialogue_enabled:
+        return ["narrator"] * len(sentences)
+
+    if beat_speakers and len(beat_speakers) == len(sentences):
+        out = [s if s in ("narrator", "momo") else "" for s in beat_speakers]
+        if all(out):
+            return out
+
+    speakers: list[str] = []
+    momo_triggers = ("hah", "wah", "ajaib", "uniknya", "rahasia", "wow", "kenapa", "kok ", "kok,", "tunggu")
+    for i, sent in enumerate(sentences):
+        explicit = ""
+        if beat_speakers and i < len(beat_speakers) and beat_speakers[i] in ("narrator", "momo"):
+            explicit = beat_speakers[i]
+        if explicit:
+            choice = explicit
+        else:
+            s = (sent or "").strip()
+            low = s.lower()
+            is_momo_line = i == 0 or s.endswith(("?", "!")) or any(k in low[:24] for k in momo_triggers)
+            choice = "momo" if is_momo_line else "narrator"
+
+        # Cegah suara yang sama lebih dari 2 kalimat berturut-turut agar tetap dinamis
+        if len(speakers) >= 2 and speakers[-1] == choice and speakers[-2] == choice:
+            choice = "momo" if choice == "narrator" else "narrator"
+        speakers.append(choice)
+    return speakers
+
+
+def _split_sentences_for_tts(text: str, max_chars: int = 900) -> list[str]:
+    """Pecah naskah menjadi kalimat-kalimat utuh untuk prosodi alami per kalimat."""
+    clean = re.sub(r"\s+", " ", text or "").strip()
+    if not clean:
+        return [""]
+    raw_sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", clean) if s.strip()]
+    merged: list[str] = []
+    for sent in raw_sentences:
+        if merged and len(sent) < 4:
+            merged[-1] = f"{merged[-1]} {sent}"
+        elif len(sent) > max_chars:
+            merged.extend(split_text(sent, max_chars=max_chars))
+        else:
+            merged.append(sent)
+    return merged or [clean]
+
+
+def split_text(text: str, max_chars: int = 900) -> list[str]:
+    """Potong teks per kalimat agar API voice tidak menolak teks panjang."""
+    text = re.sub(r"\s+", " ", text).strip()
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    chunks: list[str] = []
+    current = ""
+    for sentence in sentences:
+        if len(current) + len(sentence) + 1 <= max_chars:
+            current = (current + " " + sentence).strip()
+        else:
+            if current:
+                chunks.append(current)
+            while len(sentence) > max_chars:
+                chunks.append(sentence[:max_chars])
+                sentence = sentence[max_chars:]
+            current = sentence
+    if current:
+        chunks.append(current)
+    return chunks or [text]
+
+
+def _probe_audio_duration(path: Path) -> float:
+    """Ukur durasi audio mp3 dalam detik via ffprobe."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return 0.0
+    try:
+        res = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1", str(path)],
+            capture_output=True, text=True, check=True,
+        )
+        return float(res.stdout.strip().split("=", 1)[1])
+    except Exception:
+        return 0.0
+
+
+def _concat_mp3(parts: list[Path], out_path: Path) -> None:
+    """Gabungkan beberapa segmen mp3 menjadi satu file utuh."""
+    if not parts:
+        return
+    if len(parts) == 1:
+        out_path.write_bytes(parts[0].read_bytes())
+        return
+
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        list_file = None
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+                for part in parts:
+                    f.write(f"file '{part.resolve().as_posix()}'\n")
+                list_file = Path(f.name)
+            subprocess.run(
+                [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(out_path)],
+                check=True, capture_output=True,
+            )
+            return
+        except Exception as exc:
+            print(f"[FFmpeg concat fallback ke biner]: {exc}")
+        finally:
+            if list_file and list_file.exists():
+                try:
+                    list_file.unlink()
+                except Exception:
+                    pass
+
+    with out_path.open("wb") as out:
+        for part in parts:
+            out.write(part.read_bytes())
+
+
+def _elevenlabs(text: str, out_path: Path) -> str:
+    """TTS via ElevenLabs."""
+    api_key = env("ELEVENLABS_API_KEY")
+    voice_id = env("ELEVENLABS_VOICE_ID")
+    if not api_key or not voice_id:
+        raise ValueError("elevenlabs_not_configured")
+
+    chunks = split_text(text, max_chars=1000)
+    with tempfile.TemporaryDirectory() as tmp:
+        parts = []
+        for i, chunk in enumerate(chunks):
+            resp = requests.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
+                headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+                json={
+                    "text": chunk,
+                    "model_id": "eleven_multilingual_v2",
+                    "voice_settings": {
+                        "stability": 0.38,
+                        "similarity_boost": 0.78,
+                        "style": 0.48,
+                        "use_speaker_boost": True,
+                    },
+                },
+                timeout=120,
+            )
+            if resp.status_code in (401, 402, 403, 429):
+                raise ValueError(f"quota: ElevenLabs menolak request (HTTP {resp.status_code})")
+            resp.raise_for_status()
+            part = Path(tmp) / f"part_{i}.mp3"
+            part.write_bytes(resp.content)
+            parts.append(part)
+        _concat_mp3(parts, out_path)
+    return f"saved via ElevenLabs ({len(chunks)} bagian): {out_path}"
+
+
+def _gemini_tts(text: str, out_path: Path) -> str:
+    """TTS ekspresif manusiawi opsional via Gemini Native Audio (google-genai)."""
+    api_key = env("GEMINI_API_KEY")
+    if not api_key:
+        raise ValueError("gemini_tts_not_configured")
+
+    try:
+        from google import genai
+        from google.genai import types
+    except ImportError as exc:
+        raise ValueError(f"google_genai_not_installed: {exc}") from exc
+
+    voice_name = env("GEMINI_TTS_VOICE") or "Aoede"
+    prompt = (
+        "Bacakan naskah berikut dengan suara pendongeng animasi keluarga Indonesia "
+        "yang hangat, ceria, ramah, dan ekspresif seperti bercerita langsung kepada anak "
+        "dan orang dewasa:\n\n"
+        f"{text}"
+    )
+
+    client = genai.Client(api_key=api_key)
+    resp = client.models.generate_content(
+        model="gemini-2.5-flash-preview-tts",
+        contents=prompt,
+        config=types.GenerateContentConfig(
+            response_modalities=["AUDIO"],
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
+                )
+            ),
+        ),
+    )
+
+    audio_bytes = b""
+    mime = ""
+    for cand in getattr(resp, "candidates", []) or []:
+        content = getattr(cand, "content", None)
+        for part in getattr(content, "parts", []) or []:
+            inline = getattr(part, "inline_data", None)
+            if inline and getattr(inline, "data", None):
+                audio_bytes = inline.data
+                mime = getattr(inline, "mime_type", "") or ""
+                break
+        if audio_bytes:
+            break
+
+    if not audio_bytes:
+        raise ValueError("gemini_tts_empty_audio")
+
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError("FFmpeg diperlukan untuk konversi audio Gemini TTS.")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        raw_wav = Path(tmp) / "gemini_raw.wav"
+        if "pcm" in mime.lower() or "l16" in mime.lower() or not mime:
+            with wave.open(str(raw_wav), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(24000)
+                wf.writeframes(audio_bytes)
+        else:
+            raw_wav.write_bytes(audio_bytes)
+
+        subprocess.run(
+            [ffmpeg, "-y", "-i", str(raw_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(out_path)],
+            check=True,
+            capture_output=True,
+        )
+
+    return f"saved via Gemini Native TTS ({voice_name}): {out_path.name}"
+
+
+def _edge_tts(text: str, out_path: Path, timings_path: Path | None = None,
+              rate_override: str | None = None,
+              beat_speakers: list[str] | None = None) -> tuple[str, list[dict]]:
+    """TTS gratis V2 MultilingualNeural manusiawi (Emma & Brian) + WordBoundary."""
+    try:
+        import edge_tts
+    except ImportError as exc:
+        raise ValueError("edge_tts_not_installed: jalankan pip install edge-tts") from exc
+
+    voice_narrator = env("EDGE_TTS_VOICE") or "en-US-EmmaMultilingualNeural"
+    voice_momo = env("EDGE_TTS_MOMO_VOICE") or "en-US-BrianMultilingualNeural"
+    dialogue_flag = (env("VOICE_DIALOGUE") or "true").strip().lower()
+    dialogue_enabled = dialogue_flag not in ("0", "false", "off", "no", "tidak")
+
+    rate = rate_override or env("EDGE_TTS_RATE") or "+15%"
+    base_rate_pct = _parse_rate_pct(rate, default=15)
+    sentences = _split_sentences_for_tts(text, max_chars=900)
+    speakers = _resolve_sentence_speakers(sentences, beat_speakers, dialogue_enabled)
+    target_timings = timings_path or (out_path.parent / "word_timings.json")
+    ffmpeg = shutil.which("ffmpeg")
+
+    async def _synth_one(i: int, sent: str, speaker: str, tmp: str, sem: asyncio.Semaphore,
+                         total_sents: int) -> tuple[int, Path, list[dict], float, str]:
+        """Sintesis 1 kalimat (paralel, dibatasi semaphore). Timing relatif terhadap awal kalimat."""
+        s_rate, s_pitch, pause_sec = _classify_sentence_prosody(sent, i, total_sents, base_rate_pct)
+        sent_voice = voice_momo if speaker == "momo" else voice_narrator
+        is_v2 = "multilingualneural" in sent_voice.lower()
+        if is_v2:
+            # Paksa +0Hz agar model V2 MultilingualNeural membentuk intonasi alami tanpa distorsi PSOLA
+            adj_rate = _parse_rate_pct(s_rate, base_rate_pct) + (2 if speaker == "momo" else 0)
+            adj_rate = max(10, min(22, adj_rate))
+            s_rate = f"{adj_rate:+d}%"
+            s_pitch = "+0Hz"
+        elif speaker == "momo":
+            momo_rate = max(-10, min(15, _parse_rate_pct(s_rate, base_rate_pct) + 3))
+            pitch_val = _parse_rate_pct(s_pitch, 0) + 4
+            s_rate = f"{momo_rate:+d}%"
+            s_pitch = f"{pitch_val:+d}Hz"
+
+        raw_part = Path(tmp) / f"part_raw_{i}.mp3"
+        proxy = os.environ.get("https_proxy") or os.environ.get("http_proxy")
+        async with sem:
+            last_exc: Exception | None = None
+            for attempt in range(3):
+                try:
+                    communicate = edge_tts.Communicate(
+                        sent, sent_voice, rate=s_rate, pitch=s_pitch, boundary="WordBoundary", proxy=proxy
+                    )
+                    audio_buf = bytearray()
+                    rel_words: list[dict] = []
+                    async for item in communicate.stream():
+                        if item["type"] == "audio":
+                            audio_buf.extend(item["data"])
+                        elif item["type"] == "WordBoundary":
+                            word_txt = (item.get("text") or "").strip()
+                            if not word_txt:
+                                continue
+                            start_sec = item.get("offset", 0) / 10_000_000.0
+                            dur_sec = max(0.06, item.get("duration", 0) / 10_000_000.0)
+                            rel_words.append({"word": word_txt, "start": start_sec, "end": start_sec + dur_sec})
+                    if not audio_buf:
+                        raise RuntimeError("edge_tts_empty_audio")
+                    raw_part.write_bytes(bytes(audio_buf))
+                    return i, raw_part, rel_words, pause_sec, speaker
+                except Exception as exc:  # retry jaringan ringan
+                    last_exc = exc
+                    await asyncio.sleep(0.6 * (attempt + 1))
+            raise RuntimeError(f"Edge TTS gagal pada kalimat {i}: {last_exc}")
+
+    async def _generate_all() -> list[dict]:
+        all_timings: list[dict] = []
+        cumulative_offset = 0.0
+        total_sents = len(sentences)
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_parts: list[Path] = []
+            raw_mp3_parts: list[Path] = []
+            # 1) Sintesis seluruh kalimat secara paralel (maks 4 koneksi sekaligus)
+            sem = asyncio.Semaphore(int(env("EDGE_TTS_PARALLEL") or 4))
+            results = await asyncio.gather(
+                *[
+                    _synth_one(i, s, speakers[i], tmp, sem, total_sents)
+                    for i, s in enumerate(sentences)
+                ]
+            )
+            results.sort(key=lambda r: r[0])
+
+            # 2) Pangkas jeda diam awal/akhir berbasis WordBoundary + jeda napas pendek + sinkronkan offset kata
+            for i, raw_part, rel_words, pause_sec, speaker in results:
+                raw_mp3_parts.append(raw_part)
+                raw_dur = _probe_audio_duration(raw_part)
+                trim_start = 0.0
+
+                if ffmpeg:
+                    wav_part = Path(tmp) / f"part_{i}.wav"
+                    trim_prefix = ""
+                    if rel_words:
+                        t_start = max(0.0, float(rel_words[0]["start"]) - 0.020)
+                        t_end = float(rel_words[-1]["end"]) + 0.045
+                        if raw_dur > 0:
+                            t_end = min(raw_dur, max(t_start + 0.12, t_end))
+                        if t_end > t_start + 0.08:
+                            trim_start = t_start
+                            trim_prefix = f"atrim=start={t_start:.3f}:end={t_end:.3f},asetpts=PTS-STARTPTS,"
+
+                    chain = f"{trim_prefix}aresample=44100,highpass=f=75"
+                    if i < total_sents - 1 and pause_sec > 0:
+                        chain += f",apad=pad_dur={pause_sec:.3f}"
+                    subprocess.run(
+                        [
+                            ffmpeg, "-y", "-i", str(raw_part),
+                            "-ar", "44100", "-ac", "1", "-af", chain,
+                            str(wav_part),
+                        ],
+                        check=True,
+                        capture_output=True,
+                    )
+                    wav_parts.append(wav_part)
+                    part_dur = _probe_audio_duration(wav_part)
+                else:
+                    part_dur = raw_dur
+
+                chunk_words = []
+                for w in rel_words:
+                    w_start = max(0.0, float(w["start"]) - trim_start)
+                    w_end = max(w_start + 0.05, float(w["end"]) - trim_start)
+                    chunk_words.append(
+                        {
+                            "word": w["word"],
+                            "start": round(w_start + cumulative_offset, 3),
+                            "end": round(w_end + cumulative_offset, 3),
+                            "speaker": speaker,
+                        }
+                    )
+                all_timings.extend(chunk_words)
+
+                if part_dur <= 0 and chunk_words:
+                    part_dur = (chunk_words[-1]["end"] - cumulative_offset) + (pause_sec if i < total_sents - 1 else 0.08)
+                cumulative_offset += part_dur
+
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if ffmpeg and wav_parts:
+                inputs: list[str] = []
+                for wp in wav_parts:
+                    inputs.extend(["-i", str(wp)])
+                concat_filter = "".join(f"[{idx}:a]" for idx in range(len(wav_parts)))
+                concat_filter += f"concat=n={len(wav_parts)}:v=0:a=1[aout]"
+                subprocess.run(
+                    [
+                        ffmpeg, "-y", *inputs,
+                        "-filter_complex", concat_filter,
+                        "-map", "[aout]", "-ar", "44100", "-ac", "2",
+                        "-c:a", "libmp3lame", "-b:a", "192k", str(out_path),
+                    ],
+                    check=True,
+                    capture_output=True,
+                )
+            else:
+                merged_tmp = Path(tmp) / "merged.mp3"
+                _concat_mp3(raw_mp3_parts, merged_tmp)
+                out_path.write_bytes(merged_tmp.read_bytes())
+        return all_timings
+
+    word_timings = asyncio.run(_generate_all())
+    if word_timings:
+        target_timings.parent.mkdir(parents=True, exist_ok=True)
+        target_timings.write_text(json.dumps(word_timings, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    mode_desc = f"{voice_narrator}+{voice_momo}" if dialogue_enabled else voice_narrator
+    return (
+        f"saved via Microsoft Edge TTS ({mode_desc}, base_rate={rate}, {len(sentences)} kalimat, {len(word_timings)} kata): {out_path.name}",
+        word_timings,
+    )
+
+
+def _gtts(text: str, out_path: Path) -> str:
+    """Fallback darurat gratis via Google Translate TTS."""
+    try:
+        from gtts import gTTS
+    except ImportError as exc:
+        raise ValueError("gtts_not_installed: jalankan pip install gTTS") from exc
+
+    chunks = split_text(text, max_chars=900)
+    with tempfile.TemporaryDirectory() as tmp:
+        parts = []
+        for i, chunk in enumerate(chunks):
+            part = Path(tmp) / f"part_{i}.mp3"
+            gTTS(text=chunk, lang="id", slow=False).save(str(part))
+            parts.append(part)
+        _concat_mp3(parts, out_path)
+    return f"saved via Google TTS ({len(chunks)} bagian, gratis): {out_path.name}"
+
+
+def make_voiceover_with_timings(
+    text: str,
+    out_path: Path,
+    timings_path: Path | None = None,
+    rate_override: str | None = None,
+    beat_speakers: list[str] | None = None,
+) -> tuple[str, list[dict]]:
+    """Hasilkan voiceover MP4/MP3 sekaligus word-level timestamps milidetik."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    target_timings = timings_path or (out_path.parent / "word_timings.json")
+    provider = (env("VOICE_PROVIDER") or "auto").lower()
+
+    if provider in ("elevenlabs", "auto"):
+        try:
+            status = _elevenlabs(text, out_path)
+            from .subtitles import extract_word_timestamps
+            dur = _probe_audio_duration(out_path)
+            words = extract_word_timestamps(None, script_text=text, total_seconds=dur)
+            target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
+            return status, words
+        except ValueError as exc:
+            reason = str(exc)
+            if provider == "elevenlabs":
+                return f"failed ElevenLabs: {reason}. Set VOICE_PROVIDER=edge untuk beralih ke gratis.", []
+            if reason != "elevenlabs_not_configured":
+                print(f"[Voice] ElevenLabs tidak dapat digunakan ({reason}), beralih ke Edge TTS...")
+
+    if provider == "gemini" or (provider == "auto" and (env("GEMINI_TTS_ENABLED") or "").lower() == "true"):
+        try:
+            status = _gemini_tts(text, out_path)
+            from .subtitles import extract_word_timestamps
+            dur = _probe_audio_duration(out_path)
+            words = extract_word_timestamps(None, script_text=text, total_seconds=dur)
+            target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
+            return status, words
+        except Exception as exc:
+            if provider == "gemini":
+                return f"failed Gemini TTS: {exc}", []
+            print(f"[Voice] Gemini TTS tidak tersedia ({exc}), beralih ke Edge TTS...")
+
+    if provider in ("edge", "auto"):
+        try:
+            return _edge_tts(
+                text,
+                out_path,
+                timings_path=target_timings,
+                rate_override=rate_override,
+                beat_speakers=beat_speakers,
+            )
+        except Exception as exc:
+            print(f"[Voice] Edge TTS gagal ({exc}), mencoba gTTS...")
+
+    if provider in ("gtts", "auto") or (env("ALLOW_GTTS_FALLBACK") or "").lower() == "true":
+        try:
+            status = _gtts(text, out_path)
+            from .subtitles import extract_word_timestamps
+            dur = _probe_audio_duration(out_path)
+            words = extract_word_timestamps(None, script_text=text, total_seconds=dur)
+            target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
+            return status, words
+        except Exception as exc:
+            return f"failed gTTS: {exc}", []
+
+    return "skipped: Edge TTS dan ElevenLabs tidak tersedia. Pastikan paket edge-tts terpasang.", []
+
+
+def make_voiceover(text: str, out_path: Path, rate_override: str | None = None) -> str:
+    """Wrapper kompatibel-lama: menghasilkan voiceover sekaligus menyimpan word_timings.json."""
+    status, _timings = make_voiceover_with_timings(text, out_path, rate_override=rate_override)
+    return status

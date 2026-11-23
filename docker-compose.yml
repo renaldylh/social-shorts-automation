@@ -1,0 +1,8 @@
+services:
+  shorts:
+    build: .
+    volumes:
+      - ./data:/app/data
+      - ./.env:/app/.env:ro
+    # Container ini bukan server publik. Jangan expose port tanpa autentikasi.
+    command: ["python", "-m", "app.main", "status"]

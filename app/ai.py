@@ -1,0 +1,470 @@
+"""Klien AI terpadu untuk berbagai provider gratis dan berbayar dengan validasi ketat.
+Mendukung:
+- Groq (https://api.groq.com/openai/v1) - 100% gratis & sangat cepat (Llama 3.3 70B)
+- Google Gemini via OpenAI endpoint (https://generativelanguage.googleapis.com/v1beta/openai/) - free tier besar
+- OpenRouter (https://openrouter.ai/api/v1) - model gratis & berbayar
+- DeepSeek (https://api.deepseek.com/v1)
+- Hugging Face Router (https://router.huggingface.co/v1)
+- Ollama lokal (http://localhost:11434/v1) - 100% gratis offline
+"""
+import json
+import re
+
+import requests
+
+from .config import env
+from .prompts import SYSTEM_PROMPT, USER_PROMPT, fallback_script
+
+
+class AIProviderError(RuntimeError):
+    """Dilempar saat seluruh provider AI cloud & lokal gagal atau belum terkonfigurasi."""
+
+
+DEFAULT_PROVIDERS = {
+    "deepseek": {
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat",
+        "env_keys": ["DEEPSEEK_API_KEY"],
+    },
+    "groq": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "llama-3.3-70b-versatile",
+        "env_keys": ["GROQ_API_KEY"],
+    },
+    "openrouter": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "deepseek/deepseek-chat",
+        "env_keys": ["OPENROUTER_API_KEY"],
+    },
+    "gemini": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "model": "gemini-2.5-flash",
+        "env_keys": ["GEMINI_API_KEY"],
+    },
+    "ollama": {
+        "base_url": "http://localhost:11434/v1",
+        "model": "llama3",
+        "env_keys": [],
+    },
+    "hermes": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "nousresearch/hermes-3-llama-3.1-8b",
+        "env_keys": ["OPENROUTER_API_KEY"],
+    },
+    "hermes-ollama": {
+        "base_url": "http://localhost:11434/v1",
+        "model": "hermes3",
+        "env_keys": [],
+    },
+    "huggingface": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "env_keys": ["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+    },
+    "huggingface-r1": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
+        "env_keys": ["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+    },
+    "huggingface-qwen": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "env_keys": ["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+    },
+    "groq-deepseek": {
+        "base_url": "https://api.groq.com/openai/v1",
+        "model": "deepseek-r1-distill-llama-70b",
+        "env_keys": ["GROQ_API_KEY"],
+    },
+    "glm-4": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "THUDM/glm-4-9b-chat",
+        "env_keys": ["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+    },
+    "glm-4-ollama": {
+        "base_url": "http://localhost:11434/v1",
+        "model": "glm4",
+        "env_keys": [],
+    },
+    "qwen-2.5": {
+        "base_url": "https://router.huggingface.co/v1",
+        "model": "Qwen/Qwen2.5-72B-Instruct",
+        "env_keys": ["HF_TOKEN", "HUGGINGFACE_API_KEY"],
+    },
+    "qwen-ollama": {
+        "base_url": "http://localhost:11434/v1",
+        "model": "qwen2.5:7b",
+        "env_keys": [],
+    },
+    "deepseek-r1": {
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-reasoner",
+        "env_keys": ["DEEPSEEK_API_KEY"],
+    },
+    "openrouter-free": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "model": "openrouter/free",
+        "env_keys": ["OPENROUTER_API_KEY"],
+    },
+    "magpie": {
+        "base_url": "http://127.0.0.1:3425/v1",
+        "model": "default",
+        "env_keys": ["MAGPIE_API_KEY"],
+    },
+}
+
+
+def _clean_json_response(raw_text: str) -> str:
+    """Bersihkan blok <think>...</think> dan markdown code fences dari output LLM."""
+    text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text or "", flags=re.IGNORECASE).strip()
+    match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", text)
+    if match:
+        text = match.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        text = text[start : end + 1]
+    return text.strip()
+
+
+def _resolve_provider_key(provider_name: str, allow_generic_ai_key: bool = True) -> str:
+    """Ambil API key spesifik provider dari environment."""
+    preset = DEFAULT_PROVIDERS.get(provider_name, {})
+    for key_name in preset.get("env_keys", []):
+        val = env(key_name).strip()
+        if val:
+            return val
+    if allow_generic_ai_key:
+        generic = env("AI_API_KEY").strip()
+        if generic:
+            return generic
+    if "magpie" in provider_name:
+        return env("MAGPIE_API_KEY") or env("AI_API_KEY") or "magpie"
+    return ""
+
+
+def get_ai_config() -> tuple[str, str, str]:
+    """Kembalikan (base_url, model, api_key) berdasarkan setting .env."""
+    provider_name = (env("AI_PROVIDER") or "groq").lower()
+    preset = DEFAULT_PROVIDERS.get(provider_name, DEFAULT_PROVIDERS["deepseek"])
+
+    configured_base = env("AI_BASE_URL")
+    if provider_name in DEFAULT_PROVIDERS and configured_base:
+        other_presets = [p["base_url"] for name, p in DEFAULT_PROVIDERS.items() if name != provider_name]
+        if configured_base in other_presets:
+            base_url = preset["base_url"]
+        else:
+            base_url = configured_base
+    else:
+        base_url = configured_base or preset["base_url"]
+
+    # Upgrade legacy HF path jika masih tertulis /hf-inference/v1 di .env
+    if "router.huggingface.co/hf-inference/v1" in base_url:
+        base_url = "https://router.huggingface.co/v1"
+
+    configured_model = env("AI_MODEL")
+    if provider_name in DEFAULT_PROVIDERS and configured_model:
+        other_models = [p["model"] for name, p in DEFAULT_PROVIDERS.items() if name != provider_name]
+        if configured_model in other_models:
+            model = preset["model"]
+        else:
+            model = configured_model
+    else:
+        model = configured_model or preset["model"]
+
+    api_key = _resolve_provider_key(provider_name, allow_generic_ai_key=True)
+    return base_url, model, api_key
+
+
+def find_active_local_llm() -> tuple[str, str] | None:
+    """Cari endpoint dan model LLM lokal yang sedang berjalan (Ollama / LM Studio / LocalAI)."""
+    configured_base = env("LOCAL_AI_BASE_URL")
+    configured_model = env("LOCAL_AI_MODEL")
+
+    candidate_endpoints = []
+    if configured_base:
+        candidate_endpoints.append(configured_base.rstrip("/"))
+    candidate_endpoints.extend([
+        "http://127.0.0.1:3425/v1",
+        "http://localhost:3425/v1",
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://localhost:1234/v1",
+        "http://localhost:8080/v1",
+    ])
+
+    seen = set()
+    endpoints = []
+    for ep in candidate_endpoints:
+        if ep not in seen:
+            seen.add(ep)
+            endpoints.append(ep)
+
+    preferences = ["deepseek", "glm", "qwen", "llama", "mistral", "hermes"]
+
+    def _pick_best_model(available: list[str]) -> str:
+        if configured_model and configured_model in available:
+            return configured_model
+        for pref in preferences:
+            for item in available:
+                if pref in item.lower():
+                    return item
+        return available[0] if available else (configured_model or "local-model")
+
+    for ep in endpoints:
+        if "11434" in ep:
+            try:
+                tag_url = ep.replace("/v1", "") + "/api/tags"
+                resp = requests.get(tag_url, timeout=1.5)
+                if resp.status_code == 200:
+                    models = resp.json().get("models", [])
+                    if models:
+                        model_names = [m.get("name") for m in models if m.get("name")]
+                        return ep, _pick_best_model(model_names)
+            except Exception:
+                pass
+
+        try:
+            resp = requests.get(f"{ep}/models", timeout=1.5)
+            if resp.status_code == 200:
+                data = resp.json().get("data", [])
+                if data:
+                    model_ids = [m.get("id") for m in data if m.get("id")]
+                    return ep, _pick_best_model(model_ids)
+                elif configured_model:
+                    return ep, configured_model
+        except Exception:
+            continue
+
+    return None
+
+
+def _parse_and_validate_ai_payload(raw_content: str) -> dict:
+    """Parse JSON AI dan pastikan field minimal tersedia."""
+    cleaned = _clean_json_response(raw_content)
+    parsed = json.loads(cleaned)
+    if not isinstance(parsed, dict) or not parsed.get("script"):
+        raise ValueError("Respon AI tidak memiliki field 'script' yang valid.")
+    if not parsed.get("hook"):
+        sentences = re.split(r"(?<=[.!?])\s+", parsed["script"].strip())
+        parsed["hook"] = sentences[0] if sentences else parsed["script"][:90]
+    if not parsed.get("facts") or not isinstance(parsed["facts"], list):
+        parsed["facts"] = [parsed.get("twist") or parsed["hook"]]
+    if not parsed.get("twist"):
+        parsed["twist"] = parsed["facts"][-1]
+    if not parsed.get("closing"):
+        sentences = re.split(r"(?<=[.!?])\s+", parsed["script"].strip())
+        parsed["closing"] = sentences[-1] if sentences else parsed["hook"]
+    return parsed
+
+
+def query_local_model(topic: str, title: str, style_name: str = "Motion Graphics 2D Viral",
+                      custom_instructions: str = "") -> dict | None:
+    """Panggil model LLM lokal (Ollama / LM Studio) jika terdeteksi aktif di komputer."""
+    local_target = find_active_local_llm()
+    if not local_target:
+        return None
+
+    local_url, local_model = local_target
+    print(f"\n[Model Lokal Terdeteksi] Mengalihkan ke {local_model} di {local_url}...")
+
+    user_message = USER_PROMPT.format(topic=topic, title=title, style_name=style_name)
+    if custom_instructions.strip():
+        user_message += f"\n\nINSTRUKSI KHUSUS PENGGUNA (Wajib dipatuhi):\n{custom_instructions.strip()}"
+
+    try:
+        resp = requests.post(
+            f"{local_url}/chat/completions",
+            headers={"Content-Type": "application/json"},
+            json={
+                "model": local_model,
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": user_message},
+                ],
+                "temperature": 0.7,
+            },
+            timeout=120,
+        )
+        if resp.status_code == 200:
+            raw_content = resp.json()["choices"][0]["message"]["content"]
+            parsed = _parse_and_validate_ai_payload(raw_content)
+            parsed["_ai"] = f"model_lokal ({local_model} @ {local_url})"
+            print(f"[Sukses Model Lokal] Berhasil menghasilkan naskah via {local_model}!")
+            return parsed
+        print(f"[Model Lokal Gagal] HTTP {resp.status_code}: {resp.text[:160]}")
+    except Exception as exc:
+        print(f"[Peringatan Model Lokal] Gagal memanggil {local_model}: {exc}")
+
+    return None
+
+
+def build_custom_script_data(title: str, script_text: str, custom_hook: str = "") -> dict:
+    """Bangun struktur data naskah langsung dari teks naskah kustom milik pengguna."""
+    lines = [line.strip() for line in script_text.strip().splitlines() if line.strip()]
+    full_script = " ".join(lines) if lines else script_text.strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", full_script) if s.strip()]
+    hook = custom_hook.strip() or (sentences[0] if sentences else f"{title} — mari kita bahas!")
+    closing = sentences[-1] if len(sentences) > 1 else "Simak terus fakta menarik lainnya!"
+
+    return {
+        "hook": hook,
+        "script": full_script,
+        "facts": sentences[1:4] if len(sentences) > 2 else ["Naskah kustom pengguna"],
+        "twist": sentences[-2] if len(sentences) > 2 else "Fakta utama dari naskah pengguna.",
+        "closing": closing,
+        "_ai": "naskah_kustom_pengguna",
+    }
+
+
+def _collect_cloud_candidates() -> list[tuple[str, str, str, str]]:
+    """Kumpulkan daftar (provider, base_url, model, api_key) yang bisa dicoba berurutan."""
+    candidates: list[tuple[str, str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+
+    primary_provider = (env("AI_PROVIDER") or "groq").lower()
+    base_url, model, api_key = get_ai_config()
+    is_localhost = "localhost" in base_url or "127.0.0.1" in base_url
+    if api_key or is_localhost:
+        candidates.append((primary_provider, base_url, model, api_key))
+        seen.add((base_url, model))
+
+    # Auto-fallback ke provider gratis lain yang API key-nya sudah diisi di .env
+    for pname in ["groq", "gemini", "openrouter-free", "openrouter", "deepseek", "huggingface"]:
+        preset = DEFAULT_PROVIDERS[pname]
+        pkey = _resolve_provider_key(pname, allow_generic_ai_key=False)
+        if pkey and (preset["base_url"], preset["model"]) not in seen:
+            candidates.append((pname, preset["base_url"], preset["model"], pkey))
+            seen.add((preset["base_url"], preset["model"]))
+
+    return candidates
+
+
+def check_ai_health() -> dict:
+    """Ringkasan status kesiapan AI tanpa mencetak nilai key."""
+    base_url, model, api_key = get_ai_config()
+    provider_name = (env("AI_PROVIDER") or "groq").lower()
+    configured = []
+    for pname, key_var in [
+        ("groq", "GROQ_API_KEY"),
+        ("gemini", "GEMINI_API_KEY"),
+        ("openrouter", "OPENROUTER_API_KEY"),
+        ("deepseek", "DEEPSEEK_API_KEY"),
+        ("huggingface", "HF_TOKEN"),
+    ]:
+        if env(key_var).strip():
+            configured.append(pname)
+    if env("AI_API_KEY").strip() and provider_name not in configured:
+        configured.insert(0, provider_name)
+
+    local_llm = find_active_local_llm()
+    ready = bool(configured or local_llm or "localhost" in base_url or "127.0.0.1" in base_url)
+    guidance = (
+        "Siap generate naskah & storyboard AI."
+        if ready
+        else "Isi GROQ_API_KEY (gratis di console.groq.com/keys) atau GEMINI_API_KEY (gratis di aistudio.google.com/apikey) di file .env."
+    )
+    return {
+        "ready": ready,
+        "active_provider": provider_name,
+        "base_url": base_url,
+        "model": model,
+        "has_primary_key": bool(api_key),
+        "configured_providers": configured,
+        "local_llm": f"{local_llm[1]} @ {local_llm[0]}" if local_llm else None,
+        "guidance": guidance,
+    }
+
+
+def _format_provider_error_message(errors: list[str]) -> str:
+    """Bangun pesan error Bahasa Indonesia yang jelas dan actionable."""
+    details = "\n".join(f"  - {err}" for err in errors) if errors else "  - Belum ada API key AI yang aktif di .env."
+    return (
+        "GAGAL MENGHASILKAN NASKAH AI (Mode ketat menolak membuat video sampah).\n"
+        "Ringkasan pemeriksaan provider:\n"
+        f"{details}\n\n"
+        "Cara memperbaiki dalam 1 menit (100% GRATIS):\n"
+        "  Opsi A (Disarankan — Groq super cepat & gratis):\n"
+        "    1. Buat API key gratis di https://console.groq.com/keys\n"
+        "    2. Isi di file .env:\n"
+        "       AI_PROVIDER=groq\n"
+        "       GROQ_API_KEY=gsk_...\n\n"
+        "  Opsi B (Google Gemini Free Tier):\n"
+        "    1. Buat API key gratis di https://aistudio.google.com/apikey\n"
+        "    2. Isi di file .env:\n"
+        "       AI_PROVIDER=gemini\n"
+        "       GEMINI_API_KEY=AIza...\n\n"
+        "Atau tambahkan flag `--demo` pada topik kurasi (mis. Doorway Effect / Kucing / Aspal / Kloset / Burung Hantu) untuk pratinjau offline."
+    )
+
+
+def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2D Viral",
+                    custom_instructions: str = "", strict: bool = True) -> dict:
+    """Hasilkan naskah Shorts lengkap dan koreografi beat visual per scene.
+    Jika `strict=True` (default), kegagalan seluruh API melempar `AIProviderError`
+    alih-alih diam-diam menghasilkan naskah generik kosong.
+    """
+    candidates = _collect_cloud_candidates()
+    errors: list[str] = []
+
+    user_message = USER_PROMPT.format(topic=topic, title=title, style_name=style_name)
+    if custom_instructions.strip():
+        user_message += f"\n\nINSTRUKSI KHUSUS PENGGUNA (Wajib dipatuhi):\n{custom_instructions.strip()}"
+
+    for pname, base_url, model, api_key in candidates:
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        payload = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": user_message},
+            ],
+            "temperature": 0.7,
+        }
+        if "ollama" not in base_url and "deepseek-r1" not in model.lower():
+            payload["response_format"] = {"type": "json_object"}
+
+        try:
+            print(f"[AI] Mengirim permintaan ke {pname} ({model})...")
+            resp = requests.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=60,
+            )
+            if resp.status_code == 402:
+                errors.append(f"{pname} ({model}): HTTP 402 kredit/kuota provider habis.")
+                continue
+            if resp.status_code == 401:
+                errors.append(f"{pname} ({model}): HTTP 401 API key tidak valid.")
+                continue
+            if resp.status_code != 200:
+                errors.append(f"{pname} ({model}): HTTP {resp.status_code} ({resp.text[:120].strip()})")
+                continue
+
+            raw_content = resp.json()["choices"][0]["message"]["content"]
+            parsed = _parse_and_validate_ai_payload(raw_content)
+            parsed["_ai"] = f"{model} via {pname}"
+            return parsed
+        except Exception as exc:
+            errors.append(f"{pname} ({model}): {exc}")
+
+    if not candidates:
+        errors.append("Tidak ada API key cloud yang terisi untuk groq/gemini/openrouter/deepseek/huggingface.")
+
+    # Coba model lokal jika aktif
+    local_result = query_local_model(topic, title, style_name=style_name, custom_instructions=custom_instructions)
+    if local_result:
+        return local_result
+    errors.append("Model lokal (Ollama / LM Studio / Magpie) tidak sedang berjalan.")
+
+    if strict:
+        raise AIProviderError(_format_provider_error_message(errors))
+
+    print("[Demo Offline] Memakai naskah kurasi demo untuk pratinjau pipeline 1080p.")
+    result = fallback_script(topic, title)
+    result["_ai"] = "curated_demo_offline"
+    return result

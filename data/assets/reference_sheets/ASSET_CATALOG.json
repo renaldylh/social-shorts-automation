@@ -1,0 +1,106 @@
+{
+  "version": "1.0",
+  "description": "Katalog aset referensi karakter chibi 3D Indonesia, properti, efek kartun, dan latar kampung/kota Indonesia.",
+  "sheets": {
+    "01_characters_cast_sheet": "01_characters_cast_sheet.jpg",
+    "02_props_gadgets_snacks_fx": "02_props_gadgets_snacks_fx.jpg",
+    "03_props_school_home_fx3d": "03_props_school_home_fx3d.jpg",
+    "04_props_kampung_buildings": "04_props_kampung_buildings.jpg",
+    "05_backdrops_kampung_kota": "05_backdrops_kampung_kota.jpg"
+  },
+  "characters": [
+    {
+      "name": "Cecep",
+      "style": "3D chibi stylized Indonesia",
+      "appearance": "Iket kepala batik Sunda, kaus belang merah-putih, celana cokelat, sepatu merah",
+      "poses": ["membawa pensil raksasa", "berlari ceria", "duduk ngemil keripik", "menunjuk antusias", "berdiri acung jempol"],
+      "suggested_voice": "anak ceria penuh semangat (lead / pemancing rasa penasaran)"
+    },
+    {
+      "name": "Neneng",
+      "style": "3D chibi stylized Indonesia",
+      "appearance": "Rambut kuncir dua, gaun kuning polos, sepatu pink",
+      "poses": ["memegang buku gambar", "melompat gembira", "duduk mewarnai", "melambai ramah"],
+      "suggested_voice": "suara gadis ceria & ekspresif"
+    },
+    {
+      "name": "Aceng",
+      "style": "3D chibi stylized Indonesia",
+      "appearance": "Topi biru terbalik, kaus biru bulat gempal, celana cokelat",
+      "poses": ["memegang palet cat & kuas", "mengunyah camilan", "menunjuk kaget", "berpikir dengan telunjuk di dagu"],
+      "suggested_voice": "komikal kocak, suka nyeletuk"
+    },
+    {
+      "name": "Imas",
+      "style": "3D chibi stylized Indonesia",
+      "appearance": "Hijab pink, gamis ungu motif bunga, tas selempang cokelat",
+      "poses": ["memegang lukisan pelangi", "salam hangat", "duduk membaca buku", "melambai ceria"],
+      "suggested_voice": "Kak Imas / narator lembut & cerdas"
+    },
+    {
+      "name": "Otoy",
+      "style": "3D chibi stylized Indonesia",
+      "appearance": "Caping petani anyaman, baju cokelat, sabuk kain ungu",
+      "poses": ["memegang penggaris kayu raksasa", "memegang buah jeruk", "memberi hormat", "duduk tertawa santai"],
+      "suggested_voice": "ramah polos penuh keingintahuan"
+    },
+    {
+      "name": "Emen",
+      "style": "3D chibi stylized creature",
+      "appearance": "Monster bulu hijau imut bermata satu besar",
+      "poses": ["memegang dua krayon", "melompat senang", "tengkurap lemas/sedih", "berdiri terkejut"],
+      "suggested_voice": "efek suara imut / celotehan humor"
+    },
+    {
+      "name": "Otong",
+      "style": "3D chibi stylized mascot",
+      "appearance": "Maskot biru muda gembul berlonceng emas di leher (sepupu 3D dari konsep Momo/Doraemon)",
+      "poses": ["melambai ramah", "duduk tersenyum manis", "berjalan terkejut", "memegang pensil"],
+      "suggested_voice": "maskot ceria pembawa fakta kunci"
+    }
+  ],
+  "props_sheets": {
+    "02_props_gadgets_snacks_fx.jpg": [
+      "gadget_ajaib_anti_plagiat",
+      "jajanan_legendaris",
+      "mainan_tradisi_jadul",
+      "efek_emosi_kartun",
+      "properti_produksi_prestasi"
+    ],
+    "03_props_school_home_fx3d.jpg": [
+      "alat_sekolah_kreasi",
+      "efek_kartun_3d",
+      "properti_kelas_rumah",
+      "kuliner_jajanan"
+    ],
+    "04_props_kampung_buildings.jpg": [
+      "rumah_kampung",
+      "warung_kelontong",
+      "pos_ronda",
+      "gapura_kampung",
+      "masjid_kampung",
+      "gerobak_kaki_lima",
+      "sawah_saung",
+      "becak",
+      "angkot",
+      "pohon_tanaman",
+      "detail_kampung"
+    ]
+  },
+  "backdrops": [
+    {
+      "id": "latar_perkampungan",
+      "source": "05_backdrops_kampung_kota.jpg",
+      "region": "top_half",
+      "elements": ["desa Indonesia hangat", "rumah bilik bambu & genteng", "masjid kubah hijau", "sawah terasering", "jembatan kali", "ayam kampung", "motor bebek"],
+      "use_cases": ["cerita rakyat", "fakta kehidupan sehari-hari", "budaya Indonesia"]
+    },
+    {
+      "id": "latar_perkotaan",
+      "source": "05_backdrops_kampung_kota.jpg",
+      "region": "bottom_half",
+      "elements": ["jalan kota Indonesia", "gapura kota", "angkot hijau", "bajaj oranye", "warung bakso & mie ayam", "toko HP", "jembatan penyeberangan (JPO)", "halte bus"],
+      "use_cases": ["sains perkotaan", "kuliner & jajanan", "transportasi & edukasi anak kota"]
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "approval_required": true,
+  "default_duration_seconds": 45,
+  "dry_run_by_default": true,
+  "language": "id-ID",
+  "platforms": {
+    "facebook": {
+      "caption_max_chars": 5000,
+      "enabled": true,
+      "formats": [
+        "reel",
+        "post"
+      ]
+    },
+    "instagram": {
+      "caption_max_chars": 2200,
+      "enabled": true,
+      "formats": [
+        "reel"
+      ]
+    },
+    "linkedin": {
+      "caption_max_chars": 3000,
+      "enabled": true,
+      "formats": [
+        "post"
+      ]
+    },
+    "pinterest": {
+      "caption_max_chars": 800,
+      "enabled": true,
+      "formats": [
+        "pin"
+      ]
+    },
+    "threads": {
+      "caption_max_chars": 500,
+      "enabled": true,
+      "formats": [
+        "post"
+      ]
+    },
+    "tiktok": {
+      "caption_max_chars": 4000,
+      "enabled": true,
+      "formats": [
+        "video"
+      ]
+    },
+    "x": {
+      "caption_max_chars": 280,
+      "enabled": true,
+      "formats": [
+        "post"
+      ]
+    },
+    "youtube": {
+      "caption_max_chars": 5000,
+      "enabled": true,
+      "formats": [
+        "short"
+      ]
+    }
+  },
+  "video_format": "9:16 vertical",
+  "video": {
+    "resolution": "1080x1920",
+    "subtitle": {
+      "position": "bottom",
+      "background": "dark_glass",
+      "text_color": "white_yellow_active",
+      "fontsize_px": 58,
+      "boxborderw": 12,
+      "y": "bottom-315",
+      "lines": "kinetic 2-3 kata per burst dengan highlight kuning aktif",
+      "note": "Komposisi utama Style 6: 1080x1920 @ 30fps Remotion Motion Graphics 2D."
+    },
+    "animation": {
+      "style": 6,
+      "options": {
+        "1": "low-poly 3D Indonesia: warung kopi, kantin kampus, kos, angkringan, jalan Jakarta",
+        "2": "anime Jepang 2D, karakter orisinal (nuansa edukasi anak klasik)",
+        "3": "kartun 2D datar menyatu (single-reference)",
+        "4": "sinematik realistis / dokumenter sains 4K",
+        "5": "3D Toon Remotion (Three.js)",
+        "6": "Motion Graphics 2D Viral (Kurzgesagt / Kok Bisa / Vox — Remotion 1080p)"
+      },
+      "note": "Default utama adalah 6 (Motion Graphics 2D 1080p Remotion)."
+    },
+    "audio_rule": "Jangan perlambat narasi. Audio kecepatan normal; video yang sedikit diperlambat (setpts) supaya pas dengan narasi."
+  },
+  "weekly_schedule": {
+    "days": [
+      "Senin",
+      "Rabu",
+      "Jumat"
+    ],
+    "note": "Mulai dari 3x seminggu. Naikkan hanya kalau batch persetujuan masih sanggup dicek."
+  },
+  "voice": {
+    "language": "id-ID",
+    "provider": "auto",
+    "elevenlabs_model": "eleven_multilingual_v2",
+    "edge_voice_default": "id-ID-ArdiNeural",
+    "edge_voice_alternative": "id-ID-GadisNeural",
+    "note": "auto = ElevenLabs dulu, kalau kosong/kuota habis/ditolak fallback ke Edge TTS gratis tanpa key. Teks panjang dipotong per kalimat lalu digabung."
+  }
+}

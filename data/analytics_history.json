@@ -1,0 +1,88 @@
+[
+  {
+    "id": "kenapa-jepang-hampir-tidak-punya-tempat-sampah-tapi-negarany",
+    "title": "Kenapa Jepang hampir tidak punya tempat sampah tapi negaranya super bersih?",
+    "category": "Kenapa Jepang hampir tidak punya tempat sampah tapi negaranya super bersih?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-19T15:04:44",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED"
+  },
+  {
+    "id": "kenapa-indonesia-bisa-punya-lebih-dari-17-000-pulau",
+    "title": "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?",
+    "category": "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-19T17:15:57",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED",
+    "render_seconds": 164.4,
+    "duration_sec": 49.5,
+    "viral_score": 86,
+    "preset": "fast"
+  },
+  {
+    "id": "kenapa-otak-bisa-lupa-apa-yang-mau-diambil-saat-lewat-pintu",
+    "title": "Kenapa otak bisa lupa apa yang mau diambil saat lewat pintu?",
+    "category": "Kenapa otak bisa lupa apa yang mau diambil saat lewat pintu?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-19T17:38:18",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED",
+    "render_seconds": 211.96,
+    "duration_sec": 64.1,
+    "viral_score": 85,
+    "preset": "fast"
+  },
+  {
+    "id": "kenapa-kucing-takut-air",
+    "title": "Kenapa kucing takut air?",
+    "category": "Kenapa kucing takut air?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-20T10:21:57",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED",
+    "render_seconds": 280.45,
+    "duration_sec": 39.5,
+    "viral_score": 99,
+    "preset": "balanced"
+  },
+  {
+    "id": "bagaimana-orang-mesir-kuno-membangun-piramida-tanpa-mesin",
+    "title": "Bagaimana orang Mesir kuno membangun piramida tanpa mesin?",
+    "category": "Bagaimana orang Mesir kuno membangun piramida tanpa mesin?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-20T10:29:08",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED",
+    "render_seconds": 283.32,
+    "duration_sec": 42.5,
+    "viral_score": 97,
+    "preset": "balanced"
+  },
+  {
+    "id": "kenapa-burung-hantu-bisa-memutar-leher-270-derajat",
+    "title": "Kenapa Burung Hantu Bisa Memutar Leher 270 Derajat?",
+    "category": "Kenapa Burung Hantu Bisa Memutar Leher 270 Derajat?",
+    "languages": [
+      "id"
+    ],
+    "timestamp": "2026-11-20T10:40:30",
+    "estimated_impressions": 75000,
+    "status": "PRODUCED",
+    "render_seconds": 274.2,
+    "duration_sec": 42.0,
+    "viral_score": 97,
+    "preset": "balanced"
+  }
+]

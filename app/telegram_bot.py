@@ -1,0 +1,1217 @@
+"""Telegram Studio Command Center (Bot Telegram Controller & Multi-Agent Orchestrator).
+
+Kendalikan seluruh studio Shorts dari HP:
+  • /buat <topik>   – rakit video Full HD 1080p (fallback naskah demo otomatis bila AI cloud gagal)
+  • /cepat <topik>  – rakit video kilat 720p @ 24fps (~3x lebih cepat)
+  • /dunia          – pilih negara / cerita dunia untuk dijadikan video
+  • /video          – perpustakaan video: kirim MP4, caption, carousel, audit, komentar pertama, upload
+  • /analisa        – audit viral video terbaru (skor 0–100 + rekomendasi)
+  • /upload /sosmed – hub upload multi-platform resmi (YouTube, TikTok, FB, IG, Threads, Webhook)
+  • /laporan        – laporan studio + statistik live YouTube (jika terhubung)
+  • /jadwal         – antrean jadwal tayang jam emas
+  • /preset         – ganti mode render (fast / balanced / ultra)
+  • /suara          – pilih suara manusiawi cewek (Emma / Ava / Thalita) & mode duet
+  • /myid           – lihat Chat ID kamu untuk mengunci bot hanya untuk pemilik
+  • /help           – bantuan
+
+Kebijakan: bot ini TIDAK membuat view palsu, akun palsu, atau komentar palsu.
+Yang didukung adalah komentar pertama milik kreator sendiri lewat API resmi.
+"""
+
+import contextlib
+import html
+import io
+import json
+import os
+import signal
+import sys
+import threading
+import time
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+from pathlib import Path
+from typing import Optional, Dict, Any
+import requests
+
+from .config import ROOT, env
+from .ai import find_active_local_llm
+from .main import cmd_auto, cmd_batch
+from .radar import get_curated_knowledge_bank, get_random_viral_idea, fetch_google_trends_id, fetch_wikipedia_did_you_know
+from .analytics import format_daily_dispatch_report, generate_sequel_topic
+from .voice import HUMAN_VOICE_PRESETS
+
+API_BASE = "https://api.telegram.org/bot"
+OUTPUT_DIR = ROOT / "data" / "output"
+STATE_FILE = ROOT / "data" / "telegram_state.json"
+MAX_UPLOAD_BYTES = 49 * 1024 * 1024  # batas Bot API sendVideo 50 MB
+
+E = html.escape
+
+WORLD_TOPICS = [
+    ("🇯🇵 Jepang", "Kenapa Jepang hampir tidak punya tempat sampah tapi negaranya super bersih?"),
+    ("🇮🇩 Indonesia", "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?"),
+    ("🇪🇬 Mesir", "Bagaimana orang Mesir kuno membangun piramida tanpa mesin?"),
+    ("🇰🇷 Korea", "Kenapa orang Korea punya dua umur yang berbeda?"),
+    ("🇳🇱 Belanda", "Kenapa sebagian besar daratan Belanda berada di bawah laut?"),
+    ("🇮🇸 Islandia", "Kenapa Islandia hampir tidak punya nyamuk sama sekali?"),
+    ("🇨🇭 Swiss", "Kenapa Swiss selalu netral saat perang dunia?"),
+    ("🇧🇷 Brasil", "Kenapa hutan Amazon disebut paru-paru dunia?"),
+    ("📜 Cerita", "Kisah Malin Kundang: benarkah batu kutukan itu nyata?"),
+    ("🌍 Dunia", "Kenapa ada negara yang tidak punya tentara sama sekali?"),
+]
+
+BOT_COMMANDS = [
+    ("start", "Dashboard utama studio"),
+    ("buat", "Rakit video Full HD 1080p: /buat <topik>"),
+    ("cepat", "Rakit video kilat 720p: /cepat <topik>"),
+    ("dunia", "Pilih negara / cerita dunia"),
+    ("video", "Perpustakaan video + aksi lengkap"),
+    ("analisa", "Audit viral video terbaru"),
+    ("upload", "Hub upload multi-platform"),
+    ("sosmed", "Status koneksi sosmed & cara sambung"),
+    ("laporan", "Laporan studio & proyeksi cuan"),
+    ("jadwal", "Antrean jadwal tayang jam emas"),
+    ("preset", "Ganti mode render (fast/balanced/ultra)"),
+    ("suara", "Pilih suara manusiawi cewek & mode duet"),
+    ("myid", "Lihat Chat ID kamu (kunci bot)"),
+    ("help", "Bantuan lengkap"),
+]
+
+
+class _Args:
+    def __init__(self, topic: str, style: int = 6, demo: bool = False, preset: Optional[str] = None):
+        self.topic = topic
+        self.style = style
+        self.custom_instructions = ""
+        self.custom_script = ""
+        self.demo = demo
+        self.preset = preset
+        self.fast = preset == "fast"
+        self.global_dub = False
+
+
+class _StageTee(io.TextIOBase):
+    """Teruskan stdout ke konsol sambil mencatat langkah terakhir untuk bubble progres."""
+
+    def __init__(self, original):
+        self.original = original
+        self.last_stage = "Menyiapkan..."
+
+    def write(self, s):
+        try:
+            self.original.write(s)
+        except Exception:
+            pass
+        for line in s.splitlines():
+            line = line.strip()
+            if line.startswith("[Langkah") or line.startswith("[Remotion Explainer]") or line.startswith("[Render Speed]"):
+                self.last_stage = line[:160]
+        return len(s)
+
+    def flush(self):
+        try:
+            self.original.flush()
+        except Exception:
+            pass
+
+
+def _human_size(path: Path) -> str:
+    try:
+        return f"{path.stat().st_size / 1_048_576:.1f} MB"
+    except Exception:
+        return "-"
+
+
+class TelegramShortsAgent:
+    def __init__(self, token: Optional[str] = None):
+        self.token = token or env("TELEGRAM_BOT_TOKEN")
+        self.allowed_chat_id = env("TELEGRAM_CHAT_ID")
+        self.last_update_id = 0
+        self.is_running = False
+        self._cb_store: Dict[str, tuple[str, str]] = {}
+        self._cb_counter = 0
+        self._cb_lock = threading.Lock()
+        self._job_lock = threading.Lock()
+        self.current_job: Optional[str] = None
+        self.state = self._load_state()
+        self._apply_voice_env()
+
+    # ------------------------------------------------------------------ state
+    def _load_state(self) -> dict:
+        try:
+            data = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+            raw_cb = data.get("cb_store")
+            if isinstance(raw_cb, dict):
+                self._cb_store = {
+                    str(k): (str(v[0]), str(v[1]))
+                    for k, v in raw_cb.items()
+                    if isinstance(v, (list, tuple)) and len(v) == 2
+                }
+            self._cb_counter = int(data.get("cb_counter") or len(self._cb_store))
+            self.last_update_id = int(data.get("last_update_id") or 0)
+            return data
+        except Exception:
+            return {"preset": env("RENDER_PRESET") or "balanced"}
+
+    def _save_state(self) -> None:
+        try:
+            with self._cb_lock:
+                recent_keys = list(self._cb_store.keys())[-500:]
+                self.state["cb_store"] = {k: list(self._cb_store[k]) for k in recent_keys}
+                self.state["cb_counter"] = self._cb_counter
+            if self.last_update_id > 0:
+                self.state["last_update_id"] = self.last_update_id
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATE_FILE.write_text(json.dumps(self.state, ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception:
+            pass
+
+    def _apply_voice_env(self) -> None:
+        vkey = self.state.get("voice")
+        if vkey in HUMAN_VOICE_PRESETS:
+            os.environ["EDGE_TTS_VOICE"] = HUMAN_VOICE_PRESETS[vkey][0]
+        if "dialogue" in self.state:
+            os.environ["VOICE_DIALOGUE"] = "true" if self.state["dialogue"] else "false"
+
+    @property
+    def preset(self) -> str:
+        p = self.state.get("preset") or "balanced"
+        return p if p in ("fast", "balanced", "ultra") else "balanced"
+
+    @property
+    def voice_key(self) -> str:
+        saved = self.state.get("voice")
+        if saved in HUMAN_VOICE_PRESETS:
+            return saved
+        current = (env("EDGE_TTS_VOICE") or "").strip().lower()
+        for key, (vid, _) in HUMAN_VOICE_PRESETS.items():
+            if vid.lower() == current:
+                return key
+        return "emma"
+
+    @property
+    def dialogue_enabled(self) -> bool:
+        if "dialogue" in self.state:
+            return bool(self.state["dialogue"])
+        flag = (env("VOICE_DIALOGUE") or "true").strip().lower()
+        return flag not in ("0", "false", "off", "no", "tidak")
+
+    # ------------------------------------------------------- owner security
+    def owner_locked(self) -> bool:
+        cid = (self.allowed_chat_id or "").strip()
+        return bool(cid and cid.lstrip("-").isdigit())
+
+    def is_authorized(self, chat_id: int | str) -> bool:
+        if not self.owner_locked():
+            return True
+        return str(chat_id) == self.allowed_chat_id.strip()
+
+    # ------------------------------------------------------ callback tokens
+    def _cb_put(self, action: str, payload: str = "") -> str:
+        """Simpan aksi+payload panjang di memori, kembalikan token ≤ 32 byte untuk callback_data."""
+        with self._cb_lock:
+            self._cb_counter += 1
+            token = f"cb:{self._cb_counter:x}"
+            self._cb_store[token] = (action, payload)
+            if len(self._cb_store) > 4000:  # buang token tertua
+                for k in list(self._cb_store)[:1000]:
+                    self._cb_store.pop(k, None)
+        return token
+
+    def _cb_get(self, token: str) -> Optional[tuple[str, str]]:
+        return self._cb_store.get(token)
+
+    def _btn(self, text: str, action: str, payload: str = "") -> dict:
+        return {"text": text, "callback_data": self._cb_put(action, payload)}
+
+    # --------------------------------------------------------------- API I/O
+    def api_call(self, method: str, data: Optional[Dict] = None, files: Optional[Dict] = None,
+                 timeout: Optional[int] = None) -> Optional[Any]:
+        """Kirim request ke Telegram Bot API dengan penanganan error aman."""
+        if not self.token:
+            return None
+        if timeout is None:
+            timeout = 180 if method in ("sendVideo", "sendDocument", "sendMediaGroup") else 60 if method == "sendPhoto" else 30
+        url = f"{API_BASE}{self.token}/{method}"
+        try:
+            resp = requests.post(url, data=data, files=files, timeout=timeout)
+            if resp.status_code == 200:
+                return resp.json().get("result")
+            # Pesan "message is not modified" tidak perlu dicetak
+            if "not modified" not in resp.text:
+                print(f"[Telegram API Error {resp.status_code}] {method}: {resp.text[:300]}")
+        except Exception as exc:
+            print(f"[Telegram Network Error] {method}: {exc}")
+        return None
+
+    def send_message(self, chat_id: int | str, text: str, reply_markup: Optional[Dict] = None) -> Optional[int]:
+        """Kirim pesan HTML (+ tombol inline). Mengembalikan message_id."""
+        payload: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text[:4096],
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
+        res = self.api_call("sendMessage", data=payload)
+        return res.get("message_id") if isinstance(res, dict) else None
+
+    def edit_message(self, chat_id: int | str, message_id: Optional[int], text: str,
+                     reply_markup: Optional[Dict] = None) -> None:
+        if not message_id:
+            self.send_message(chat_id, text, reply_markup)
+            return
+        payload: Dict[str, Any] = {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text[:4096],
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }
+        if reply_markup:
+            payload["reply_markup"] = json.dumps(reply_markup)
+        self.api_call("editMessageText", data=payload)
+
+    def answer_callback(self, callback_id: Optional[str], text: str = "") -> None:
+        if callback_id:
+            self.api_call("answerCallbackQuery", data={"callback_query_id": callback_id, "text": text[:190]})
+
+    def send_video(self, chat_id: int | str, video_path: Path, caption: str = "",
+                   reply_markup: Optional[Dict] = None) -> bool:
+        """Kirim file video MP4 final ke chat Telegram (timeout 180 detik)."""
+        video_path = Path(video_path)
+        if not video_path.exists():
+            return False
+        if video_path.stat().st_size > MAX_UPLOAD_BYTES:
+            self.send_message(chat_id, f"⚠️ Video {_human_size(video_path)} melebihi batas 50 MB Bot API.\n"
+                                       f"Ambil langsung di PC: <code>{E(str(video_path))}</code>")
+            return False
+        with open(video_path, "rb") as vf:
+            data = {
+                "chat_id": chat_id,
+                "caption": caption[:1020],
+                "parse_mode": "HTML",
+                "supports_streaming": True,
+            }
+            if reply_markup:
+                data["reply_markup"] = json.dumps(reply_markup)
+            return self.api_call("sendVideo", data=data, files={"video": vf}) is not None
+
+    def send_photo(self, chat_id: int | str, photo_path: Path, caption: str = "") -> None:
+        """Kirim cover thumbnail ke chat Telegram."""
+        photo_path = Path(photo_path)
+        if not photo_path.exists():
+            return
+        with open(photo_path, "rb") as pf:
+            data = {"chat_id": chat_id, "caption": caption[:1020], "parse_mode": "HTML"}
+            self.api_call("sendPhoto", data=data, files={"photo": pf})
+
+    def send_media_group(self, chat_id: int | str, photos: list[Path], caption: str = "") -> None:
+        photos = [p for p in photos if Path(p).exists()][:10]
+        if not photos:
+            return
+        handles = {}
+        media = []
+        try:
+            for i, p in enumerate(photos):
+                key = f"p{i}"
+                handles[key] = open(p, "rb")
+                item = {"type": "photo", "media": f"attach://{key}"}
+                if i == 0 and caption:
+                    item["caption"] = caption[:1020]
+                    item["parse_mode"] = "HTML"
+                media.append(item)
+            self.api_call("sendMediaGroup", data={"chat_id": chat_id, "media": json.dumps(media)}, files=handles)
+        finally:
+            for h in handles.values():
+                h.close()
+
+    def register_bot_commands(self) -> bool:
+        """Daftarkan menu perintah '/' di Telegram (setMyCommands)."""
+        cmds = [{"command": c, "description": d} for c, d in BOT_COMMANDS]
+        return self.api_call("setMyCommands", data={"commands": json.dumps(cmds)}) is True
+
+    # ------------------------------------------------------------ keyboards
+    def get_main_keyboard(self) -> Dict:
+        """Dashboard tombol inline utama."""
+        return {
+            "inline_keyboard": [
+                [
+                    {"text": "⚡ Video Kilat 720p", "callback_data": "new_fast"},
+                    {"text": "🎬 Video Full HD 1080p", "callback_data": "new_hd"},
+                ],
+                [
+                    {"text": "🌍 Negara & Cerita Dunia", "callback_data": "world"},
+                    {"text": "🎲 1 Video Acak", "callback_data": "auto_random"},
+                ],
+                [
+                    {"text": "📚 Perpustakaan Video", "callback_data": "lib"},
+                    {"text": "🔬 Audit Viral Terbaru", "callback_data": "audit_latest"},
+                ],
+                [
+                    {"text": "🚀 Upload Sosmed", "callback_data": "upload_hub"},
+                    {"text": "🔗 Status Sosmed", "callback_data": "sosmed"},
+                ],
+                [
+                    {"text": "📡 Radar Trend", "callback_data": "radar_topics"},
+                    {"text": "🌐 Fakta Wikipedia", "callback_data": "wiki_topics"},
+                ],
+                [
+                    {"text": "📈 Laporan Studio", "callback_data": "daily_report"},
+                    {"text": "📅 Jadwal Tayang", "callback_data": "schedule"},
+                ],
+                [
+                    {"text": f"⚙️ Preset: {self.preset.upper()}", "callback_data": "preset"},
+                    {"text": "🎙️ Suara Manusiawi", "callback_data": "voice_menu"},
+                ],
+                [
+                    {"text": "🏭 Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
+                    {"text": "📊 Status Studio", "callback_data": "status_queue"},
+                ],
+                [
+                    {"text": "💰 Strategi Cuan", "callback_data": "cuan_guide"},
+                ],
+            ]
+        }
+
+    def _back_row(self) -> list:
+        return [{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]
+
+    # --------------------------------------------------------- video library
+    def list_videos(self, limit: int = 8) -> list[Path]:
+        if not OUTPUT_DIR.exists():
+            return []
+        dirs = [d for d in OUTPUT_DIR.iterdir() if d.is_dir() and (d / "video-final.mp4").exists()]
+        dirs.sort(key=lambda d: (d / "video-final.mp4").stat().st_mtime, reverse=True)
+        return dirs[:limit]
+
+    def _video_title(self, vdir: Path) -> str:
+        try:
+            return json.loads((vdir / "metadata.json").read_text(encoding="utf-8")).get("title") or vdir.name
+        except Exception:
+            return vdir.name
+
+    def video_hub_keyboard(self, vdir: Path) -> Dict:
+        n = vdir.name
+        return {
+            "inline_keyboard": [
+                [self._btn("🎬 Kirim Video", "vsend", n), self._btn("📋 Judul & Caption", "vcap", n)],
+                [self._btn("📸 6 Slide Carousel", "vcar", n), self._btn("🔬 Audit Viral", "vaud", n)],
+                [self._btn("💬 Komentar Pertama", "vcom", n), self._btn("🧪 Uji Upload (Dry-Run)", "vupd", n)],
+                [self._btn("🚀 UPLOAD LIVE", "vupl", n), self._btn("🔮 Sekuel Part 2", "vseq", n)],
+                [{"text": "📚 Perpustakaan", "callback_data": "lib"}, {"text": "🏠 Menu", "callback_data": "main_menu"}],
+            ]
+        }
+
+    def show_library(self, chat_id) -> None:
+        vids = self.list_videos(10)
+        if not vids:
+            self.send_message(chat_id, "📚 Belum ada video. Ketik <b>/cepat topik</b> untuk membuat video pertama!",
+                              reply_markup={"inline_keyboard": [self._back_row()]})
+            return
+        rows = []
+        msg = "📚 <b>PERPUSTAKAAN VIDEO</b> (terbaru dulu)\n\n"
+        for i, v in enumerate(vids, 1):
+            t = self._video_title(v)
+            msg += f"{i}. {E(t[:70])} <i>({_human_size(v / 'video-final.mp4')})</i>\n"
+            rows.append([self._btn(f"{i}. {t[:40]}", "vhub", v.name)])
+        rows.append(self._back_row())
+        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": rows})
+
+    def show_video_hub(self, chat_id, vdir: Path) -> None:
+        title = self._video_title(vdir)
+        audit_line = ""
+        try:
+            from .analytics import analyze_video_package
+            a = analyze_video_package(vdir)
+            audit_line = (f"⭐ Skor Viral <b>{a['viral_score']}/100</b> • {E(a['resolution'])} @ {a['fps']}fps • "
+                          f"{a['duration_sec']}s • {a['size_mb']} MB\n")
+        except Exception:
+            pass
+        msg = f"🎞️ <b>{E(title)}</b>\n{audit_line}\nPilih aksi:"
+        self.send_message(chat_id, msg, reply_markup=self.video_hub_keyboard(vdir))
+
+    def _read(self, path: Path, default: str = "") -> str:
+        try:
+            return path.read_text(encoding="utf-8")
+        except Exception:
+            return default
+
+    def send_caption_pack(self, chat_id, vdir: Path) -> None:
+        titles = self._read(vdir / "titles_ab.txt").strip()
+        if not titles:
+            try:
+                from .storyboard import generate_ab_titles
+                meta = json.loads(self._read(vdir / "metadata.json", "{}"))
+                titles = "\n".join(f"{chr(65 + i)}. {t}" for i, t in enumerate(generate_ab_titles(meta)))
+            except Exception:
+                titles = self._video_title(vdir)
+        self.send_message(chat_id, f"🏷️ <b>3 JUDUL A/B (tap untuk salin):</b>\n<code>{E(titles)}</code>\n\n"
+                                   f"<i>Pakai judul A dulu; ganti ke B/C kalau CTR &lt; 5% setelah 24 jam.</i>")
+        labels = [("youtube", "▶️ YOUTUBE SHORTS"), ("tiktok", "🎵 TIKTOK"), ("instagram", "📸 INSTAGRAM REELS"),
+                  ("facebook", "📘 FACEBOOK REELS"), ("threads", "🧵 THREADS"), ("x", "✖️ X / TWITTER")]
+        for key, label in labels:
+            cap = self._read(vdir / f"caption_{key}.txt").strip()
+            if cap:
+                self.send_message(chat_id, f"<b>{label}</b>\n<code>{E(cap[:3800])}</code>")
+        self.send_message(chat_id, "✅ Semua caption terkirim. Tap blok kode untuk menyalin.",
+                          reply_markup=self.video_hub_keyboard(vdir))
+
+    def send_first_comment(self, chat_id, vdir: Path) -> None:
+        pinned = self._read(vdir / "pinned_comment.txt").strip() or "Menurut kamu fakta mana yang paling mengejutkan? Tulis di komentar! 👇"
+        auto = (env("AUTO_FIRST_COMMENT") or "").lower() in ("1", "true", "yes", "ya")
+        yt_ready = all(env(k) for k in ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN"))
+        msg = (
+            "💬 <b>KOMENTAR PERTAMA KREATOR (siap salin & sematkan):</b>\n"
+            f"<code>{E(pinned)}</code>\n\n"
+            "📌 Cara pakai: setelah upload, tempel di kolom komentar dari akun kamu sendiri lalu <b>Pin/Sematkan</b>. "
+            "Ini memancing diskusi asli dan meningkatkan engagement secara sah.\n\n"
+            f"🤖 Auto-komentar YouTube: <b>{'AKTIF' if (auto and yt_ready) else 'nonaktif'}</b> "
+            f"<i>(butuh YOUTUBE_* + AUTO_FIRST_COMMENT=true; diposting dari channel kamu sendiri via API resmi)</i>\n\n"
+            "ℹ️ <i>Bot view/komentar dari akun palsu sengaja tidak disediakan: melanggar aturan YouTube/TikTok/Meta "
+            "dan bisa membuat video di-shadowban atau channel kena suspend/demonetisasi.</i>"
+        )
+        self.send_message(chat_id, msg, reply_markup=self.video_hub_keyboard(vdir))
+
+    # ------------------------------------------------------------- social hub
+    def sosmed_text(self) -> str:
+        from .publishers import get_monetization_platforms_status
+        rows = get_monetization_platforms_status()
+        msg = "🔗 <b>STATUS SOSMED (urut potensi cuan tertinggi)</b>\n\n"
+        for r in rows:
+            icon = "🟢" if r["connected"] else ("🟡" if not r["api"] else "🔴")
+            stars = "💰" * max(1, r["monetization_tier"])
+            msg += f"{icon} <b>{E(r['label'])}</b> {stars}\n   <i>{E(r['rpm_note'])}</i>\n"
+            if not r["connected"]:
+                if r["needs"]:
+                    msg += f"   Isi .env: <code>{E(', '.join(r['needs']))}</code>\n"
+                msg += f"   Cara: {E(r['setup_hint'])}\n"
+            msg += "\n"
+        msg += (
+            "📝 Setelah mengisi <code>.env</code>, restart bot (<code>run_telegram_bot.bat</code>).\n\n"
+            "🛡️ <b>Kebijakan:</b> upload hanya lewat API resmi. Tidak ada bot view/komentar palsu "
+            "(melanggar ToS & berisiko banned). Yang tersedia: <b>komentar pertama milik kreator sendiri</b> "
+            "+ judul A/B + hashtag pintar + jam tayang emas untuk mendongkrak view secara organik."
+        )
+        return msg
+
+    def show_upload_hub(self, chat_id) -> None:
+        vids = self.list_videos(6)
+        if not vids:
+            self.send_message(chat_id, "Belum ada video untuk diupload.", reply_markup={"inline_keyboard": [self._back_row()]})
+            return
+        rows = [[self._btn(f"🚀 {self._video_title(v)[:42]}", "vhub", v.name)] for v in vids]
+        rows.append([{"text": "🔗 Status Sosmed", "callback_data": "sosmed"}])
+        rows.append(self._back_row())
+        self.send_message(
+            chat_id,
+            "🚀 <b>HUB UPLOAD MULTI-PLATFORM</b>\n\nPilih video → <b>Uji Upload (Dry-Run)</b> untuk cek kesiapan, "
+            "lalu <b>UPLOAD LIVE</b> untuk terbit ke semua platform yang sudah tersambung.",
+            reply_markup={"inline_keyboard": rows},
+        )
+
+    def run_upload(self, chat_id, vdir: Path, live: bool) -> None:
+        from .publishers import publish_video_package
+
+        def _worker():
+            mid = self.send_message(chat_id, f"⏳ {'Mengunggah LIVE' if live else 'Menguji (dry-run)'}: <b>{E(self._video_title(vdir))}</b>...")
+            try:
+                if live:
+                    from .uploader import prepare_upload_manifest
+                    try:
+                        prepare_upload_manifest(vdir)
+                    except Exception:
+                        pass
+                results = publish_video_package(vdir, live=live, post_first_comment=live)
+                icons = {"published": "✅", "dry-run": "🧪", "manual": "✋", "error": "❌",
+                         "not-connected": "🔌", "skipped": "⏭️"}
+                msg = f"{'🚀 HASIL UPLOAD LIVE' if live else '🧪 HASIL UJI UPLOAD (DRY-RUN)'}\n\n"
+                for r in results:
+                    msg += f"{icons.get(r.get('status'), '•')} <b>{E(r.get('platform', ''))}</b> [{E(r.get('status', ''))}] — {E(str(r.get('note', ''))[:220])}\n"
+                    if r.get("url"):
+                        msg += f"   🔗 {E(r['url'])}\n"
+                if not live:
+                    msg += "\n<i>Platform 🔌/✋ belum tersambung — lihat /sosmed untuk cara menyambungkan.</i>"
+                self.edit_message(chat_id, mid, msg, reply_markup=self.video_hub_keyboard(vdir))
+            except Exception as exc:
+                self.edit_message(chat_id, mid, f"❌ Upload gagal: <code>{E(str(exc))}</code>")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # ------------------------------------------------------------ messages
+    def handle_message(self, chat_id: int | str, text: str):
+        text = (text or "").strip()
+        if not text:
+            return
+
+        if text.startswith("/myid"):
+            self.send_message(
+                chat_id,
+                f"🆔 Chat ID kamu: <code>{E(str(chat_id))}</code>\n\n"
+                f"Kunci bot hanya untukmu: isi <code>TELEGRAM_CHAT_ID={E(str(chat_id))}</code> di <code>.env</code> lalu restart bot.\n"
+                f"Status kunci saat ini: <b>{'TERKUNCI ✅' if self.owner_locked() else 'TERBUKA ⚠️'}</b>",
+            )
+            return
+
+        if not self.is_authorized(chat_id):
+            self.send_message(chat_id, "⛔ Akses ditolak. Bot ini dikonfigurasi khusus untuk pemiliknya.")
+            return
+
+        cmd, _, arg = text.partition(" ")
+        cmd = cmd.split("@")[0].lower()
+        arg = arg.strip()
+
+        if cmd in ("/start", "/menu"):
+            self.send_dashboard(chat_id)
+        elif cmd == "/help":
+            self.send_help(chat_id)
+        elif cmd in ("/buat", "/cepat"):
+            preset = "fast" if cmd == "/cepat" else ("balanced" if self.preset == "fast" else self.preset)
+            if not arg:
+                self.send_message(chat_id, f"✍️ Ketik: <code>{cmd} Kenapa langit berwarna biru?</code>")
+                return
+            self.execute_generation_flow(chat_id, arg, preset=preset)
+        elif cmd == "/dunia":
+            self.show_world(chat_id)
+        elif cmd == "/video":
+            self.show_library(chat_id)
+        elif cmd == "/analisa":
+            self.audit_latest(chat_id)
+        elif cmd == "/upload":
+            self.show_upload_hub(chat_id)
+        elif cmd == "/sosmed":
+            self.send_message(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]})
+        elif cmd == "/laporan":
+            self.send_message(chat_id, format_daily_dispatch_report(), reply_markup=self.get_main_keyboard())
+        elif cmd == "/jadwal":
+            self.show_schedule(chat_id)
+        elif cmd == "/preset":
+            self.show_preset(chat_id)
+        elif cmd == "/suara":
+            self.show_voice_menu(chat_id)
+        elif cmd.startswith("/"):
+            self.send_message(chat_id, "Perintah tidak dikenal. Ketik /help untuk daftar perintah.")
+        else:
+            # Topik bebas → pilih mode render
+            self.send_message(
+                chat_id,
+                f"🎯 <b>Topik Diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih mode render:",
+                reply_markup={
+                    "inline_keyboard": [
+                        [self._btn("⚡ Kilat 720p (±3x cepat)", "gen_fast", text[:300]),
+                         self._btn("🎬 Full HD 1080p", "gen_hd", text[:300])],
+                        [{"text": "❌ Batal", "callback_data": "main_menu"}],
+                    ]
+                },
+            )
+
+    def send_dashboard(self, chat_id) -> None:
+        busy = f"\n⏳ Sedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
+        n_vids = len(self.list_videos(999))
+        msg = (
+            "🎌 <b>STUDIO SHORTS MOMO — COMMAND CENTER</b>\n\n"
+            f"📦 Video siap: <b>{n_vids}</b> • ⚙️ Preset: <b>{self.preset.upper()}</b> • "
+            f"🔒 {'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}\n{busy}\n"
+            "Ketik <b>topik apa saja</b> atau pakai tombol di bawah. "
+            "Contoh: <code>/cepat Kenapa laut asin?</code>"
+        )
+        self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
+
+    def send_help(self, chat_id) -> None:
+        lines = ["📖 <b>DAFTAR PERINTAH</b>\n"]
+        for c, d in BOT_COMMANDS:
+            lines.append(f"/{c} — {E(d)}")
+        lines += [
+            "",
+            "💡 <b>Alur cepat menghasilkan uang:</b>",
+            "1. <code>/cepat topik</code> atau pilih dari /dunia",
+            "2. /video → Judul &amp; Caption → salin",
+            "3. 🔬 Audit Viral → perbaiki jika skor &lt; 75",
+            "4. 🚀 UPLOAD LIVE (atau upload manual) di jam emas 07:30 / 12:15 / 19:45 WIB",
+            "5. 💬 Sematkan komentar pertama kreator untuk memancing diskusi",
+            "",
+            "🛡️ <i>Tidak ada bot view/komentar palsu — semua pertumbuhan organik & aman dari banned.</i>",
+        ]
+        self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": [self._back_row()]})
+
+    def show_world(self, chat_id) -> None:
+        rows, row = [], []
+        for label, topic in WORLD_TOPICS:
+            row.append(self._btn(label, "gen_pick", topic))
+            if len(row) == 2:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append(self._back_row())
+        self.send_message(
+            chat_id,
+            "🌍 <b>JELAJAH NEGARA & CERITA DUNIA</b>\n\nPilih tema (Momo akan bercerita dengan ilustrasi negara, "
+            "peta, dan panel cerita). Atau ketik sendiri, misal: <code>/cepat Kenapa Mesir punya piramida?</code>",
+            reply_markup={"inline_keyboard": rows},
+        )
+
+    def show_preset(self, chat_id) -> None:
+        def mark(p):
+            return "✅ " if self.preset == p else ""
+        self.send_message(
+            chat_id,
+            "⚙️ <b>MODE RENDER</b>\n\n"
+            "⚡ <b>fast</b> — 720p @ 24fps, tercepat (cocok uji ide / TikTok)\n"
+            "🎬 <b>balanced</b> — 1080p @ 30fps, cepat &amp; tajam (default)\n"
+            "💎 <b>ultra</b> — 1080p @ 30fps, kualitas encoder maksimum (lebih lama)",
+            reply_markup={"inline_keyboard": [
+                [{"text": f"{mark('fast')}⚡ fast", "callback_data": "preset_fast"},
+                 {"text": f"{mark('balanced')}🎬 balanced", "callback_data": "preset_balanced"},
+                 {"text": f"{mark('ultra')}💎 ultra", "callback_data": "preset_ultra"}],
+                self._back_row(),
+            ]},
+        )
+
+    def show_voice_menu(self, chat_id) -> None:
+        vkey = self.voice_key
+        active_id, active_label = HUMAN_VOICE_PRESETS[vkey]
+        duet_on = self.dialogue_enabled
+        duet_label = "Duet (Cewek + Cowok Brian)" if duet_on else "Solo Cewek (100% Narator Cewek)"
+        rows = []
+        for key, (_vid, label) in HUMAN_VOICE_PRESETS.items():
+            mark = "✅ " if key == vkey else ""
+            rows.append([{"text": f"{mark}🎙️ {label}", "callback_data": f"voice_{key}"}])
+        toggle_txt = "🎭 Mode: Duet (Klik -> Solo Cewek)" if duet_on else "🎙️ Mode: Solo Cewek (Klik -> Duet)"
+        rows.append([{"text": toggle_txt, "callback_data": "voice_toggle_dialogue"}])
+        rows.append(self._back_row())
+        self.send_message(
+            chat_id,
+            "🎙️ <b>PENGATURAN SUARA MANUSIAWI (V2 NEURAL)</b>\n\n"
+            f"Suara cewek aktif: <b>{E(active_label)}</b>\n"
+            f"<code>{E(active_id)}</code>\n"
+            f"Mode karakter: <b>{E(duet_label)}</b>\n\n"
+            "Pilih gaya suara cewek natural favoritmu:",
+            reply_markup={"inline_keyboard": rows},
+        )
+
+    def show_schedule(self, chat_id) -> None:
+        from .uploader import load_upload_queue
+        queue = load_upload_queue()
+        msg = "📅 <b>ANTREAN JADWAL TAYANG</b>\n\n"
+        if not queue:
+            msg += "Antrean kosong.\n"
+        for q in sorted(queue, key=lambda x: x.get("publish_at", ""))[-10:]:
+            msg += f"• <code>{E(str(q.get('publish_at', '-')))}</code> — {E(str(q.get('title', q.get('id', '')))[:60])}\n"
+        msg += "\n⏰ Jam emas penonton Indonesia: <b>07:30 • 12:15 • 19:45 WIB</b>"
+        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+            [{"text": "🗓️ Jadwalkan 9 Video Terbaru (3 hari)", "callback_data": "schedule_auto"}],
+            self._back_row(),
+        ]})
+
+    def audit_latest(self, chat_id) -> None:
+        vids = self.list_videos(1)
+        if not vids:
+            self.send_message(chat_id, "Belum ada video untuk diaudit.")
+            return
+        self.send_audit(chat_id, vids[0])
+
+    def send_audit(self, chat_id, vdir: Path) -> None:
+        from .analytics import analyze_video_package, format_video_audit_html
+        try:
+            audit = analyze_video_package(vdir)
+            self.send_message(chat_id, format_video_audit_html(audit), reply_markup=self.video_hub_keyboard(vdir))
+        except Exception as exc:
+            self.send_message(chat_id, f"❌ Audit gagal: <code>{E(str(exc))}</code>")
+
+    # ------------------------------------------------------------ callbacks
+    def _resolve_vdir(self, name: str) -> Optional[Path]:
+        p = (OUTPUT_DIR / name).resolve()
+        if p.parent != OUTPUT_DIR.resolve() or not (p / "video-final.mp4").exists():
+            return None
+        return p
+
+    def handle_callback(self, chat_id: int | str, callback_data: str,
+                        callback_id: Optional[str] = None, message_id: Optional[int] = None):
+        if not self.is_authorized(chat_id):
+            self.answer_callback(callback_id, "⛔ Akses ditolak")
+            return
+
+        action, payload = callback_data, ""
+        if callback_data.startswith("cb:"):
+            entry = self._cb_get(callback_data)
+            if not entry:
+                self.answer_callback(callback_id, "Tombol kedaluwarsa, buka menu lagi.")
+                self.send_dashboard(chat_id)
+                return
+            action, payload = entry
+        self.answer_callback(callback_id)
+
+        try:
+            self._dispatch(chat_id, action, payload, message_id)
+        except Exception as exc:
+            self.send_message(chat_id, f"❌ <b>Terjadi kesalahan:</b> <code>{E(str(exc))[:800]}</code>")
+
+    def _dispatch(self, chat_id, action: str, payload: str, message_id: Optional[int]) -> None:
+        if action == "main_menu":
+            self.send_dashboard(chat_id)
+        elif action == "new_fast":
+            self.send_message(chat_id, "⚡ Ketik: <code>/cepat topik kamu</code>\natau pilih dari /dunia 🌍")
+        elif action == "new_hd":
+            self.send_message(chat_id, "🎬 Ketik: <code>/buat topik kamu</code>\natau pilih dari /dunia 🌍")
+        elif action == "world":
+            self.show_world(chat_id)
+        elif action == "lib":
+            self.show_library(chat_id)
+        elif action == "audit_latest":
+            self.audit_latest(chat_id)
+        elif action == "upload_hub":
+            self.show_upload_hub(chat_id)
+        elif action == "sosmed":
+            self.send_message(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]})
+        elif action == "schedule":
+            self.show_schedule(chat_id)
+        elif action == "schedule_auto":
+            from .uploader import schedule_weekly_batch
+            vids = list(reversed(self.list_videos(9)))
+            manifests = schedule_weekly_batch(vids) if vids else []
+            msg = f"🗓️ <b>{len(manifests)} video dijadwalkan</b> ke jam emas:\n\n"
+            for m in manifests:
+                msg += f"• <code>{E(m['publish_at'])}</code> — {E(m['title'][:55])}\n"
+            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [self._back_row()]})
+        elif action == "preset":
+            self.show_preset(chat_id)
+        elif action.startswith("preset_"):
+            self.state["preset"] = action.split("_", 1)[1]
+            self._save_state()
+            self.send_message(chat_id, f"✅ Preset render diubah ke <b>{self.preset.upper()}</b>.",
+                              reply_markup=self.get_main_keyboard())
+        elif action == "voice_menu":
+            self.show_voice_menu(chat_id)
+        elif action == "voice_toggle_dialogue":
+            self.state["dialogue"] = not self.dialogue_enabled
+            self._save_state()
+            self._apply_voice_env()
+            mode_txt = "Duet (Cewek + Cowok Brian)" if self.dialogue_enabled else "Solo Cewek (100% Cewek)"
+            self.send_message(chat_id, f"✅ Mode karakter diubah ke <b>{E(mode_txt)}</b>.")
+            self.show_voice_menu(chat_id)
+        elif action.startswith("voice_"):
+            vkey = action.split("_", 1)[1]
+            if vkey in HUMAN_VOICE_PRESETS:
+                self.state["voice"] = vkey
+                self._save_state()
+                self._apply_voice_env()
+                _, label = HUMAN_VOICE_PRESETS[vkey]
+                self.send_message(chat_id, f"✅ Suara cewek aktif: <b>{E(label)}</b>")
+                self.show_voice_menu(chat_id)
+        elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic"):
+            preset = "fast" if action == "gen_fast" else ("balanced" if action == "gen_hd" else self.preset)
+            self.execute_generation_flow(chat_id, payload, preset=preset)
+        elif action == "auto_random":
+            idea = get_random_viral_idea()
+            self.execute_generation_flow(chat_id, idea.get("title", "Kenapa kucing takut air?"), preset=self.preset)
+        elif action == "radar_topics":
+            ideas = get_curated_knowledge_bank()[:4]
+            trends = fetch_google_trends_id(limit=3)
+            msg = "📡 <b>REKOMENDASI TOPIK VIRAL HARI INI:</b>\n\n🔥 <b>Google Trends Indonesia:</b>\n"
+            for t in trends:
+                msg += f"• <code>{E(str(t))}</code>\n"
+            msg += "\n💡 <b>Ide Kurasi Berdaya Retensi Tinggi:</b>\n"
+            buttons = []
+            for item in ideas:
+                title = item["title"]
+                msg += f"• {E(title)}\n"
+                buttons.append([self._btn(f"▶️ {title[:38]}", "gen_pick", title)])
+            buttons.append(self._back_row())
+            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+        elif action == "wiki_topics":
+            wiki_items = fetch_wikipedia_did_you_know(limit=4)
+            msg = "🌐 <b>FAKTA UNIK WIKIPEDIA (TAHUKAH ANDA):</b>\n\n"
+            buttons = []
+            for item in wiki_items:
+                t = item["title"]
+                msg += f"• <i>{E(t)}</i>\n\n"
+                buttons.append([self._btn(f"▶️ {t[:38]}", "gen_pick", t)])
+            buttons.append(self._back_row())
+            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+        elif action == "batch_weekly_confirm":
+            msg = (
+                "🏭 <b>PABRIK KONTEN 7 HARI (21 VIDEO OTOMATIS)</b>\n\n"
+                f"Preset render: <b>{self.preset.upper()}</b>\n"
+                "📅 Jadwal otomatis jam emas: 07:30 • 12:15 • 19:45 WIB\n\n"
+                "Mulai sekarang di background PC?"
+            )
+            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+                [{"text": "🚀 Ya, Mulai Pabrik 21 Video!", "callback_data": "batch_weekly_run"}],
+                [{"text": "❌ Batal", "callback_data": "main_menu"}],
+            ]})
+        elif action == "batch_weekly_run":
+            self.run_batch(chat_id)
+        elif action == "status_queue":
+            self.send_status(chat_id)
+        elif action == "daily_report":
+            self.send_message(chat_id, format_daily_dispatch_report(), reply_markup=self.get_main_keyboard())
+        elif action == "cuan_guide":
+            self.send_cuan_guide(chat_id)
+        elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vseq"):
+            vdir = self._resolve_vdir(payload)
+            if not vdir:
+                self.send_message(chat_id, "Video tidak ditemukan (mungkin sudah dihapus).")
+                return
+            self._video_action(chat_id, action, vdir)
+        elif action.startswith("sequel"):
+            self._sequel(chat_id, payload)
+
+    def _video_action(self, chat_id, action: str, vdir: Path) -> None:
+        title = self._video_title(vdir)
+        if action == "vhub":
+            self.show_video_hub(chat_id, vdir)
+        elif action == "vsend":
+            self.send_message(chat_id, f"📤 Mengirim video ({_human_size(vdir / 'video-final.mp4')})...")
+            self.send_video(chat_id, vdir / "video-final.mp4", caption=f"🎬 <b>{E(title)}</b>",
+                            reply_markup=self.video_hub_keyboard(vdir))
+        elif action == "vcap":
+            self.send_caption_pack(chat_id, vdir)
+        elif action == "vcar":
+            slides = sorted((vdir / "carousel").glob("slide_*.png"))
+            if not slides:
+                self.send_message(chat_id, "Slide carousel belum ada untuk video ini.")
+                return
+            self.send_media_group(chat_id, slides, caption=f"📸 <b>Carousel 6 slide</b> — {E(title)}")
+        elif action == "vaud":
+            self.send_audit(chat_id, vdir)
+        elif action == "vcom":
+            self.send_first_comment(chat_id, vdir)
+        elif action == "vupd":
+            self.run_upload(chat_id, vdir, live=False)
+        elif action == "vupl":
+            if not self.owner_locked():
+                self.send_message(
+                    chat_id,
+                    "🔒 <b>Upload LIVE dikunci demi keamanan.</b>\nKunci bot dulu ke akunmu: kirim /myid, isi "
+                    "<code>TELEGRAM_CHAT_ID</code> di <code>.env</code>, lalu restart bot.\n"
+                    "Sementara itu kamu bisa <b>Uji Upload (Dry-Run)</b> atau upload manual memakai caption siap salin.",
+                    reply_markup=self.video_hub_keyboard(vdir),
+                )
+                return
+            self.send_message(
+                chat_id,
+                f"⚠️ <b>Konfirmasi UPLOAD LIVE</b>\n\n<b>{E(title)}</b>\nakan diterbitkan ke semua platform yang "
+                f"tersambung (lihat /sosmed). Lanjutkan?",
+                reply_markup={"inline_keyboard": [
+                    [self._btn("✅ Ya, Terbitkan Sekarang", "vupl_go", vdir.name)],
+                    [self._btn("❌ Batal", "vhub", vdir.name)],
+                ]},
+            )
+        elif action == "vupl_go":
+            if not self.owner_locked():
+                return
+            self.run_upload(chat_id, vdir, live=True)
+        elif action == "vseq":
+            self._sequel(chat_id, title)
+
+    def _sequel(self, chat_id, parent_topic: str) -> None:
+        sequel_data = generate_sequel_topic(parent_topic)
+        sequel_title = sequel_data.get("sequel_title", str(sequel_data)) if isinstance(sequel_data, dict) else str(sequel_data)
+        msg = (
+            f"🔮 <b>SEKUEL PART 2 DIRANCANG!</b>\n\n"
+            f"• Topik Awal: <i>\"{E(parent_topic)}\"</i>\n"
+            f"• Part 2: <b>\"{E(sequel_title)}\"</b>\n\nRakit sekarang?"
+        )
+        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+            [self._btn("⚡ Rakit Kilat 720p", "gen_fast", sequel_title), self._btn("🎬 Rakit 1080p", "gen_hd", sequel_title)],
+            self._back_row(),
+        ]})
+
+    def send_status(self, chat_id) -> None:
+        from .publishers import get_monetization_platforms_status
+        local_target = find_active_local_llm()
+        local_info = f"ONLINE ({local_target[1]})" if local_target else "Siaga (fallback otomatis)"
+        connected = [r["label"] for r in get_monetization_platforms_status() if r["connected"]]
+        msg = (
+            f"📊 <b>STATUS STUDIO</b>\n\n"
+            f"• Server PC        : <b>ONLINE</b>\n"
+            f"• Job render       : <b>{E(self.current_job) if self.current_job else 'Idle'}</b>\n"
+            f"• Preset render    : <b>{self.preset.upper()}</b>\n"
+            f"• Model lokal      : <b>{E(local_info)}</b>\n"
+            f"• Total video siap : <b>{len(self.list_videos(999))}</b>\n"
+            f"• Sosmed tersambung: <b>{E(', '.join(connected)) or 'belum ada (lihat /sosmed)'}</b>\n"
+            f"• Kunci pemilik    : <b>{'Ya' if self.owner_locked() else 'Belum (/myid)'}</b>\n"
+            f"• Folder output    : <code>data/output/</code>"
+        )
+        self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
+
+    def send_cuan_guide(self, chat_id) -> None:
+        guide = (
+            "💰 <b>STRATEGI CUAN (OMNICHANNEL, ORGANIK & AMAN)</b>\n\n"
+            "1. <b>YouTube Shorts</b> (💰💰💰💰💰): kejar 1.000 subscriber + 10 juta view Shorts/90 hari untuk YPP.\n"
+            "2. <b>Facebook Reels</b> (💰💰💰💰): Content Monetization, audiens dewasa Indonesia besar.\n"
+            "3. <b>TikTok</b> (💰💰💰💰): Creator Rewards butuh video ≥ 60 detik + keranjang kuning affiliate.\n"
+            "4. <b>Instagram</b> (💰💰💰): carousel 6 slide + brand deal.\n"
+            "5. <b>Affiliate</b>: pasang link di komentar pertama (pinned_comment) — paling cepat menghasilkan untuk akun baru.\n\n"
+            "📈 <b>Rumus:</b> 3 video/hari × 5 platform = 105 peluang viral per minggu.\n"
+            "⏰ Upload di 07:30 • 12:15 • 19:45 WIB. Balas 10 komentar pertama secepatnya.\n\n"
+            "<i>Angka proyeksi di /laporan adalah estimasi kasar, bukan jaminan penghasilan.</i>"
+        )
+        self.send_message(chat_id, guide, reply_markup=self.get_main_keyboard())
+
+    # ---------------------------------------------------------- generation
+    def run_batch(self, chat_id) -> None:
+        if not self._job_lock.acquire(blocking=False):
+            self.send_message(chat_id, f"⏳ Masih ada job berjalan: <i>{E(self.current_job or '')}</i>")
+            return
+        self.current_job = "Pabrik 21 video"
+        self.send_message(chat_id, "⚙️ <b>PABRIK KONTEN DIMULAI!</b>\n21 video diproduksi bertahap di PC.")
+        preset = self.preset
+
+        def _batch_worker():
+            class _BatchArgs:
+                def __init__(self):
+                    self.count = 21
+                    self.weekly = True
+                    self.style = 6
+                    self.demo = True
+                    self.preset = preset
+                    self.fast = preset == "fast"
+            try:
+                cmd_batch(_BatchArgs())
+                self.send_message(chat_id, "🎉 <b>PABRIK KONTEN 7 HARI SELESAI!</b>\nCek /video dan /jadwal.")
+            except Exception as exc:
+                self.send_message(chat_id, f"❌ <b>Pabrik Konten Gagal:</b>\n<code>{E(str(exc))}</code>")
+            finally:
+                self.current_job = None
+                self._job_lock.release()
+
+        threading.Thread(target=_batch_worker, daemon=True).start()
+
+    def execute_generation_flow(self, chat_id: int | str, topic: str, preset: Optional[str] = None):
+        """Rakit video di background thread dengan bubble progres live."""
+        topic = (topic or "").strip()
+        if not topic:
+            return
+        preset = preset or self.preset
+        if not self._job_lock.acquire(blocking=False):
+            self.send_message(chat_id, f"⏳ Studio sedang merender: <i>{E(self.current_job or '')}</i>\nTunggu selesai ya!")
+            return
+        self.current_job = topic[:80]
+        mode_label = "⚡ KILAT 720p @ 24fps" if preset == "fast" else f"🎬 FULL HD 1080p ({preset})"
+
+        def _worker():
+            t0 = time.time()
+            mid = self.send_message(chat_id, f"⚙️ <b>MULAI MERAKIT</b> — {mode_label}\n🎯 <i>{E(topic)}</i>")
+            tee = _StageTee(sys.stdout)
+            done = threading.Event()
+
+            def _ticker():
+                while not done.wait(8):
+                    self.edit_message(
+                        chat_id, mid,
+                        f"⚙️ <b>MERAKIT VIDEO</b> — {mode_label}\n🎯 <i>{E(topic)}</i>\n\n"
+                        f"⏱️ {int(time.time() - t0)} detik\n📍 {E(tee.last_stage)}",
+                    )
+
+            threading.Thread(target=_ticker, daemon=True).start()
+            used_demo = False
+            try:
+                with contextlib.redirect_stdout(tee):
+                    try:
+                        out_dir = cmd_auto(_Args(topic=topic, style=6, demo=False, preset=preset))
+                    except Exception as first_exc:
+                        # Fallback otomatis: naskah kurasi demo jika AI cloud gagal / key kosong
+                        print(f"[Telegram] AI cloud gagal ({first_exc}); memakai naskah demo.")
+                        used_demo = True
+                        out_dir = cmd_auto(_Args(topic=topic, style=6, demo=True, preset=preset))
+                done.set()
+                elapsed = int(time.time() - t0)
+                out_dir = Path(out_dir)
+                final_video = out_dir / "video-final.mp4"
+
+                audit_txt = ""
+                try:
+                    from .analytics import analyze_video_package
+                    a = analyze_video_package(out_dir)
+                    audit_txt = (f"⭐ Skor Viral <b>{a['viral_score']}/100</b> • {E(a['resolution'])} @ {a['fps']}fps • "
+                                 f"{a['duration_sec']}s • {a['size_mb']} MB")
+                except Exception:
+                    pass
+
+                self.edit_message(
+                    chat_id, mid,
+                    f"✅ <b>SELESAI dalam {elapsed} detik!</b> — {mode_label}\n🎯 <i>{E(topic)}</i>\n{audit_txt}"
+                    + ("\n<i>(naskah demo dipakai karena AI cloud belum tersedia)</i>" if used_demo else ""),
+                )
+                if (out_dir / "cover.jpg").exists():
+                    self.send_photo(chat_id, out_dir / "cover.jpg", caption="🖼️ <b>Cover Thumbnail</b>")
+                if final_video.exists():
+                    self.send_video(chat_id, final_video, caption=f"🎬 <b>{E(self._video_title(out_dir))}</b>\n{audit_txt}")
+                self.send_message(chat_id, "👇 <b>Langkah berikutnya</b> — salin caption, audit, atau upload:",
+                                  reply_markup=self.video_hub_keyboard(out_dir))
+            except Exception as exc:
+                done.set()
+                self.edit_message(chat_id, mid, f"❌ <b>Gagal merakit:</b>\n<code>{E(str(exc))[:1500]}</code>")
+            finally:
+                done.set()
+                self.current_job = None
+                self._job_lock.release()
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    # -------------------------------------------------------------- polling
+    def start_polling(self):
+        """Loop long-polling penerima pesan Telegram."""
+        if not self.token:
+            print("\n" + "=" * 60)
+            print("  [PERINGATAN] TELEGRAM_BOT_TOKEN belum diisi di file .env!")
+            print("  1. Buka Telegram, cari @BotFather → /newbot")
+            print("  2. Salin token → .env: TELEGRAM_BOT_TOKEN=token_anda")
+            print("=" * 60 + "\n")
+            return
+
+        me = self.api_call("getMe") or {}
+        self.register_bot_commands()
+        print("\n" + "=" * 60)
+        print(f"  🤖 TELEGRAM STUDIO BOT AKTIF: @{me.get('username', '?')}")
+        print("  Buka Telegram di HP dan kirim /start ke bot.")
+        print(f"  Kunci pemilik: {'AKTIF' if self.owner_locked() else 'BELUM (kirim /myid ke bot)'}")
+        print("  Tekan Ctrl+C untuk berhenti.")
+        print("=" * 60 + "\n")
+
+        self.is_running = True
+        last_409_warn = 0.0
+        max_sec_raw = (os.environ.get("TELEGRAM_MAX_SECONDS") or "").strip()
+        max_seconds = int(max_sec_raw) if max_sec_raw.isdigit() and int(max_sec_raw) > 0 else 0
+        t_session_start = time.monotonic()
+        if max_seconds > 0:
+            print(f"  ⏱️ Mode sesi terjadwal aktif: berjalan selama {max_seconds} detik.", flush=True)
+
+        while self.is_running:
+            if max_seconds > 0 and (time.monotonic() - t_session_start) >= max_seconds:
+                print("\n[Telegram] Batas waktu sesi tercapai, menunggu job aktif selesai...", flush=True)
+                break
+            poll_timeout = 25
+            if max_seconds > 0:
+                rem = max_seconds - (time.monotonic() - t_session_start)
+                poll_timeout = max(2, min(25, int(rem)))
+            try:
+                resp = requests.get(
+                    f"{API_BASE}{self.token}/getUpdates",
+                    params={"offset": self.last_update_id + 1, "timeout": poll_timeout,
+                            "allowed_updates": json.dumps(["message", "callback_query"])},
+                    timeout=poll_timeout + 10,
+                )
+                if resp.status_code == 409:
+                    now = time.monotonic()
+                    if now - last_409_warn >= 60.0:
+                        print(
+                            "[Telegram Conflict 409] Bot lain dengan token sama sedang aktif. "
+                            "Matikan bot di laptop jika sudah online di cloud.",
+                            flush=True,
+                        )
+                        last_409_warn = now
+                    time.sleep(5)
+                    continue
+                if resp.status_code != 200:
+                    time.sleep(3)
+                    continue
+                updates = resp.json().get("result", [])
+                for update in updates:
+                    self.last_update_id = update["update_id"]
+                    try:
+                        if "message" in update and "text" in update["message"]:
+                            m = update["message"]
+                            self.handle_message(m["chat"]["id"], m["text"])
+                        elif "callback_query" in update:
+                            cb = update["callback_query"]
+                            msg = cb.get("message") or {}
+                            chat_id = (msg.get("chat") or {}).get("id") or cb["from"]["id"]
+                            self.handle_callback(chat_id, cb.get("data", ""), cb.get("id"), msg.get("message_id"))
+                    except Exception as exc:
+                        print(f"[Telegram Handler Error]: {exc}")
+                if updates:
+                    self._save_state()
+            except KeyboardInterrupt:
+                self.is_running = False
+            except Exception:
+                time.sleep(3)
+
+        # Tunggu bila ada proses render video yang masih berjalan di background thread
+        while self.current_job is not None or self._job_lock.locked():
+            print(f"  ⏳ Menunggu render '{self.current_job}' selesai sebelum menutup sesi...", flush=True)
+            time.sleep(3)
+
+        # Konfirmasi offset terakhir ke server Telegram agar pesan terakhir tidak diulang di sesi berikutnya
+        if self.last_update_id > 0:
+            try:
+                requests.get(
+                    f"{API_BASE}{self.token}/getUpdates",
+                    params={"offset": self.last_update_id + 1, "timeout": 0, "limit": 1},
+                    timeout=10,
+                )
+            except Exception:
+                pass
+        self._save_state()
+
+
+def _start_health_server() -> None:
+    """Jalankan HTTP server healthcheck ringan di background (untuk Hugging Face Spaces / Cloud PaaS)."""
+    port_str = (os.environ.get("PORT") or ("7860" if os.environ.get("SPACE_ID") else "")).strip()
+    if not port_str or not port_str.isdigit():
+        return
+    port = int(port_str)
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = (
+                b'{"ok":true,"service":"social-shorts-telegram-bot","status":"online"}'
+                if self.path.startswith("/health")
+                else b"<html><body style='font-family:sans-serif;text-align:center;padding:40px'>"
+                     b"<h2>&#127916; Social Shorts Studio &mdash; Telegram Bot Active</h2>"
+                     b"<p>Worker container berjalan normal 24/7. Gunakan aplikasi Telegram untuk mengontrol studio.</p>"
+                     b"</body></html>"
+            )
+            ctype = "application/json" if self.path.startswith("/health") else "text/html; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_HEAD(self):
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    def _serve():
+        try:
+            srv = ThreadingHTTPServer(("0.0.0.0", port), _HealthHandler)
+            print(f"  🌐 Healthcheck HTTP aktif di port {port}", flush=True)
+            srv.serve_forever()
+        except Exception as exc:
+            print(f"  [Health Server Warning] Gagal bind port {port}: {exc}", flush=True)
+
+    threading.Thread(target=_serve, daemon=True).start()
+
+
+def main():
+    _start_health_server()
+    agent = TelegramShortsAgent()
+
+    def _handle_sigterm(_signum, _frame):
+        print("\n[Telegram] Menerima SIGTERM, menghentikan bot dengan aman...", flush=True)
+        agent.is_running = False
+
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _handle_sigterm)
+
+    try:
+        agent.start_polling()
+    except KeyboardInterrupt:
+        print("\nBot dihentikan.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,122 @@
+name: Telegram Shorts Studio 24/7
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
+
+concurrency:
+  group: telegram-shorts-studio-bot
+  cancel-in-progress: false
+
+jobs:
+  telegram-studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install system fonts & FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-color-emoji libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Cache Remotion node_modules & Headless Browser
+        id: cache-remotion-deps
+        uses: actions/cache@v4
+        with:
+          path: remotion_engine/node_modules
+          key: remotion-deps-v1-${{ runner.os }}-${{ hashFiles('remotion_engine/package-lock.json') }}
+
+      - name: Install Remotion dependencies & Chrome Headless Shell
+        if: steps.cache-remotion-deps.outputs.cache-hit != 'true'
+        working-directory: remotion_engine
+        run: |
+          npm ci --no-audit --no-fund
+          npx remotion browser ensure
+
+      - name: Cache Remotion Webpack Bundle
+        id: cache-remotion-bundle
+        uses: actions/cache@v4
+        with:
+          path: remotion_engine/.remotion_bundle_cache
+          key: remotion-bundle-v1-${{ runner.os }}-${{ hashFiles('remotion_engine/src/**', 'remotion_engine/public/**', 'remotion_engine/package-lock.json') }}
+
+      - name: Pre-warm Remotion Bundle
+        working-directory: remotion_engine
+        run: node render_explainer.mjs --bundle-only
+
+      - name: Restore Telegram Bot State
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            data/telegram_state.json
+            data/analytics_history.json
+          key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            telegram-state-
+
+      - name: Run Telegram Shorts Studio Bot Session
+        env:
+          PYTHONUNBUFFERED: "1"
+          REMOTION_CONCURRENCY: "3"
+          REMOTION_GL: "swangle"
+          TELEGRAM_MAX_SECONDS: "1200"
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_MODEL: ${{ secrets.AI_MODEL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          VOICE_PROVIDER: ${{ secrets.VOICE_PROVIDER }}
+          EDGE_TTS_VOICE: ${{ secrets.EDGE_TTS_VOICE }}
+          EDGE_TTS_MOMO_VOICE: ${{ secrets.EDGE_TTS_MOMO_VOICE }}
+          EDGE_TTS_RATE: ${{ secrets.EDGE_TTS_RATE }}
+          VOICE_DIALOGUE: ${{ secrets.VOICE_DIALOGUE }}
+        run: |
+          mkdir -p data/output data/drafts data/approved data/temp_remotion
+          python -u -m app.telegram_bot
+
+      - name: Save Telegram Bot State
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            data/telegram_state.json
+            data/analytics_history.json
+          key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Chain Next 24/7 Bot Session
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GH_WORKFLOW_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            QUEUED=$(gh run list --workflow=telegram-studio.yml --status=queued --json databaseId --jq 'length' || echo "0")
+            if [ "$QUEUED" = "0" ]; then
+              echo "Menjadwalkan sesi berikutnya agar bot standby 24/7 tanpa jeda..."
+              gh workflow run telegram-studio.yml || true
+            fi
+          fi
