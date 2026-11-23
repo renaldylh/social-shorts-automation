@@ -880,9 +880,8 @@ class TelegramShortsAgent:
             if len(parts) >= 2:
                 vid = parts[0]
                 cidx = int(parts[1]) if parts[1].isdigit() else 1
-                preset = "fast" if action == "clip_fast" else ("balanced" if action == "clip_hd" else self.preset)
-                mode = "splitscreen" if action == "clip_split" else "transformative"
-                self.execute_clipper_render(chat_id, vid, cidx, preset=preset, mode=mode)
+                mode = "splitscreen" if action == "clip_split" else ("zoomcrop" if action == "clip_fast" else "cinema")
+                self.execute_clipper_render(chat_id, vid, cidx, preset="fast", mode=mode)
         elif action == "clip_all":
             self.execute_clipper_batch_all(chat_id, payload)
         elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vseq"):
@@ -1112,17 +1111,17 @@ class TelegramShortsAgent:
                     ]
                     payload_key = f"{vid}|{idx}"
                     rows.append([
-                        self._btn(f"🎬 Klip #{idx} Full HD (Aman Monet)", "clip_hd", payload_key),
-                        self._btn(f"⚡ Klip #{idx} Kilat 720p", "clip_fast", payload_key),
+                        self._btn(f"🎬 Potong Klip #{idx} (Video Utuh + Sub)", "clip_hd", payload_key),
+                        self._btn(f"🔍 Klip #{idx} Zoom Penuh 9:16", "clip_fast", payload_key),
                     ])
                     rows.append([
-                        self._btn(f"✂️ Klip #{idx} Hybrid Split-Screen (2 Panel)", "clip_split", payload_key),
+                        self._btn(f"✂️ Klip #{idx} Split-Screen (2 Panel)", "clip_split", payload_key),
                     ])
 
-                rows.append([self._btn("🔥 RAKIT SEMUA 3 KLIP SEKALIGUS (Kilat 720p)", "clip_all", vid)])
+                rows.append([self._btn("🔥 POTONG SEMUA 3 KLIP SEKALIGUS (Video Utuh + Sub)", "clip_all", vid)])
                 rows.append(self._back_row())
 
-                lines.append("\n👇 <b>Pilih klip yang ingin langsung dirakit di server cloud:</b>")
+                lines.append("\n👇 <b>Pilih mode potong klip (Video &amp; Audio Asli Tetap Utuh + Hook + Subtitle):</b>")
                 self.edit_message(chat_id, mid, "\n".join(lines), reply_markup={"inline_keyboard": rows})
             except Exception as exc:
                 self.edit_message(chat_id, mid, f"❌ <b>Gagal membedah link YouTube:</b>\n<code>{E(str(exc))[:1200]}</code>")
@@ -1154,8 +1153,10 @@ class TelegramShortsAgent:
         clip = next((c for c in clips if int(c.get("clip_index", 1)) == int(clip_index)), clips[0])
         topic_title = clip["hook_title"]
         self.current_job = f"[Clipper #{clip_index}] {topic_title[:60]}"
-        mode_badge = "✂️ HYBRID SPLIT-SCREEN" if mode == "splitscreen" else (
-            "⚡ CLIPPER KILAT 720p" if preset == "fast" else "🛡️ CLIPPER FULL HD 1080p (ANTI-GAGAL MONET)"
+        mode_badge = (
+            "✂️ SPLIT-SCREEN 2 PANEL"
+            if mode == "splitscreen"
+            else ("🔍 ZOOM PENUH 9:16 + SUBTITLE" if mode == "zoomcrop" else "🎬 VIDEO ASLI UTUH + HOOK + SUBTITLE")
         )
 
         def _worker():
@@ -1255,40 +1256,64 @@ class TelegramShortsAgent:
             t0 = time.time()
             mid = self.send_message(
                 chat_id,
-                f"🔥 <b>MERAKIT 3 KLIP VIRAL SEKALIGUS (1 VIDEO → 3 SHORTS)</b>\n"
-                f"📺 Sumber: <i>{E(intel['title'][:80])}</i>\n"
-                f"🛡️ Mode: Transformative 720p Kilat (Anti-Gagal Monet)",
+                f"🔥 <b>MEMOTONG 3 KLIP VIRAL SEKALIGUS (VIDEO ASLI UTUH + HOOK + SUBTITLE)</b>\n"
+                f"📺 Sumber: <i>{E(intel['title'][:80])}</i>",
             )
-            try:
-                for idx, clip in enumerate(clips, 1):
+            tee = _StageTee(sys.stdout)
+            done = threading.Event()
+            state_box = {"idx": 1, "clip": clips[0]}
+
+            def _ticker():
+                while not done.wait(5):
+                    c = state_box["clip"]
+                    idx = state_box["idx"]
                     self.edit_message(
                         chat_id,
                         mid,
-                        f"🔥 <b>MERAKIT KLIP {idx}/{len(clips)}</b>\n"
-                        f"🎯 <b>{E(clip['hook_title'])}</b> (<code>{E(clip['timestamp_label'])}</code>)\n"
-                        f"⏱️ Total waktu berjalan: {int(time.time() - t0)} detik",
+                        f"🔥 <b>MEMOTONG KLIP {idx}/{len(clips)} (VIDEO ASLI + HOOK + SUBTITLE)</b>\n"
+                        f"🎯 <b>{E(c['hook_title'])}</b> (<code>{E(c['timestamp_label'])}</code>)\n\n"
+                        f"⏱️ Total waktu berjalan: {int(time.time() - t0)} detik\n"
+                        f"📍 {E(tee.last_stage)}",
                     )
-                    out_dir = Path(render_clipped_short(intel, clip, preset="fast", mode="transformative"))
-                    final_video = out_dir / "video-final.mp4"
-                    if final_video.exists():
-                        self.send_video(
+
+            threading.Thread(target=_ticker, daemon=True).start()
+            try:
+                with contextlib.redirect_stdout(tee):
+                    for idx, clip in enumerate(clips, 1):
+                        state_box["idx"] = idx
+                        state_box["clip"] = clip
+                        self.edit_message(
                             chat_id,
-                            final_video,
-                            caption=(
-                                f"🎬 <b>[Klip #{idx}/3] {E(clip['hook_title'])}</b>\n"
-                                f"⏱️ Segmen: <code>{E(clip['timestamp_label'])}</code> ({E(intel['channel'])})\n"
-                                f"🛡️ <b>Perisai Monetisasi:</b> LOLOS (100% Transformative)"
-                            ),
-                            reply_markup=self.video_hub_keyboard(out_dir),
+                            mid,
+                            f"🔥 <b>MEMOTONG KLIP {idx}/{len(clips)} (VIDEO ASLI + HOOK + SUBTITLE)</b>\n"
+                            f"🎯 <b>{E(clip['hook_title'])}</b> (<code>{E(clip['timestamp_label'])}</code>)\n\n"
+                            f"⏱️ Total waktu berjalan: {int(time.time() - t0)} detik\n"
+                            f"📍 {E(tee.last_stage)}",
                         )
+                        out_dir = Path(render_clipped_short(intel, clip, preset="fast", mode="cinema"))
+                        final_video = out_dir / "video-final.mp4"
+                        if final_video.exists():
+                            self.send_video(
+                                chat_id,
+                                final_video,
+                                caption=(
+                                    f"🎬 <b>[Klip #{idx}/3] {E(clip['hook_title'])}</b>\n"
+                                    f"⏱️ Segmen Video Asli: <code>{E(clip['timestamp_label'])}</code> ({E(intel['channel'])})\n"
+                                    f"🛡️ <b>Video &amp; Audio Asli Utuh + Hook Banner + Subtitle Karaoke</b>"
+                                ),
+                                reply_markup=self.video_hub_keyboard(out_dir),
+                            )
+                done.set()
                 self.edit_message(
                     chat_id,
                     mid,
-                    f"✅ <b>SELESAI! 3 Video Shorts Viral dari 1 Video Panjang berhasil dirakit dalam {int(time.time() - t0)} detik!</b>",
+                    f"✅ <b>SELESAI! 3 Klip Video Asli + Hook + Subtitle berhasil dipotong dalam {int(time.time() - t0)} detik!</b>",
                 )
             except Exception as exc:
+                done.set()
                 self.edit_message(chat_id, mid, f"❌ <b>Batch Clipper terhenti:</b> <code>{E(str(exc))[:1200]}</code>")
             finally:
+                done.set()
                 self.current_job = None
                 self._job_lock.release()
 

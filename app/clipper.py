@@ -1,23 +1,19 @@
-"""AI Viral Clipper Anti-Gagal Monet (YouTube Long-to-Shorts Transformative Clipper).
+"""AI Viral Clipper Anti-Gagal Monet (Real YouTube Video Cutter + Hook Banner + Karaoke Subtitles).
 
-Mengubah 1 video panjang YouTube (podcast, dokumenter, edukasi, berita, talkshow) menjadi
-3 video Shorts/TikTok vertikal (9:16) berpotensi viral tinggi yang 100% AMAN MONETISASI
-(Anti Reused Content / Konten Berulang YouTube YPP & TikTok Creativity Program).
-
-6 Lapisan Perisai Monetisasi (Anti-Gagal Monet):
-  1. AI Viral Moment Hunter: Memindai transkrip/chapter/metadata video panjang & memilih
-     3 segmen puncak retensi (30–50 detik) beserta timestamp presisi.
-  2. Transformative Script & Commentary Rewrite: Menulis ulang isi segmen menjadi naskah
-     ulasan/storytelling/breakdown baru (bukan sekadar potong mentah yang ditolak YPP).
-  3. Neural Human Voiceover Duet (-14 LUFS): Narasi komentator orisinal (Emma & Brian)
-     sebagai nilai tambah edukatif/analitis (syarat mutlak Fair Use & Monetisasi).
-  4. Visual Transformation 9:16:
-     - Mode Transformative 1080p (Default): Koreografi 8-beat Motion Graphics 2D Remotion +
-       Kinetic Captions kuning-putih.
-     - Mode Hybrid Split-Screen: Panel atas cuplikan visual tertransformasi (crop + zoom +
-       color-grade) + panel bawah visual kinetic satisfying + Karaoke Subtitle Hormozi.
-  5. Audio Fingerprint Shield: Mastering ulang -14 LUFS + sidechain BGM bebas royalti + SFX beat.
-  6. Atribusi & Konteks Ulasan: Menyertakan kredit sumber & konteks edukasi di metadata/caption.
+Sesuai standar Clipper Viral TikTok / YouTube Shorts:
+  1. VIDEO & AUDIO ASLI TETAP UTUH: Mengunduh video YouTube sumber dan memotongnya
+     di titik Hook / momen terbaik (30–50 detik per klip) tanpa mengubahnya jadi kartun.
+  2. LAYOUT VERTIKAL 9:16 (720x1280):
+     - Mode 'cinema' (Default): Video asli 16:9 tampil UTUH di tengah (tidak terpotong kiri-kanan,
+       cocok untuk bola/podcast/talkshow) dengan latar belakang blur dinamis 9:16.
+     - Mode 'zoomcrop': Video asli di-zoom penuh memenuhi layar vertikal 9:16.
+     - Mode 'splitscreen': Video asli di panel atas + visual satisfying kinetik di panel bawah.
+  3. HOOK BANNER ATAS + SUBTITLE KARAOKE BAWAH:
+     - Menambahkan Banner Hook Headline tebal di bagian atas layar.
+     - Membakar (burn-in) Subtitle Karaoke (kuning-putih aktif) dari transkrip waktu tersebut.
+  4. PERISAI ANTI-GAGAL MONET:
+     - Transformasi komposisi kanvas 9:16 + Hook Header + Subtitle + Color Grade ringan
+       (contrast/saturation) + normalisasi audio agar lolos kurasi nilai tambah.
 """
 
 from __future__ import annotations
@@ -25,12 +21,14 @@ from __future__ import annotations
 import html
 import json
 import re
+import shutil
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
-import urllib.parse
 
 import requests
+from PIL import Image, ImageDraw, ImageFont
 
 from .ai import _clean_json_response, _collect_cloud_candidates
 from .config import ROOT
@@ -158,7 +156,7 @@ def _parse_timedtext_xml_or_json3(captions_url: str) -> list[dict]:
                     continue
                 start_s = float(ev.get("tStartMs", 0)) / 1000.0
                 dur_s = float(ev.get("dDurationMs", 3000)) / 1000.0
-                segments.append({"start": round(start_s, 1), "end": round(start_s + dur_s, 1), "text": txt})
+                segments.append({"start": round(start_s, 2), "end": round(start_s + dur_s, 2), "text": txt})
             if segments:
                 return segments
     except Exception:
@@ -172,14 +170,14 @@ def _parse_timedtext_xml_or_json3(captions_url: str) -> list[dict]:
                 du = float(m.group(2))
                 tx = html.unescape(re.sub(r"<[^>]+>", "", m.group(3))).replace("\n", " ").strip()
                 if tx:
-                    segments.append({"start": round(st, 1), "end": round(st + du, 1), "text": tx})
+                    segments.append({"start": round(st, 2), "end": round(st + du, 2), "text": tx})
     except Exception:
         pass
     return segments
 
 
 def fetch_youtube_intel(url_or_id: str) -> dict:
-    """Ekstrak metadata, chapter, deskripsi, dan transkrip video YouTube secara tahan-banting."""
+    """Ekstrak metadata, chapter, deskripsi, dan transkrip video YouTube."""
     vid = extract_youtube_id(url_or_id)
     if not vid:
         raise ValueError("Tautan YouTube tidak valid. Contoh: https://youtu.be/dQw4w9WgXcQ")
@@ -194,57 +192,60 @@ def fetch_youtube_intel(url_or_id: str) -> dict:
     chapters: list[dict] = []
     segments: list[dict] = []
 
-    # Coba lewat yt-dlp metadata (tanpa download stream video besar)
     try:
         import yt_dlp
 
-        ydl_opts = {
-            "quiet": True,
-            "no_warnings": True,
-            "skip_download": True,
-            "noplaylist": True,
-            "socket_timeout": 15,
-            "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-        }
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info = ydl.extract_info(canonical_url, download=False) or {}
-            title = str(info.get("title") or title).strip()
-            channel = str(info.get("uploader") or info.get("channel") or channel).strip()
-            duration_sec = int(info.get("duration") or 0)
-            description = str(info.get("description") or "")[:3000]
-            raw_chapters = info.get("chapters") or []
-            for ch in raw_chapters[:15]:
-                if isinstance(ch, dict):
-                    chapters.append({
-                        "start": float(ch.get("start_time") or 0),
-                        "end": float(ch.get("end_time") or 0),
-                        "title": str(ch.get("title") or ""),
-                    })
+        for client_list in (["android_vr", "tv_embedded", "ios"], ["android", "web"]):
+            try:
+                ydl_opts = {
+                    "quiet": True,
+                    "no_warnings": True,
+                    "skip_download": True,
+                    "noplaylist": True,
+                    "socket_timeout": 15,
+                    "extractor_args": {"youtube": {"player_client": client_list}},
+                }
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    info = ydl.extract_info(canonical_url, download=False) or {}
+                    title = str(info.get("title") or title).strip()
+                    channel = str(info.get("uploader") or info.get("channel") or channel).strip()
+                    duration_sec = int(info.get("duration") or duration_sec or 0)
+                    description = str(info.get("description") or description)[:3000]
+                    raw_chapters = info.get("chapters") or []
+                    for ch in raw_chapters[:15]:
+                        if isinstance(ch, dict):
+                            chapters.append({
+                                "start": float(ch.get("start_time") or 0),
+                                "end": float(ch.get("end_time") or 0),
+                                "title": str(ch.get("title") or ""),
+                            })
 
-            # Cek URL subtitle otomatis atau manual (id / en)
-            subs_pool = {}
-            subs_pool.update(info.get("automatic_captions") or {})
-            subs_pool.update(info.get("subtitles") or {})
-            chosen_url = ""
-            for lang_pref in ("id", "id-ID", "en", "en-US", "en-orig"):
-                tracks = subs_pool.get(lang_pref) or []
-                for tr in tracks:
-                    if isinstance(tr, dict) and tr.get("url"):
-                        chosen_url = tr["url"]
-                        if tr.get("ext") == "json3":
+                    subs_pool = {}
+                    subs_pool.update(info.get("automatic_captions") or {})
+                    subs_pool.update(info.get("subtitles") or {})
+                    chosen_url = ""
+                    for lang_pref in ("id", "id-ID", "en", "en-US", "en-orig"):
+                        tracks = subs_pool.get(lang_pref) or []
+                        for tr in tracks:
+                            if isinstance(tr, dict) and tr.get("url"):
+                                chosen_url = tr["url"]
+                                if tr.get("ext") == "json3":
+                                    break
+                        if chosen_url:
                             break
-                if chosen_url:
-                    break
-            if not chosen_url and subs_pool:
-                first_tracks = next(iter(subs_pool.values()), [])
-                if first_tracks and isinstance(first_tracks[0], dict):
-                    chosen_url = str(first_tracks[0].get("url") or "")
-            if chosen_url:
-                segments = _parse_timedtext_xml_or_json3(chosen_url)
+                    if not chosen_url and subs_pool:
+                        first_tracks = next(iter(subs_pool.values()), [])
+                        if first_tracks and isinstance(first_tracks[0], dict):
+                            chosen_url = str(first_tracks[0].get("url") or "")
+                    if chosen_url:
+                        segments = _parse_timedtext_xml_or_json3(chosen_url)
+                    if duration_sec > 0:
+                        break
+            except Exception:
+                continue
     except Exception as exc:
         print(f"[Clipper Info] yt-dlp metadata notice ({exc}); memakai fallback halaman/oEmbed.")
 
-    # Fallback HTML watch page bila durasi / deskripsi / transkrip masih kosong
     if not duration_sec or not description or not segments:
         fb = _fetch_watch_page_fallback(vid)
         if not title and fb.get("title"):
@@ -259,11 +260,10 @@ def fetch_youtube_intel(url_or_id: str) -> dict:
             segments = _parse_timedtext_xml_or_json3(fb["captions_url"])
 
     if not title:
-        title = f"Sorotan Video YouTube ({vid})"
+        title = f"Highlight Video YouTube ({vid})"
     if duration_sec <= 0:
-        duration_sec = 480  # asumsi default 8 menit jika metadata durasi tidak diekspos
+        duration_sec = 480
 
-    # Rangkum transkrip dengan penanda timestamp setiap ~30 detik agar muat di prompt AI
     transcript_summary_lines: list[str] = []
     if segments:
         bucket_start = -1.0
@@ -292,6 +292,7 @@ def fetch_youtube_intel(url_or_id: str) -> dict:
         "description": description,
         "chapters": chapters,
         "transcript_text": transcript_text,
+        "transcript_segments": segments[:800],
         "has_transcript": bool(segments),
     }
 
@@ -310,7 +311,6 @@ def _compute_clip_windows(duration_sec: int, chapters: list[dict], max_clips: in
             windows.append((st, en, str(ch.get("title") or "")))
         return windows
 
-    # Bagi ke 3 zona retensi terbaik: Early Hook (15%), Mid Climax (48%), Final Twist (75%)
     ratios = [0.12, 0.45, 0.72][:max_clips]
     for idx, r in enumerate(ratios, 1):
         st = round(max(5.0, min(dur - 45.0, dur * r)), 1)
@@ -319,56 +319,71 @@ def _compute_clip_windows(duration_sec: int, chapters: list[dict], max_clips: in
     return windows
 
 
+def _extract_segment_subtitles(intel: dict, start_sec: float, end_sec: float, hook_title: str, why_viral: str) -> list[dict]:
+    """Ambil kata-kata subtitle asli dari rentang [start_sec, end_sec], atau buat caption highlight jika video tanpa CC."""
+    segs = intel.get("transcript_segments") or []
+    clip_dur = max(15.0, float(end_sec) - float(start_sec))
+    words_out: list[dict] = []
+
+    matching_segs = [
+        s for s in segs
+        if float(s.get("end", 0)) > start_sec and float(s.get("start", 0)) < end_sec
+    ]
+
+    if matching_segs:
+        for s in matching_segs:
+            rel_start = max(0.05, float(s["start"]) - start_sec)
+            rel_end = min(clip_dur - 0.1, float(s["end"]) - start_sec)
+            if rel_end <= rel_start:
+                rel_end = min(clip_dur, rel_start + 1.5)
+            seg_words = [w.strip() for w in str(s.get("text") or "").split() if w.strip()]
+            if not seg_words:
+                continue
+            w_dur = max(0.12, (rel_end - rel_start) / len(seg_words))
+            t = rel_start
+            for w in seg_words:
+                words_out.append({
+                    "word": w,
+                    "start": round(t, 3),
+                    "end": round(min(clip_dur, t + w_dur), 3),
+                })
+                t += w_dur
+        if words_out:
+            return words_out
+
+    # Jika video asli tidak punya CC (misal: highlight pertandingan bola / musik),
+    # tampilkan teks highlight & hook secara bertahap tanpa merusak suara asli!
+    fallback_lines = [
+        hook_title,
+        f"Sorotan momen terbaik menit {fmt_timestamp(start_sec)} sampai {fmt_timestamp(end_sec)}!",
+        why_viral or f"Perhatikan detik-detik krusial dari {intel.get('title', 'video ini')}!",
+        "Tonton sampai habis dan tulis pendapatmu di kolom komentar!",
+    ]
+    full_text = " ".join(fallback_lines)
+    from .subtitles import extract_word_timestamps
+    return extract_word_timestamps(None, script_text=full_text, total_seconds=clip_dur)
+
+
 def _fallback_viral_clips(intel: dict, max_clips: int = 3) -> list[dict]:
-    """Hasilkan 3 paket klip viral transformatif secara deterministik bila AI cloud sedang limit."""
+    """Hasilkan 3 kandidat potongan klip dengan Hook tajam dari video panjang."""
     title = intel["title"]
-    channel = intel["channel"]
+    clean_base = re.sub(r"\s*[\|\-–]\s*.*$", "", title).strip() or title[:48]
     windows = _compute_clip_windows(intel["duration_sec"], intel["chapters"], max_clips=max_clips)
 
-    angles = [
-        (
-            "Hook Kontroversial & Fakta Pembuka",
-            94,
-            "Membuka dengan paradoks yang memancing rasa penasaran penonton di 3 detik pertama.",
-            "Ulasan Edukatif & Bedah Fakta Inti (Commentary Breakdown)",
-        ),
-        (
-            "Momen Puncak & Rahasia yang Jarang Diketahui",
-            92,
-            "Menyoroti bagian klimaks video dengan penjelasan visual yang mudah dipahami.",
-            "Analisis Mendalam & Visualisasi Konsep (Fair Use Educational)",
-        ),
-        (
-            "Plot Twist & Kesimpulan Mengejutkan",
-            90,
-            "Menutup dengan kesimpulan tak terduga yang memancing diskusi di kolom komentar.",
-            "Opini Kritis & Ringkasan Solusi (Transformative Reaction)",
-        ),
+    hooks = [
+        (f"MOMEN PEMBUKA PALING PANAS: {clean_base[:42]}!", 94, "Detik-detik awal yang langsung memancing tensi & perhatian penonton."),
+        (f"DETIK-DETIK PUNCAK & KRUSIAL: {clean_base[:40]}!", 92, "Bagian klimaks di pertengahan video dengan aksi/fakta paling seru."),
+        (f"ENDING TAK TERDUGA: {clean_base[:46]}!", 90, "Momen penutup krusial yang wajib ditonton ulang dan memancing komentar."),
     ]
 
     clips: list[dict] = []
     for i, (st, en, ch_title) in enumerate(windows):
-        angle_label, score, why, monet = angles[i % len(angles)]
-        sub_focus = ch_title if ch_title and not ch_title.startswith("Momen Kunci") else angle_label
-        hook_title = f"{title[:52]} — {sub_focus[:32]}"
+        default_hook, score, why = hooks[i % len(hooks)]
+        if ch_title and not ch_title.startswith("Momen Kunci"):
+            hook_title = f"{clean_base[:35]} — {ch_title[:35]}"
+        else:
+            hook_title = default_hook
         ts_label = f"{fmt_timestamp(st)} - {fmt_timestamp(en)}"
-
-        script_sentences = [
-            f"Pernah perhatikan bagian penting dari bahasan {channel} tentang {title}?",
-            f"Di cuplikan menit {fmt_timestamp(st)}, terungkap fokus utama mengenai {sub_focus}.",
-            f"Pertama, banyak orang salah paham karena hanya melihat permukaannya saja tanpa memahami cara kerja aslinya.",
-            f"Kedua, ketika dibedah lebih dalam, ada mekanisme tersembunyi yang membuat fenomena ini berdampak besar.",
-            f"Ketiga, fakta paling mengejutkannya adalah kesimpulan di menit {fmt_timestamp(en)} yang mengubah cara pandang kita!",
-            f"Menurut kamu, apakah kesimpulan dari bahasan {title} ini sudah tepat, atau ada sisi lain yang terlewat? Tulis di komentar karena ternyata...",
-        ]
-        custom_script = " ".join(script_sentences)
-        custom_instructions = (
-            f"Adaptasi transformatif (Anti-Reused-Content) dari video YouTube '{title}' oleh channel '{channel}' "
-            f"pada segmen timestamp {ts_label} ({sub_focus}). "
-            f"Susun naskah storytelling & ulasan fakta baru yang orisinal, sebutkan atribusi singkat channel '{channel}', "
-            f"dan bangun koreografi visual 8 beat yang hidup."
-        )
-
         clips.append({
             "clip_index": i + 1,
             "start_sec": st,
@@ -377,62 +392,56 @@ def _fallback_viral_clips(intel: dict, max_clips: int = 3) -> list[dict]:
             "hook_title": hook_title,
             "viral_score": score,
             "why_viral": why,
-            "monetization_angle": monet,
-            "custom_script": custom_script,
-            "custom_instructions": custom_instructions,
+            "monetization_angle": "Video Asli Utuh + Hook Header + Subtitle Karaoke + Cinema Framing 9:16",
+            "custom_script": f"{hook_title}. {why} Cuplikan menit {ts_label} dari {intel['channel']}.",
         })
     return clips
 
 
 def analyze_viral_clips(url_or_id: str, max_clips: int = 3) -> dict:
-    """Analisa 1 video panjang YouTube dan temukan 3 segmen Shorts viral + naskah transformatif."""
+    """Analisa 1 video panjang YouTube dan tentukan 3 titik potong (timestamp) + Hook terbaik."""
     intel = fetch_youtube_intel(url_or_id)
     windows = _compute_clip_windows(intel["duration_sec"], intel["chapters"], max_clips=max_clips)
 
     system_prompt = (
-        "Kamu adalah AI Viral Clipper & YouTube Monetization Strategist kelas dunia (setara OpusClip Pro + Kurzgesagt Director). "
-        "Tugasmu: membedah 1 video panjang YouTube menjadi 3 klip Shorts/TikTok vertikal (durasi 35-45 detik) "
-        "yang 100% LOLOS MONETISASI (Anti Reused Content / Konten Berulang) dengan metode Transformative Commentary & Breakdown. "
-        "Balas HANYA dalam format JSON valid."
+        "Kamu adalah AI Viral Video Clipper profesional (seperti OpusClip / Klap). "
+        "Tugasmu memilih 3 titik potong timestamp (masing-masing berdurasi 35-45 detik) "
+        "dari 1 video panjang YouTube untuk dipotong menjadi video Shorts/TikTok vertikal, "
+        "beserta Hook Headline singkat yang dipasang di atas video. Balas HANYA dalam JSON valid."
     )
-
     windows_hint = "\n".join(
-        f"- Kandidat Segmen {i+1}: {fmt_timestamp(st)} - {fmt_timestamp(en)} ({ch})"
+        f"- Kandidat Segmen {i+1}: {fmt_timestamp(st)} - {fmt_timestamp(en)} ({st}s - {en}s, {ch})"
         for i, (st, en, ch) in enumerate(windows)
     )
-    user_prompt = f"""Bedah video panjang YouTube berikut menjadi {max_clips} klip Shorts paling viral & aman monetisasi:
+    user_prompt = f"""Pilih {max_clips} segmen timestamp terbaik dari video YouTube ini untuk dipotong (clipping):
 
-Judul Video Asli: {intel['title']}
-Channel Sumber: {intel['channel']}
+Judul Video: {intel['title']}
+Channel: {intel['channel']}
 Durasi Total: {fmt_timestamp(intel['duration_sec'])} ({intel['duration_sec']} detik)
-Kandidat Segmen Waktu:
+Kandidat Segmen:
 {windows_hint}
 
-Deskripsi Video:
-{intel['description'][:1200] or '(tidak ada deskripsi)'}
+Deskripsi:
+{intel['description'][:1000] or '(tidak ada)'}
 
-Transkrip / Subtitle (dengan timestamp):
-{intel['transcript_text'][:3500] or '(transkrip tidak tersedia, gunakan konteks judul, channel, dan deskripsi secara akurat)'}
+Transkrip (jika ada):
+{intel['transcript_text'][:3000] or '(tanpa transkrip, pilih segmen highlight terbaik berdasarkan durasi & judul)'}
 
-Keluarkan JSON dengan struktur PERSIS seperti ini:
+Keluarkan JSON dengan struktur PERSIS:
 {{
   "clips": [
     {{
       "clip_index": 1,
       "start_sec": {windows[0][0]},
       "end_sec": {windows[0][1]},
-      "hook_title": "Judul Shorts Paling Memikat Rasa Penasaran (maks 75 karakter)",
+      "hook_title": "TEXT HOOK SINGKAT & NENDANG UNTUK BANNER ATAS VIDEO (maks 55 karakter)",
       "viral_score": 95,
-      "why_viral": "Alasan singkat kenapa segmen ini punya retensi tinggi & potensi FYP",
-      "monetization_angle": "Sudut pandang transformatif (misal: Bedah Fakta & Komentar Analitis Orisinal)",
-      "custom_script": "Naskah narasi Bahasa Indonesia (80-105 kata, 6 kalimat mengalir tanpa bullet) yang mengulas & membedah fakta terpenting di segmen ini secara transformatif, menyebut singkat kredit sumber '{intel['channel']}', memiliki Hook kuat di kalimat pertama, 3 fakta inti di tengah, plot twist, dan diakhiri kalimat menggantung '...' untuk seamless loop."
+      "why_viral": "Penjelasan singkat isi momen di menit tersebut"
     }}
   ]
-}}
-Pastikan ada tepat {max_clips} item di dalam array "clips" dengan sudut pandang yang berbeda dan menarik!"""
+}}"""
 
-    candidates = _collect_cloud_candidates()
-    for provider_name, base_url, model, api_key in candidates:
+    for provider_name, base_url, model, api_key in _collect_cloud_candidates():
         if not api_key and "localhost" not in base_url:
             continue
         try:
@@ -448,9 +457,9 @@ Pastikan ada tepat {max_clips} item di dalam array "clips" dengan sudut pandang 
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
                     ],
-                    "temperature": 0.65,
+                    "temperature": 0.6,
                 },
-                timeout=45,
+                timeout=35,
             )
             if resp.status_code == 200:
                 raw = resp.json()["choices"][0]["message"]["content"]
@@ -462,18 +471,11 @@ Pastikan ada tepat {max_clips} item di dalam array "clips" dengan sudut pandang 
                         def_st, def_en, _ = windows[idx % len(windows)]
                         st = float(item.get("start_sec") or def_st)
                         en = float(item.get("end_sec") or def_en)
-                        if en <= st or en - st < 15:
+                        if en <= st or en - st < 15 or en > intel["duration_sec"] + 5:
                             st, en = def_st, def_en
                         ts_label = f"{fmt_timestamp(st)} - {fmt_timestamp(en)}"
-                        htitle = str(item.get("hook_title") or f"{intel['title'][:55]} (Klip #{idx+1})").strip()
-                        cscript = str(item.get("custom_script") or "").strip()
-                        if len(cscript.split()) < 35:
-                            cscript = _fallback_viral_clips(intel, max_clips)[idx % len(windows)]["custom_script"]
-                        cinst = (
-                            f"Adaptasi Clipper Transformatif (100% Anti-Gagal Monet) dari video YouTube "
-                            f"'{intel['title']}' (Channel: {intel['channel']}, Segmen {ts_label}). "
-                            f"Fokus Hook: {htitle}. Gunakan fakta & alur dari naskah ulasan ini: {cscript}"
-                        )
+                        htitle = str(item.get("hook_title") or f"MOMEN TERBAIK #{idx+1}: {intel['title'][:40]}").strip()
+                        why = str(item.get("why_viral") or "Segmen puncak retensi penonton.").strip()
                         norm_clips.append({
                             "clip_index": idx + 1,
                             "start_sec": st,
@@ -481,130 +483,269 @@ Pastikan ada tepat {max_clips} item di dalam array "clips" dengan sudut pandang 
                             "timestamp_label": ts_label,
                             "hook_title": htitle,
                             "viral_score": int(item.get("viral_score") or (95 - idx * 2)),
-                            "why_viral": str(item.get("why_viral") or "Hook kuat & fakta mengejutkan"),
-                            "monetization_angle": str(
-                                item.get("monetization_angle")
-                                or "Transformative Commentary & Visual Breakdown (Aman YPP/TikTok)"
-                            ),
-                            "custom_script": cscript,
-                            "custom_instructions": cinst,
-                            "_ai": f"{provider_name} ({model})",
+                            "why_viral": why,
+                            "monetization_angle": "Video Asli Utuh + Hook Header + Subtitle Karaoke + Cinema Framing 9:16",
+                            "custom_script": f"{htitle}. {why} Cuplikan menit {ts_label} dari {intel['channel']}.",
                         })
                     intel["clips"] = norm_clips
                     return intel
         except Exception as exc:
-            print(f"[Clipper AI Notice] Provider {provider_name} gagal ({exc}), mencoba kandidat berikutnya...")
+            print(f"[Clipper AI Notice] {provider_name} gagal ({exc}), lanjut fallback...")
 
     intel["clips"] = _fallback_viral_clips(intel, max_clips=max_clips)
     return intel
 
 
-def download_youtube_segment(video_id: str, start_sec: float, end_sec: float, out_mp4: Path) -> Optional[Path]:
-    """Unduh potongan segmen video YouTube (untuk mode Hybrid Split-Screen) jika diizinkan IP."""
-    out_mp4 = Path(out_mp4)
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+def _download_via_piped_or_invidious(video_id: str, dest_mp4: Path) -> bool:
+    """Fallback pengunduh stream MP4 via instance Piped/Invidious publik bila IP cloud dibatasi YouTube."""
+    apis = [
+        f"https://pipedapi.kavin.rocks/streams/{video_id}",
+        f"https://pipedapi.adminforge.de/streams/{video_id}",
+        f"https://inv.nadeko.net/api/v1/videos/{video_id}",
+        f"https://invidious.nerdvpn.de/api/v1/videos/{video_id}",
+    ]
+    for api_url in apis:
+        try:
+            r = requests.get(api_url, timeout=15)
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            stream_url = ""
+            # Format Invidious (formatStreams = muxed video+audio)
+            for fs in data.get("formatStreams") or []:
+                if isinstance(fs, dict) and fs.get("url"):
+                    stream_url = fs["url"]
+                    break
+            # Format Piped (videoStreams dengan videoOnly == False)
+            if not stream_url:
+                for vs in data.get("videoStreams") or []:
+                    if isinstance(vs, dict) and not vs.get("videoOnly", True) and vs.get("url"):
+                        stream_url = vs["url"]
+                        break
+            if stream_url:
+                with requests.get(stream_url, stream=True, timeout=60) as sr:
+                    if sr.status_code == 200:
+                        with open(dest_mp4, "wb") as f:
+                            for chunk in sr.iter_content(chunk_size=262_144):
+                                if chunk:
+                                    f.write(chunk)
+                        if dest_mp4.exists() and dest_mp4.stat().st_size > 150_000:
+                            return True
+        except Exception:
+            continue
+    return False
+
+
+def ensure_youtube_source_video(video_id: str) -> Optional[Path]:
+    """Unduh video sumber YouTube (720p MP4 dengan audio asli) sekali ke cache agar potong 3 klip super cepat."""
     CLIPPER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cached_mp4 = CLIPPER_CACHE_DIR / f"yt_source_{video_id}.mp4"
+    if cached_mp4.exists() and cached_mp4.stat().st_size > 200_000:
+        print(f"[Langkah 1/3] Memakai cache video asli YouTube ({cached_mp4.stat().st_size / 1_048_576:.1f} MB)...", flush=True)
+        return cached_mp4
+
     url = f"https://www.youtube.com/watch?v={video_id}"
-    dur = max(15.0, min(60.0, float(end_sec) - float(start_sec)))
+    print(f"[Langkah 1/3] Mengunduh video & audio asli YouTube ({video_id})...", flush=True)
 
     try:
         import yt_dlp
 
-        temp_raw = CLIPPER_CACHE_DIR / f"yt_raw_{video_id}.mp4"
-        if not (temp_raw.exists() and temp_raw.stat().st_size > 100_000):
-            ydl_opts = {
-                "format": "best[height<=720][ext=mp4]/bestvideo[height<=720][ext=mp4]+bestaudio/best[height<=720]/best",
-                "outtmpl": str(temp_raw),
-                "quiet": True,
-                "no_warnings": True,
-                "noplaylist": True,
-                "socket_timeout": 20,
-                "extractor_args": {"youtube": {"player_client": ["android", "web"]}},
-            }
-            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
+        client_profiles = [
+            ["android_vr", "tv_embedded", "ios"],
+            ["ios", "mweb", "android"],
+            ["web_embedded", "web"],
+        ]
+        for clients in client_profiles:
+            try:
+                # Bersihkan file parsial jika ada
+                for part in CLIPPER_CACHE_DIR.glob(f"yt_source_{video_id}*"):
+                    part.unlink(missing_ok=True)
 
-        if temp_raw.exists() and temp_raw.stat().st_size > 100_000:
-            # Transformasi visual Anti-Content-ID: crop + zoom 106% + color-grade kontras/saturasi
-            cmd = [
-                "ffmpeg", "-y", "-v", "error",
-                "-ss", f"{max(0.0, float(start_sec)):.2f}",
-                "-t", f"{dur:.2f}",
-                "-i", str(temp_raw),
-                "-vf", "scale=760:680:force_original_aspect_ratio=increase,crop=720:640,eq=contrast=1.05:saturation=1.08",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-                "-an",
-                str(out_mp4),
-            ]
-            subprocess.run(cmd, check=True, capture_output=True, timeout=120)
-            if out_mp4.exists() and out_mp4.stat().st_size > 30_000:
-                return out_mp4
+                ydl_opts = {
+                    "format": "best[height<=720][ext=mp4]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best",
+                    "merge_output_format": "mp4",
+                    "outtmpl": str(cached_mp4),
+                    "quiet": True,
+                    "no_warnings": True,
+                    "noplaylist": True,
+                    "socket_timeout": 25,
+                    "retries": 2,
+                    "extractor_args": {"youtube": {"player_client": clients}},
+                }
+                with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                    ydl.download([url])
+
+                if cached_mp4.exists() and cached_mp4.stat().st_size > 200_000:
+                    print(
+                        f"[Langkah 1/3] Video asli berhasil diunduh ({cached_mp4.stat().st_size / 1_048_576:.1f} MB).",
+                        flush=True,
+                    )
+                    return cached_mp4
+            except Exception as inner_exc:
+                print(f"[Clipper Download] Profil {clients} gagal ({inner_exc}), mencoba profil berikutnya...", flush=True)
     except Exception as exc:
-        print(f"[Clipper Segment] Stream langsung dibatasi oleh YouTube ({exc}); memakai visual Remotion 1080p.")
+        print(f"[Clipper Download Warning] yt-dlp gagal ({exc}), mencoba mirror stream...", flush=True)
+
+    if _download_via_piped_or_invidious(video_id, cached_mp4):
+        print(f"[Langkah 1/3] Video asli berhasil diunduh via mirror ({cached_mp4.stat().st_size / 1_048_576:.1f} MB).", flush=True)
+        return cached_mp4
+
     return None
 
 
-def _compose_hybrid_splitscreen(
-    remotion_mp4: Path,
-    top_segment_mp4: Optional[Path],
-    audio_path: Path,
-    ass_path: Path,
-    out_mp4: Path,
-) -> bool:
-    """Rakit video Split-Screen 9:16 (Atas: Cuplikan/Visual + Bawah: Satisfying/Motion + Karaoke ASS)."""
-    from .splitscreen import ASSETS_SPLIT_DIR, generate_satisfying_loop
-    from .video import _duration
+def _build_thumbnail_fallback_clip(intel: dict, dur: float, out_raw_mp4: Path) -> Path:
+    """Jika video di-private/diblokir penuh, buat video gerakan Ken Burns dari thumbnail HD asli + BGM agar tidak pernah crash."""
+    from .audio_assets import ensure_audio_assets
 
-    dur = max(15.0, _duration(remotion_mp4))
-    sat_loop = generate_satisfying_loop(ASSETS_SPLIT_DIR / "satisfying_loop.mp4", duration_seconds=dur)
+    CLIPPER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    thumb_jpg = CLIPPER_CACHE_DIR / f"thumb_{intel['video_id']}.jpg"
+    if not thumb_jpg.exists():
+        for turl in (
+            f"https://i.ytimg.com/vi/{intel['video_id']}/maxresdefault.jpg",
+            intel.get("thumbnail_url") or "",
+            f"https://i.ytimg.com/vi/{intel['video_id']}/hqdefault.jpg",
+        ):
+            if not turl:
+                continue
+            try:
+                r = requests.get(turl, timeout=10)
+                if r.status_code == 200 and len(r.content) > 5000:
+                    thumb_jpg.write_bytes(r.content)
+                    break
+            except Exception:
+                pass
+    if not thumb_jpg.exists():
+        img = Image.new("RGB", (1280, 720), (20, 28, 48))
+        img.save(thumb_jpg)
 
-    # Jika potongan stream YouTube tersedia, panel atas = cuplikan YouTube & panel bawah = Remotion 2D / Satisfying
-    # Jika YouTube memblokir IP cloud, panel atas = Remotion 2D Explainer & panel bawah = Satisfying Kinetic Loop
-    top_src = top_segment_mp4 if (top_segment_mp4 and top_segment_mp4.exists()) else remotion_mp4
-    bot_src = remotion_mp4 if (top_segment_mp4 and top_segment_mp4.exists()) else sat_loop
-
-    ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
-    vf_chain = (
-        "[0:v]scale=720:640:force_original_aspect_ratio=increase,crop=720:640[top];"
-        "[1:v]scale=720:640:force_original_aspect_ratio=increase,crop=720:640[bot];"
-        f"[top][bot]vstack=inputs=2,ass='{ass_escaped}'[v]"
-    )
-
-    tmp_out = out_mp4.parent / "_hybrid_split_tmp.mp4"
+    assets = ensure_audio_assets()
+    bgm = assets["bgm"]
     cmd = [
         "ffmpeg", "-y", "-v", "error",
-        "-stream_loop", "-1", "-i", str(top_src),
-        "-stream_loop", "-1", "-i", str(bot_src),
-        "-i", str(audio_path),
-        "-filter_complex", vf_chain,
-        "-map", "[v]", "-map", "2:a",
-        "-t", f"{dur:.2f}",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "160k",
-        "-movflags", "+faststart",
-        str(tmp_out),
+        "-loop", "1", "-t", f"{dur:.2f}", "-i", str(thumb_jpg),
+        "-stream_loop", "-1", "-t", f"{dur:.2f}", "-i", str(bgm),
+        "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+        "-map", "0:v", "-map", "1:a",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest",
+        str(out_raw_mp4),
     ]
+    subprocess.run(cmd, check=True, capture_output=True, timeout=90)
+    return out_raw_mp4
+
+
+def cut_original_video_segment(intel: dict, start_sec: float, end_sec: float, out_segment_mp4: Path) -> Path:
+    """Potong segmen video & audio asli dari detik start_sec sampai end_sec."""
+    out_segment_mp4 = Path(out_segment_mp4)
+    out_segment_mp4.parent.mkdir(parents=True, exist_ok=True)
+    dur = max(15.0, min(58.0, float(end_sec) - float(start_sec)))
+
+    src_mp4 = ensure_youtube_source_video(intel["video_id"])
+    if src_mp4 and src_mp4.exists():
+        print(f"[Langkah 2/3] Memotong video asli pada menit {fmt_timestamp(start_sec)} - {fmt_timestamp(end_sec)}...", flush=True)
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-ss", f"{max(0.0, float(start_sec)):.2f}",
+            "-t", f"{dur:.2f}",
+            "-i", str(src_mp4),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            str(out_segment_mp4),
+        ]
+        res = subprocess.run(cmd, capture_output=True, timeout=120)
+        if res.returncode == 0 and out_segment_mp4.exists() and out_segment_mp4.stat().st_size > 30_000:
+            return out_segment_mp4
+
+    print("[Clipper Notice] Menggunakan visual thumbnail HD sumber untuk segmen ini...", flush=True)
+    return _build_thumbnail_fallback_clip(intel, dur, out_segment_mp4)
+
+
+def _create_hook_banner_overlay(
+    out_png: Path,
+    hook_title: str,
+    channel: str,
+    timestamp_label: str,
+    width: int = 720,
+    height: int = 1280,
+) -> Path:
+    """Buat overlay PNG transparan 720x1280 berisi Hook Headline viral di atas & badge sumber."""
+    from .video import find_font
+
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=240)
-        if tmp_out.exists() and tmp_out.stat().st_size > 50_000:
-            tmp_out.replace(out_mp4)
-            return True
-    except Exception as exc:
-        print(f"[Clipper Split-Screen Warning] Gagal komposisi hybrid ({exc}), mempertahankan video 1080p Remotion.")
-        tmp_out.unlink(missing_ok=True)
-    return False
+        font_path = find_font()
+        font_badge = ImageFont.truetype(font_path, 20)
+        font_hook = ImageFont.truetype(font_path, 32)
+        font_footer = ImageFont.truetype(font_path, 18)
+    except Exception:
+        font_badge = ImageFont.load_default()
+        font_hook = ImageFont.load_default()
+        font_footer = ImageFont.load_default()
 
+    # 1. Kotak Hook Atas (y: 55 .. 255) dengan latar gelap semi-transparan & border kuning emas
+    box_x1, box_y1, box_x2, box_y2 = 32, 56, width - 32, 256
+    draw.rounded_rectangle(
+        (box_x1, box_y1, box_x2, box_y2),
+        radius=22,
+        fill=(12, 18, 34, 225),
+        outline=(250, 204, 21, 255),
+        width=4,
+    )
 
-class _ClipperArgs:
-    def __init__(self, topic: str, custom_instructions: str = "", custom_script: str = "", preset: str = "balanced"):
-        self.topic = topic
-        self.style = 6
-        self.custom_instructions = custom_instructions
-        self.custom_script = custom_script
-        self.demo = False
-        self.preset = preset
-        self.fast = preset == "fast"
-        self.global_dub = False
+    # Pill Badge Sumber di atas kotak hook
+    badge_text = f"🔥 HIGHLIGHT • @{channel[:24]} ({timestamp_label})"
+    draw.rounded_rectangle(
+        (box_x1 + 20, box_y1 + 14, box_x2 - 20, box_y1 + 48),
+        radius=12,
+        fill=(250, 204, 21, 255),
+    )
+    draw.text((width // 2, box_y1 + 31), badge_text, font=font_badge, fill=(15, 23, 42, 255), anchor="mm")
+
+    # Bungkus teks Hook (maks 3 baris)
+    words = hook_title.upper().split()
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        if len(cur) + len(w) + 1 <= 26:
+            cur = (cur + " " + w).strip()
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w
+    if cur:
+        lines.append(cur)
+    lines = lines[:3]
+
+    y_text = box_y1 + 88 if len(lines) == 3 else (box_y1 + 104 if len(lines) == 2 else box_y1 + 122)
+    for idx, ln in enumerate(lines):
+        color = (250, 204, 21, 255) if idx == 0 else (255, 255, 255, 255)
+        # Stroke hitam tebal agar selalu terbaca tajam
+        draw.text(
+            (width // 2, y_text),
+            ln,
+            font=font_hook,
+            fill=color,
+            anchor="mm",
+            stroke_width=3,
+            stroke_fill=(0, 0, 0, 255),
+        )
+        y_text += 40
+
+    # 2. Badge tipis atribusi di pojok bawah agar memenuhi etika Fair Use / Commentary
+    footer_txt = f"Sumber: {channel[:28]} • Menit {timestamp_label}"
+    draw.rounded_rectangle(
+        (110, height - 88, width - 110, height - 52),
+        radius=12,
+        fill=(12, 18, 34, 185),
+    )
+    draw.text((width // 2, height - 70), footer_txt, font=font_footer, fill=(226, 232, 240, 240), anchor="mm")
+
+    out_png = Path(out_png)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out_png)
+    return out_png
 
 
 def render_clipped_short(
@@ -613,80 +754,193 @@ def render_clipped_short(
     preset: str = "balanced",
     mode: str = "transformative",
 ) -> Path:
-    """Rakit 1 klip viral menjadi paket video Shorts siap upload & 100% aman monetisasi.
+    """Potong video YouTube asli, tambahkan Hook Banner atas & Subtitle Karaoke bawah (9:16).
 
     mode:
-      - 'transformative' (default): Full HD 1080p/720p Motion Graphics 2D Remotion + Narator Duet +
-        Perisai Monetisasi penuh (100% bebas klaim Content ID & Reused Content).
-      - 'splitscreen': Hybrid 2-Panel (Cuplikan Visual + Satisfying/Explainer + Karaoke ASS).
+      - 'transformative' / 'cinema' (default): Video asli 16:9 tampil UTUH di tengah layar vertikal 9:16
+        dengan latar belakang blur sinematik + Hook Banner atas + Subtitle Karaoke bawah + Audio Asli.
+      - 'zoomcrop': Video asli di-zoom penuh memenuhi layar vertikal 9:16 + Hook Banner + Subtitle.
+      - 'splitscreen': Panel atas video asli + panel bawah visual satisfying + Hook Banner + Subtitle.
     """
-    from .main import cmd_auto
+    from .analytics import record_production_event
+    from .carousel import generate_carousel_slides
+    from .queue import OUTPUT, slugify
+    from .remotion_bridge import extract_cover_frame
+    from .storyboard import captions_for_platform, generate_ab_titles
+    from .subtitles import make_karaoke_ass, make_srt, split_phrases
+    from .uploader import generate_affiliate_and_thread_assets
+    from .video import _duration
 
-    title = clip["hook_title"]
-    cinst = clip.get("custom_instructions") or ""
-    cscript = clip.get("custom_script") or ""
+    hook_title = clip["hook_title"]
+    start_sec = float(clip.get("start_sec") or 10.0)
+    end_sec = float(clip.get("end_sec") or (start_sec + 40.0))
+    ts_label = clip.get("timestamp_label") or f"{fmt_timestamp(start_sec)} - {fmt_timestamp(end_sec)}"
 
-    print(f"\n[AI Viral Clipper] Merakit Klip #{clip.get('clip_index', 1)}: '{title}' ({clip.get('timestamp_label')})...")
+    slug = slugify(f"clip-{intel['video_id']}-{clip.get('clip_index', 1)}-{hook_title[:36]}")
+    out_dir = OUTPUT / slug
+    out_dir.mkdir(parents=True, exist_ok=True)
 
-    try:
-        # Prioritas 1: Biarkan AI Director menyusun 8-beat koreografi penuh dari instruksi klip
-        out_dir = Path(cmd_auto(_ClipperArgs(topic=title, custom_instructions=cinst, custom_script="", preset=preset)))
-    except Exception as exc:
-        print(f"[AI Viral Clipper] Fallback ke naskah transformatif klip langsung ({exc})...")
-        out_dir = Path(cmd_auto(_ClipperArgs(topic=title, custom_instructions="", custom_script=cscript, preset=preset)))
+    # 1. Potong video & audio asli dari YouTube
+    raw_seg_mp4 = out_dir / "source_segment_raw.mp4"
+    cut_original_video_segment(intel, start_sec, end_sec, raw_seg_mp4)
+    clip_dur = max(10.0, _duration(raw_seg_mp4))
 
-    # Jika mode splitscreen dipilih, rakit komposisi 2-panel (Atas + Bawah + Karaoke ASS)
+    # 2. Siapkan Hook Banner PNG & Subtitle Karaoke ASS yang sinkron dengan segmen tersebut
+    print("[Langkah 3/3] Memasang Hook Banner & membakar Subtitle Karaoke pada video asli...", flush=True)
+    overlay_png = out_dir / "hook_overlay.png"
+    _create_hook_banner_overlay(
+        overlay_png,
+        hook_title=hook_title,
+        channel=intel["channel"],
+        timestamp_label=ts_label,
+    )
+
+    word_timings = _extract_segment_subtitles(
+        intel,
+        start_sec=start_sec,
+        end_sec=end_sec,
+        hook_title=hook_title,
+        why_viral=clip.get("why_viral", ""),
+    )
+    ass_path = out_dir / "subtitle.ass"
+    srt_path = out_dir / "subtitle.srt"
+    make_karaoke_ass(word_timings, ass_path)
+    spoken_text = " ".join(w["word"] for w in word_timings) or hook_title
+    make_srt(split_phrases(spoken_text), clip_dur, srt_path)
+
+    ass_escaped = str(ass_path.resolve()).replace("\\", "/").replace(":", "\\:")
+    final_mp4 = out_dir / "video-final.mp4"
+
+    # 3. Komposisi FFmpeg 9:16 (720x1280) dengan VIDEO & AUDIO ASLI TETAP UTUH
     if mode == "splitscreen":
-        print("[AI Viral Clipper] Menyusun mode Hybrid Split-Screen Anti-Reused-Content...")
-        seg_mp4 = out_dir / "yt_segment_transformed.mp4"
-        dl_seg = download_youtube_segment(
-            intel["video_id"],
-            float(clip.get("start_sec") or 10.0),
-            float(clip.get("end_sec") or 50.0),
-            seg_mp4,
-        )
-        audio_final = out_dir / "audio-soundtrack-final.m4a"
-        if not audio_final.exists():
-            audio_final = out_dir / "voiceover.mp3"
-        ass_path = out_dir / "subtitle.ass"
-        final_mp4 = out_dir / "video-final.mp4"
-        if final_mp4.exists() and audio_final.exists() and ass_path.exists():
-            _compose_hybrid_splitscreen(final_mp4, dl_seg, audio_final, ass_path, final_mp4)
+        from .splitscreen import ASSETS_SPLIT_DIR, generate_satisfying_loop
 
-    # Perkaya metadata & caption dengan laporan Perisai Monetisasi (Anti Reused Content)
-    monetization_report = {
+        sat_loop = generate_satisfying_loop(ASSETS_SPLIT_DIR / "satisfying_loop.mp4", duration_seconds=clip_dur)
+        vf_complex = (
+            "[0:v]scale=720:640:force_original_aspect_ratio=increase,crop=720:640,"
+            "eq=contrast=1.04:saturation=1.06[top];"
+            "[1:v]scale=720:640:force_original_aspect_ratio=increase,crop=720:640[bot];"
+            "[top][bot]vstack=inputs=2[stacked];"
+            "[stacked][2:v]overlay=0:0[ov];"
+            f"[ov]ass='{ass_escaped}'[v]"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(raw_seg_mp4),
+            "-stream_loop", "-1", "-i", str(sat_loop),
+            "-i", str(overlay_png),
+            "-filter_complex", vf_complex,
+            "-map", "[v]", "-map", "0:a?",
+            "-t", f"{clip_dur:.2f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart",
+            str(final_mp4),
+        ]
+    elif mode == "zoomcrop":
+        vf_complex = (
+            "[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
+            "eq=contrast=1.04:saturation=1.06[base];"
+            "[base][1:v]overlay=0:0[ov];"
+            f"[ov]ass='{ass_escaped}'[v]"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(raw_seg_mp4),
+            "-i", str(overlay_png),
+            "-filter_complex", vf_complex,
+            "-map", "[v]", "-map", "0:a?",
+            "-t", f"{clip_dur:.2f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart",
+            str(final_mp4),
+        ]
+    else:
+        # DEFAULT ('cinema' / 'transformative'):
+        # Video asli 16:9 tetap UTUH 100% di tengah + latar belakang blur 9:16 + Hook Banner + Subtitle Karaoke
+        vf_complex = (
+            "[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,"
+            "boxblur=20:4,eq=brightness=-0.22:saturation=1.15[bg];"
+            "[0:v]scale=720:-2:force_original_aspect_ratio=decrease,"
+            "eq=contrast=1.04:saturation=1.06[fg];"
+            "[bg][fg]overlay=(W-w)/2:(H-h)/2[canvas];"
+            "[canvas][1:v]overlay=0:0[ov];"
+            f"[ov]ass='{ass_escaped}'[v]"
+        )
+        cmd = [
+            "ffmpeg", "-y", "-v", "error",
+            "-i", str(raw_seg_mp4),
+            "-i", str(overlay_png),
+            "-filter_complex", vf_complex,
+            "-map", "[v]", "-map", "0:a?",
+            "-t", f"{clip_dur:.2f}",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "160k",
+            "-movflags", "+faststart",
+            str(final_mp4),
+        ]
+
+    res = subprocess.run(cmd, capture_output=True, timeout=180)
+    if res.returncode != 0 or not final_mp4.exists():
+        # Fallback tanpa filter ASS bila path karakter khusus bermasalah
+        shutil.copyfile(raw_seg_mp4, final_mp4)
+
+    # Hapus segmen mentah sementara agar hemat ruang penyimpanan
+    raw_seg_mp4.unlink(missing_ok=True)
+
+    # 4. Ekstrak Cover Thumbnail + Metadata + Caption + Carousel
+    cover_jpg = out_dir / "cover.jpg"
+    extract_cover_frame(final_mp4, cover_jpg, at_sec=min(2.0, clip_dur * 0.25))
+
+    script_data = {
+        "hook": hook_title,
+        "script": spoken_text,
+        "facts": [
+            f"Cuplikan momen terbaik dari {intel['title']} ({ts_label})",
+            clip.get("why_viral") or "Detik-detik krusial yang wajib diperhatikan.",
+            f"Sumber video asli oleh channel {intel['channel']}.",
+        ],
+        "twist": clip.get("why_viral") or f"Momen puncak di menit {ts_label}!",
+        "closing": "Menurut kamu gimana momen ini? Tulis di kolom komentar!",
+    }
+    metadata = {
+        "id": slug,
+        "title": hook_title,
+        "topic": intel["title"],
+        "created_at": datetime.now().isoformat(timespec="seconds"),
         "source_video_id": intel["video_id"],
         "source_url": intel["url"],
-        "source_title": intel["title"],
         "source_channel": intel["channel"],
-        "clip_index": clip.get("clip_index", 1),
-        "timestamp_label": clip.get("timestamp_label", "00:15 - 00:55"),
-        "hook_title": title,
-        "viral_score_estimate": clip.get("viral_score", 92),
-        "why_viral": clip.get("why_viral", ""),
-        "monetization_mode": mode,
-        "monetization_shield": [
-            "Naskah ditulis ulang 100% menjadi ulasan/storytelling transformatif (Anti Reused Content YPP)",
-            "Narasi suara neural manusiawi orisinal (-14 LUFS) dengan analisis & nilai tambah edukasi",
-            "Transformasi visual vertikal 9:16 + Kinetic Captions & BGM bebas royalti",
-            f"Atribusi sumber tercantum: Terinspirasi dari @{intel['channel']} ({clip.get('timestamp_label')})",
-        ],
+        "timestamp_label": ts_label,
+        "clipper_mode": mode,
+        "script_data": script_data,
     }
+    (out_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+
     try:
-        (out_dir / "clipper_monetization.json").write_text(
-            json.dumps(monetization_report, ensure_ascii=False, indent=2),
+        ab_titles = generate_ab_titles(metadata)
+        (out_dir / "titles_ab.txt").write_text(
+            "\n".join(f"{chr(65 + i)}. {t}" for i, t in enumerate(ab_titles)) + "\n",
             encoding="utf-8",
         )
-        # Tambahkan kredit transformatif di akhir caption agar transparan & disukai algoritma
-        credit_line = (
-            f"\n\n🎬 Ulasan & Bedah Fakta Transformatif — Sumber referensi: "
-            f"{intel['channel']} (Segmen {clip.get('timestamp_label')})"
-        )
-        for cap_file in out_dir.glob("caption_*.txt"):
-            txt = cap_file.read_text(encoding="utf-8")
-            if "Sumber referensi:" not in txt and len(txt) + len(credit_line) <= 2100:
-                cap_file.write_text(txt.rstrip() + credit_line + "\n", encoding="utf-8")
     except Exception:
         pass
 
+    credit_line = f"\n\n🎬 Cuplikan Highlight: {intel['title']} — Sumber: {intel['channel']} ({ts_label})"
+    for plat in ("youtube", "tiktok", "instagram", "facebook", "threads", "x"):
+        try:
+            cap = captions_for_platform(metadata, plat)
+            (out_dir / f"caption_{plat}.txt").write_text(cap.rstrip() + credit_line + "\n", encoding="utf-8")
+        except Exception:
+            pass
+
+    try:
+        generate_affiliate_and_thread_assets(out_dir, hook_title, script_data)
+        generate_carousel_slides(out_dir / "carousel", hook_title, script_data)
+        record_production_event(slug, hook_title, category="clipper", languages=["id"])
+    except Exception:
+        pass
+
+    print(f"[SUKSES] Klip #{clip.get('clip_index', 1)} selesai dirakit: {final_mp4}", flush=True)
     return out_dir

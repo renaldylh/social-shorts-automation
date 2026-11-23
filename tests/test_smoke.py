@@ -414,8 +414,16 @@ def test_explainer_upgrade_features():
     tg.handle_message(12345, "/clip")
     assert any(m == "sendMessage" for m, _ in sent_messages)
 
-    # 10. Uji AI Viral Clipper Anti-Gagal Monet (ekstraksi ID YouTube, timestamp, & fallback 3 klip transformatif)
-    from app.clipper import _compute_clip_windows, _fallback_viral_clips, extract_youtube_id, fmt_timestamp, is_youtube_url
+    # 10. Uji AI Viral Clipper Anti-Gagal Monet (potong video asli + Hook Banner + Subtitle Karaoke)
+    from app.clipper import (
+        _compute_clip_windows,
+        _create_hook_banner_overlay,
+        _extract_segment_subtitles,
+        _fallback_viral_clips,
+        extract_youtube_id,
+        fmt_timestamp,
+        is_youtube_url,
+    )
 
     assert extract_youtube_id("https://www.youtube.com/watch?v=sNhhvQGsMEc&t=12s") == "sNhhvQGsMEc"
     assert extract_youtube_id("https://youtu.be/RLmKfXwWQtE?si=abc123") == "RLmKfXwWQtE"
@@ -430,14 +438,26 @@ def test_explainer_upgrade_features():
     sample_intel = {
         "video_id": "sNhhvQGsMEc",
         "url": "https://www.youtube.com/watch?v=sNhhvQGsMEc",
-        "title": "Fakta Sains Antariksa & Paradoks Fermi",
-        "channel": "Kurzgesagt",
+        "title": "Isenmulang Kalteng FC vs Borneo FC Samarinda | Highlight",
+        "channel": "Borneo FC Official",
         "duration_sec": 600,
         "chapters": [],
+        "transcript_segments": [
+            {"start": 60.0, "end": 65.0, "text": "Serangan cepat dari sayap kanan menuju kotak penalti!"},
+            {"start": 65.0, "end": 70.0, "text": "Tendangan keras langsung mengarah ke sudut gawang!"},
+        ],
     }
     fb_clips = _fallback_viral_clips(sample_intel, max_clips=3)
     assert len(fb_clips) == 3
-    assert all(c["viral_score"] >= 85 and len(c["custom_script"].split()) >= 35 for c in fb_clips)
+    assert all(c["viral_score"] >= 85 and c["hook_title"] for c in fb_clips)
+    sub_words = _extract_segment_subtitles(sample_intel, 58.0, 100.0, fb_clips[0]["hook_title"], fb_clips[0]["why_viral"])
+    assert len(sub_words) >= 5 and sub_words[0]["word"] == "Serangan"
+    test_ov = ROOT / "data" / "test_hook_overlay.png"
+    try:
+        _create_hook_banner_overlay(test_ov, fb_clips[0]["hook_title"], sample_intel["channel"], "00:58 - 01:40")
+        assert test_ov.exists() and test_ov.stat().st_size > 2000
+    finally:
+        test_ov.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
