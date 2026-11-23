@@ -51,7 +51,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # 2. Dependensi Node.js / Remotion + pre-download Chrome Headless Shell
 COPY remotion_engine/package.json remotion_engine/package-lock.json ./remotion_engine/
 RUN cd remotion_engine \
-    && npm ci --no-audit --no-fund \
+    && npm ci --legacy-peer-deps --no-audit --no-fund \
     && npx remotion browser ensure
 
 # 3. Salin seluruh kode aplikasi (difilter oleh .dockerignore)

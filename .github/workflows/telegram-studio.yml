@@ -50,7 +50,7 @@ jobs:
         if: steps.cache-remotion-deps.outputs.cache-hit != 'true'
         working-directory: remotion_engine
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --legacy-peer-deps --no-audit --no-fund
           npx remotion browser ensure
 
       - name: Cache Remotion Webpack Bundle
