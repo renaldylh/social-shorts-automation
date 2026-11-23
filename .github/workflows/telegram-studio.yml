@@ -34,7 +34,7 @@ jobs:
       - name: Install system fonts & FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-color-emoji libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxrandr2 libgbm1 libasound2
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-color-emoji libnss3 libgbm1 libasound2t64 || sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-liberation fonts-noto-color-emoji
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
@@ -109,7 +109,7 @@ jobs:
           key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Chain Next 24/7 Bot Session
-        if: always()
+        if: success()
         env:
           GH_TOKEN: ${{ secrets.GH_WORKFLOW_TOKEN }}
         run: |
