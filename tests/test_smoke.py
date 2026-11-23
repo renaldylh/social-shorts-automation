@@ -411,7 +411,33 @@ def test_explainer_upgrade_features():
     tg.handle_message(12345, "/help")
     tg.handle_message(12345, "/dunia")
     tg.handle_message(12345, "/suara")
+    tg.handle_message(12345, "/clip")
     assert any(m == "sendMessage" for m, _ in sent_messages)
+
+    # 10. Uji AI Viral Clipper Anti-Gagal Monet (ekstraksi ID YouTube, timestamp, & fallback 3 klip transformatif)
+    from app.clipper import _compute_clip_windows, _fallback_viral_clips, extract_youtube_id, fmt_timestamp, is_youtube_url
+
+    assert extract_youtube_id("https://www.youtube.com/watch?v=sNhhvQGsMEc&t=12s") == "sNhhvQGsMEc"
+    assert extract_youtube_id("https://youtu.be/RLmKfXwWQtE?si=abc123") == "RLmKfXwWQtE"
+    assert extract_youtube_id("https://www.youtube.com/shorts/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    assert is_youtube_url("Cek video ini https://youtu.be/sNhhvQGsMEc keren banget")
+    assert not is_youtube_url("Kenapa kucing takut air?")
+    assert fmt_timestamp(125) == "02:05"
+    assert fmt_timestamp(3665) == "01:01:05"
+
+    win = _compute_clip_windows(600, [], max_clips=3)
+    assert len(win) == 3 and all(en > st for st, en, _ in win)
+    sample_intel = {
+        "video_id": "sNhhvQGsMEc",
+        "url": "https://www.youtube.com/watch?v=sNhhvQGsMEc",
+        "title": "Fakta Sains Antariksa & Paradoks Fermi",
+        "channel": "Kurzgesagt",
+        "duration_sec": 600,
+        "chapters": [],
+    }
+    fb_clips = _fallback_viral_clips(sample_intel, max_clips=3)
+    assert len(fb_clips) == 3
+    assert all(c["viral_score"] >= 85 and len(c["custom_script"].split()) >= 35 for c in fb_clips)
 
 
 if __name__ == "__main__":
