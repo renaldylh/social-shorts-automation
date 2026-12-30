@@ -924,6 +924,140 @@ var H = {
     var b2 = H.boat(g, 6.5, 0, 7.4, 0x2563eb);
     return { group: g, flag: flag, volcano: volcano, boats: [b1, b2], people: [p1, p2] };
   },
+  showBeat: function(obj, si, active, p, baseScale){
+    var target = _parent(obj);
+    if (!target || target === world) target = obj && obj.group ? obj.group : obj;
+    if (!target) return false;
+    var ok = false;
+    if (Array.isArray(active)){
+      if (active.length === 2 && typeof active[0] === "number" && typeof active[1] === "number" && active[1] >= active[0] && active[0] !== active[1]){
+        ok = si >= active[0] && si <= active[1];
+      } else {
+        ok = active.indexOf(si) >= 0;
+      }
+    } else {
+      ok = si === active;
+    }
+    target.visible = ok;
+    if (ok){
+      var bs = baseScale == null ? 1 : baseScale;
+      var k = 0.08 + 0.92 * easeOutBack(clamp01((p == null ? 1 : p) * 2.4));
+      target.scale.setScalar(bs * k);
+    }
+    return ok;
+  },
+  animSpin: function(obj, speed){
+    var target = (obj && obj.group) ? obj.group : obj;
+    if (!target) return obj;
+    var sp = speed == null ? 1.5 : speed;
+    _autoUpdaters.push(function(t){ target.rotation.y = t * sp; });
+    return obj;
+  },
+  animBob: function(obj, amp, freq){
+    var target = (obj && obj.group) ? obj.group : obj;
+    if (!target) return obj;
+    var y0 = target.position.y, a = amp == null ? 0.25 : amp, f = freq == null ? 2.8 : freq;
+    _autoUpdaters.push(function(t){ target.position.y = y0 + Math.sin(t * f + y0) * a; });
+    return obj;
+  },
+  animPulse: function(obj, amp, freq){
+    var target = (obj && obj.group) ? obj.group : obj;
+    if (!target) return obj;
+    var s0 = target.scale.x || 1, a = amp == null ? 0.12 : amp, f = freq == null ? 3.6 : freq;
+    _autoUpdaters.push(function(t){ target.scale.setScalar(s0 * (1 + Math.sin(t * f) * a)); });
+    return obj;
+  },
+  drivePath: function(obj, pts, speed, t){
+    var target = (obj && obj.group) ? obj.group : obj;
+    if (!target || !Array.isArray(pts) || pts.length < 2) return;
+    var n = pts.length, cyc = ((t || 0) * (speed || 0.18)) % 1;
+    if (cyc < 0) cyc += 1;
+    var f = cyc * (n - 1), i = Math.min(n - 2, Math.floor(f)), u = f - i;
+    var a = pts[i], b = pts[i + 1];
+    var x = lerp(a[0], b[0], u), y = lerp(a[1], b[1], u), z = lerp(a[2], b[2], u);
+    target.position.set(x, y, z);
+    var dx = b[0] - a[0], dz = b[2] - a[2];
+    if (dx * dx + dz * dz > 1e-5) target.rotation.y = Math.atan2(dx, dz);
+    if (obj && Array.isArray(obj.wheels)){
+      for (var wi = 0; wi < obj.wheels.length; wi++) obj.wheels[wi].rotation.x = (t || 0) * 9;
+    }
+  },
+  burst: function(p, x, y, z, color, count){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    var n = Math.min(10, Math.max(4, count || 8));
+    var cols = [color || 0xfacc15, 0xff5b7f, 0x38bdf8, 0x4ade80];
+    var orbs = [];
+    for (var i = 0; i < n; i++){
+      var m = H.sphere(g, 0.18, 0, 0, 0, cols[i % cols.length], { seg: 8, segY: 6, emissive: cols[i % cols.length], emissiveIntensity: 0.45, cast: false });
+      orbs.push({ m: m, ang: (i / n) * Math.PI * 2, ph: i * 0.17 });
+    }
+    _autoUpdaters.push(function(t){
+      for (var i = 0; i < orbs.length; i++){
+        var o = orbs[i], cyc = (t * 0.7 + o.ph) % 1, r = 0.35 + cyc * 1.45;
+        o.m.position.set(Math.cos(o.ang + t) * r, cyc * 1.5, Math.sin(o.ang + t) * r);
+        o.m.scale.setScalar(Math.max(0.05, Math.sin(cyc * Math.PI)));
+      }
+    });
+    return g;
+  },
+  barChart3D: function(p, x, y, z, vals, colors){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    var vs = (Array.isArray(vals) && vals.length) ? vals : [1.0, 1.8, 2.8, 3.8];
+    var cs = (Array.isArray(colors) && colors.length) ? colors : [0x38bdf8, 0xfacc15, 0xf97316, 0x22c55e];
+    H.box(g, vs.length * 1.15 + 0.6, 0.18, 1.3, 0, 0.09, 0, 0xffffff, { roughness: 0.6 });
+    var bars = [];
+    for (var i = 0; i < vs.length; i++){
+      var bx = (i - (vs.length - 1) / 2) * 1.05, h = Math.max(0.4, vs[i]);
+      var bm = H.box(g, 0.68, h, 0.68, bx, h / 2 + 0.18, 0, cs[i % cs.length], { roughness: 0.35 });
+      bars.push({ m: bm, h: h, idx: i });
+    }
+    _autoUpdaters.push(function(t){
+      for (var i = 0; i < bars.length; i++){
+        var b = bars[i], k = 0.78 + 0.22 * Math.sin(t * 2.6 - b.idx * 0.7);
+        b.m.scale.y = k; b.m.position.y = 0.18 + (b.h * k) / 2;
+      }
+    });
+    return g;
+  },
+  prop: function(p, kind, x, y, z, s){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s || 1);
+    var k = String(kind || "coin").toLowerCase();
+    if (k === "coffee" || k === "kopi"){
+      H.cyl(g, 0.55, 0.45, 1.1, 0, 0.55, 0, 0xffffff, { seg: 16 });
+      H.cyl(g, 0.52, 0.52, 0.12, 0, 1.08, 0, 0x6b4226, { seg: 16 });
+      H.torus(g, 0.28, 0.07, 0.58, 0.60, 0, 0xe4572e, { seg: 14 });
+    } else if (k === "rocket" || k === "roket"){
+      H.cyl(g, 0.42, 0.48, 1.8, 0, 1.1, 0, 0xf8fafc, { seg: 14 });
+      H.cone(g, 0.44, 0.85, 0, 2.42, 0, 0xef4444, { seg: 14 });
+      H.sphere(g, 0.22, 0, 1.25, 0.36, 0x38bdf8, { seg: 10, segY: 8 });
+      H.cone(g, 0.28, 0.7, 0, 0.15, 0, 0xf97316, { rx: Math.PI, emissive: 0xf59e0b, emissiveIntensity: 0.9 });
+    } else if (k === "phone" || k === "hp"){
+      H.box(g, 0.95, 1.75, 0.14, 0, 0.9, 0, 0x1e293b, { roughness: 0.3 });
+      H.box(g, 0.82, 1.48, 0.04, 0, 0.92, 0.07, 0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.35, cast: false });
+    } else if (k === "book" || k === "buku"){
+      H.box(g, 1.25, 0.24, 1.65, 0, 0.14, 0, 0x2563eb);
+      H.box(g, 1.12, 0.20, 1.50, 0.04, 0.28, 0, 0xffffff, { cast: false });
+      H.box(g, 1.25, 0.08, 1.65, 0, 0.40, 0, 0xef4444);
+    } else if (k === "gear" || k === "roda"){
+      H.cyl(g, 0.65, 0.65, 0.24, 0, 0.75, 0, 0x64748b, { rx: Math.PI / 2, seg: 14 });
+      H.cyl(g, 0.25, 0.25, 0.30, 0, 0.75, 0, 0xfacc15, { rx: Math.PI / 2, seg: 10 });
+      for (var gi = 0; gi < 6; gi++){
+        var ga = (gi / 6) * Math.PI * 2;
+        H.box(g, 0.22, 0.22, 0.24, Math.cos(ga) * 0.72, 0.75 + Math.sin(ga) * 0.72, 0, 0x94a3b8);
+      }
+    } else if (k === "gift" || k === "kado"){
+      H.box(g, 1.2, 1.0, 1.2, 0, 0.5, 0, 0xef4444);
+      H.box(g, 1.28, 0.22, 1.28, 0, 1.05, 0, 0xfacc15);
+      H.box(g, 0.20, 1.20, 1.26, 0, 0.58, 0, 0xfacc15);
+    } else if (k === "lamp" || k === "lampu"){
+      H.cyl(g, 0.25, 0.32, 0.4, 0, 0.2, 0, 0x64748b);
+      H.sphere(g, 0.62, 0, 0.95, 0, 0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.85 });
+    } else {
+      H.cyl(g, 0.65, 0.65, 0.18, 0, 0.75, 0, 0xfacc15, { rx: Math.PI / 2, metalness: 0.65, roughness: 0.22, seg: 18 });
+    }
+    return g;
+  },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
     var azr = (azDeg || 0) * Math.PI / 180;
     var elr = clamp(elDeg == null ? 26 : elDeg, 16, 58) * Math.PI / 180;
@@ -1746,9 +1880,13 @@ def _build_3d_prompt(plan: dict) -> tuple[str, str]:
         "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
         "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
         "4. **KAMERA DINAMIS & ZOOM DRAMATIS**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)` tiap frame, berganti sudut 3/4 depan (`azDeg` `-35..35`), samping, dan zoom close-up (`dist=11..14`) vs wide (`dist=20..30`) pada elevasi `18..48` derajat mengikuti objek utama tanpa terhalang pohon/gunung!\n"
-        "5. **PERUBAHAN VISUAL TIAP BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**: Munculkan/animasikan elemen tepat saat dibahas di kalimat beat itu (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
+        "5. **WAJIB ANIMASI HIDUP & BERANEKA GAMBAR TIAP BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**:\n"
+        "   - DILARANG hanya memutar kamera di depan panggung yang sama! Buat **minimal 3-4 grup objek berbeda** (pakai `H.showBeat(grp, si, [awal, akhir], p)` atau tampilkan properti baru `H.prop`, `H.barChart3D`, `H.coinStack`, `H.burst`, `H.person`, `H.car` tiap pergantian topik beat!).\n"
+        "   - Hidupkan objek dengan `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath(car, pts, 0.22, t)`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
         "API HELPER `H` TERSEDIA:\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!)\n"
+        "- Animasi & pergantian beat: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
+        "- Properti & grafik: `H.prop(p, 'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`\n"
         "- `H.tJunction(p)` -> `{group, lotPos:{x:0,y:0,z:1.5}}` | `H.lotOutline(p, w, d, x, z, color)` | `H.shop(p, x, y, z, {w, d, h, wall, stripe, name, signBg})` | `H.coinStack(p, x, y, z, count)`\n"
         "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})` -> `{group, body, head, leftArm, rightArm, leftLeg, rightLeg, pose(t, 'walk'|'wave'|'talk'|'cheer'|'point'|'think')}`\n"
         "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})` (default Merah Putih Indonesia, auto-waving!)\n"

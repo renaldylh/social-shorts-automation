@@ -627,6 +627,9 @@ def _extract_code_block(raw_text: str) -> str:
     return text.strip()
 
 
+_NATIVE_MODEL_COOLDOWN: dict[str, float] = {}
+
+
 def ai_code_completion(
     system_prompt: str,
     user_prompt: str,
@@ -637,6 +640,7 @@ def ai_code_completion(
     """Hasilkan kode JavaScript animasi HTML via Gemini Native API (prioritas Pro -> Flash -> Lite)
     dengan failover otomatis ke provider non-Gemini bila tersedia. Mengembalikan (js_code, model_label).
     """
+    import time as _time
     errors: list[str] = []
     gemini_key = env("GEMINI_API_KEY").strip()
     if gemini_key:
@@ -650,7 +654,11 @@ def ai_code_completion(
             ("gemini-3.1-flash-lite", 40),
             ("gemini-flash-lite-latest", 40),
         ]
-        for model, req_timeout in native_models:
+        now_mono = _time.monotonic()
+        active_models = [(m, t) for m, t in native_models if _NATIVE_MODEL_COOLDOWN.get(m, 0.0) <= now_mono]
+        if not active_models:
+            active_models = native_models
+        for model, req_timeout in active_models:
             try:
                 print(f"[AI Code] Meminta kode animasi ke gemini-native/{model}...")
                 gen_cfg: dict = {
@@ -680,6 +688,8 @@ def ai_code_completion(
                         timeout=req_timeout,
                     )
                 if resp.status_code in (429, 404, 500, 503):
+                    if resp.status_code in (429, 404):
+                        _NATIVE_MODEL_COOLDOWN[model] = _time.monotonic() + (300.0 if resp.status_code == 404 else 120.0)
                     errors.append(f"gemini-native/{model}: HTTP {resp.status_code}")
                     continue
                 if resp.status_code != 200:

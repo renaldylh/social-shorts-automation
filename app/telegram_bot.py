@@ -460,6 +460,35 @@ class TelegramShortsAgent:
             payload["reply_markup"] = json.dumps(reply_markup)
         self.api_call("editMessageText", data=payload)
 
+    def delete_message(self, chat_id: int | str, message_id: Optional[int]) -> bool:
+        if not message_id:
+            return False
+        return self.api_call("deleteMessage", data={"chat_id": chat_id, "message_id": message_id}) is not None
+
+    def _show_menu(self, chat_id: int | str, text: str, reply_markup: Optional[Dict] = None,
+                   message_id: Optional[int] = None) -> Optional[int]:
+        """Tampilkan menu di tempat (edit pesan lama jika ditekan) agar chat tidak menumpuk."""
+        if message_id:
+            payload: Dict[str, Any] = {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text[:4096],
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+            }
+            if reply_markup:
+                payload["reply_markup"] = json.dumps(reply_markup)
+            if self.api_call("editMessageText", data=payload) is not None:
+                self.state["last_menu_msg_id"] = message_id
+                return message_id
+        old_mid = self.state.get("last_menu_msg_id")
+        if old_mid and old_mid != message_id:
+            self.delete_message(chat_id, old_mid)
+        mid = self.send_message(chat_id, text, reply_markup)
+        if mid:
+            self.state["last_menu_msg_id"] = mid
+        return mid
+
     def answer_callback(self, callback_id: Optional[str], text: str = "") -> None:
         if callback_id:
             self.api_call("answerCallbackQuery", data={"callback_query_id": callback_id, "text": text[:190]})
@@ -579,11 +608,11 @@ class TelegramShortsAgent:
             ]
         }
 
-    def show_library(self, chat_id) -> None:
+    def show_library(self, chat_id, message_id: Optional[int] = None) -> None:
         vids = self.list_videos(10)
         if not vids:
-            self.send_message(chat_id, "Belum ada video. Ketik <b>/cepat topik</b> atau buka <b>Buat Video Baru</b>.",
-                              reply_markup={"inline_keyboard": [self._back_row()]})
+            self._show_menu(chat_id, "Belum ada video. Ketik <b>/cepat topik</b> atau buka <b>Buat Video Baru</b>.",
+                            reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
             return
         rows = []
         msg = "<b>Arsip Video</b> (terbaru di atas)\n\n"
@@ -592,9 +621,9 @@ class TelegramShortsAgent:
             msg += f"{i}. {E(t[:70])} <i>({_human_size(v / 'video-final.mp4')})</i>\n"
             rows.append([self._btn(f"{i}. {t[:42]}", "vhub", v.name)])
         rows.append(self._back_row())
-        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": rows})
+        self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": rows}, message_id=message_id)
 
-    def show_video_hub(self, chat_id, vdir: Path) -> None:
+    def show_video_hub(self, chat_id, vdir: Path, message_id: Optional[int] = None) -> None:
         title = self._video_title(vdir)
         audit_line = ""
         try:
@@ -605,7 +634,7 @@ class TelegramShortsAgent:
         except Exception:
             pass
         msg = f"🎞️ <b>{E(title)}</b>\n{audit_line}\nPilih aksi:"
-        self.send_message(chat_id, msg, reply_markup=self.video_hub_keyboard(vdir))
+        self._show_menu(chat_id, msg, reply_markup=self.video_hub_keyboard(vdir), message_id=message_id)
 
     def _read(self, path: Path, default: str = "") -> str:
         try:
@@ -671,19 +700,20 @@ class TelegramShortsAgent:
         )
         return msg
 
-    def show_upload_hub(self, chat_id) -> None:
+    def show_upload_hub(self, chat_id, message_id: Optional[int] = None) -> None:
         vids = self.list_videos(6)
         if not vids:
-            self.send_message(chat_id, "Belum ada video untuk diupload.", reply_markup={"inline_keyboard": [self._back_row()]})
+            self._show_menu(chat_id, "Belum ada video untuk diupload.", reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
             return
         rows = [[self._btn(f"{self._video_title(v)[:44]}", "vhub", v.name)] for v in vids]
         rows.append([{"text": "Status Sosmed", "callback_data": "sosmed"}])
         rows.append(self._back_row())
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Hub Upload Multi-Platform</b>\n\nPilih video, lalu jalankan <b>Uji Upload</b> untuk cek kesiapan "
             "atau <b>Upload Live</b> untuk menerbitkan ke platform yang tersambung.",
             reply_markup={"inline_keyboard": rows},
+            message_id=message_id,
         )
 
     def run_upload(self, chat_id, vdir: Path, live: bool) -> None:
@@ -888,7 +918,7 @@ class TelegramShortsAgent:
                 },
             )
 
-    def send_dashboard(self, chat_id) -> None:
+    def send_dashboard(self, chat_id, message_id: Optional[int] = None) -> None:
         busy = f"\nSedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
         n_vids = len(self.list_videos(999))
         cur_style_lbl = STYLE_PRESETS[self.active_style][0]
@@ -898,7 +928,7 @@ class TelegramShortsAgent:
             f"Video tersimpan: <b>{n_vids}</b>{busy}\n\n"
             "Ketik langsung topik video di chat, atau pilih tombol di bawah:"
         )
-        self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
+        self._show_menu(chat_id, msg, reply_markup=self.get_main_keyboard(), message_id=message_id)
 
     def send_help(self, chat_id) -> None:
         lines = ["<b>Daftar Perintah</b>\n"]
@@ -914,7 +944,7 @@ class TelegramShortsAgent:
         ]
         self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": [self._back_row()]})
 
-    def show_world(self, chat_id) -> None:
+    def show_world(self, chat_id, message_id: Optional[int] = None) -> None:
         rows, row = [], []
         for label, topic in WORLD_TOPICS:
             row.append(self._btn(label, "gen_pick", topic))
@@ -924,13 +954,14 @@ class TelegramShortsAgent:
         if row:
             rows.append(row)
         rows.append(self._back_row())
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Negara &amp; Cerita Dunia</b>\n\nPilih tema cerita di bawah, atau ketik: <code>/cepat Kenapa Mesir punya piramida?</code>",
             reply_markup={"inline_keyboard": rows},
+            message_id=message_id,
         )
 
-    def show_html_studio_menu(self, chat_id) -> None:
+    def show_html_studio_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
 
         def _sbtn(sid: int) -> dict:
@@ -949,7 +980,7 @@ class TelegramShortsAgent:
             self._back_row(),
         ]
         cur_label, cur_desc = STYLE_PRESETS[cur]
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Studio Animasi HTML (13 Tema, Min 30 FPS)</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
@@ -960,9 +991,10 @@ class TelegramShortsAgent:
             "<code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>, <code>/robot</code>, <code>/papercut</code>\n"
             "<code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>",
             reply_markup={"inline_keyboard": rows},
+            message_id=message_id,
         )
 
-    def show_property_business_topics(self, chat_id) -> None:
+    def show_property_business_topics(self, chat_id, message_id: Optional[int] = None) -> None:
         import random
         prop_all = get_curated_knowledge_bank("properti")
         biz_all = get_curated_knowledge_bank("bisnis")
@@ -983,10 +1015,10 @@ class TelegramShortsAgent:
             buttons.append([self._btn(f"[Bisnis] {t[:36]}", "gen_pick", t)])
         buttons.append([{"text": "Acak Ide Properti & Bisnis Lain", "callback_data": "prop_biz_topics"}])
         buttons.append(self._back_row())
-        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+        self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": buttons}, message_id=message_id)
 
-    def show_create_menu(self, chat_id) -> None:
-        self.send_message(
+    def show_create_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        self._show_menu(
             chat_id,
             "<b>Buat Video</b>\n\n"
             f"Gaya aktif: <b>{E(STYLE_PRESETS[self.active_style][0])}</b> ({self.preset.upper()} 30fps)\n\n"
@@ -1000,10 +1032,11 @@ class TelegramShortsAgent:
                  {"text": "Ganti Gaya Animasi", "callback_data": "menu_html"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_more_menu(self, chat_id) -> None:
-        self.send_message(
+    def show_more_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        self._show_menu(
             chat_id,
             "<b>Menu Lainnya</b>\n\nFitur lanjutan, Clipper YouTube, kalender konten, dan pengaturan studio:",
             reply_markup={"inline_keyboard": [
@@ -1015,10 +1048,11 @@ class TelegramShortsAgent:
                  {"text": "Laporan Studio", "callback_data": "daily_report"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_library_menu(self, chat_id) -> None:
-        self.send_message(
+    def show_library_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        self._show_menu(
             chat_id,
             "<b>Arsip &amp; Upload</b>\n\nKelola video yang sudah selesai dirakit, audit skor viral, dan upload ke sosmed:",
             reply_markup={"inline_keyboard": [
@@ -1029,10 +1063,11 @@ class TelegramShortsAgent:
                 [{"text": "Laporan Studio", "callback_data": "daily_report"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_ideas_menu(self, chat_id) -> None:
-        self.send_message(
+    def show_ideas_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        self._show_menu(
             chat_id,
             "<b>Ide &amp; Kalender</b>\n\nCari topik viral, susun kalender konten 7 hari, atau jadwalkan tayang otomatis:",
             reply_markup={"inline_keyboard": [
@@ -1045,11 +1080,12 @@ class TelegramShortsAgent:
                 [{"text": "Strategi Cuan", "callback_data": "cuan_guide"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_settings_menu(self, chat_id) -> None:
+    def show_settings_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur_style = STYLE_PRESETS[self.active_style][0]
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Pengaturan Studio</b>\n\n"
             f"Gaya aktif: <b>{E(cur_style)}</b>\n"
@@ -1063,9 +1099,10 @@ class TelegramShortsAgent:
                 [{"text": "Status Studio", "callback_data": "status_queue"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_style_menu(self, chat_id) -> None:
+    def show_style_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
         rows = []
         for sid in (11, 7, 8, 12, 9, 1, 2, 6):
@@ -1075,7 +1112,7 @@ class TelegramShortsAgent:
         rows.append([{"text": "Buka Studio Animasi HTML", "callback_data": "menu_html"}])
         rows.append(self._back_row())
         cur_label, cur_desc = STYLE_PRESETS[cur]
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Pilih Jenis Animasi</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
@@ -1090,12 +1127,13 @@ class TelegramShortsAgent:
             "- Anime 2D AI (SFW ZeroGPU H200)\n"
             "- Momo 2D Remotion (motion graphics 2D keluarga)",
             reply_markup={"inline_keyboard": rows},
+            message_id=message_id,
         )
 
-    def show_preset(self, chat_id) -> None:
+    def show_preset(self, chat_id, message_id: Optional[int] = None) -> None:
         def mark(p):
             return "[Aktif] " if self.preset == p else ""
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Mode Render</b>\n\n"
             "- <b>fast</b>: 720p @ 30fps, paling cepat &amp; halus (~1-2 menit)\n"
@@ -1107,9 +1145,10 @@ class TelegramShortsAgent:
                  {"text": f"{mark('ultra')}ultra", "callback_data": "preset_ultra"}],
                 self._back_row(),
             ]},
+            message_id=message_id,
         )
 
-    def show_voice_menu(self, chat_id) -> None:
+    def show_voice_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         vkey = self.voice_key
         active_id, active_label = HUMAN_VOICE_PRESETS[vkey]
         gkey = self.gemini_voice_key
@@ -1157,7 +1196,7 @@ class TelegramShortsAgent:
         toggle_txt = "Mode: Duet (ubah ke Solo)" if duet_on else "Mode: Solo Mengalir (ubah ke Duet)"
         rows.append([{"text": toggle_txt, "callback_data": "voice_toggle_dialogue"}])
         rows.append(self._back_row())
-        self.send_message(
+        self._show_menu(
             chat_id,
             "<b>Pengaturan Suara Indonesia</b>\n\n"
             f"- Gemini 3.8 Native TTS: <b>{gm_status}</b>\n"
@@ -1168,9 +1207,10 @@ class TelegramShortsAgent:
             f"Suara Edge: <b>{E(active_label)}</b> (<code>{E(active_id)}</code>)\n"
             f"Mode narasi: <b>{E(duet_label)}</b>",
             reply_markup={"inline_keyboard": rows},
+            message_id=message_id,
         )
 
-    def show_schedule(self, chat_id) -> None:
+    def show_schedule(self, chat_id, message_id: Optional[int] = None) -> None:
         from .uploader import load_upload_queue
         queue = load_upload_queue()
         msg = "<b>Antrean Jadwal Tayang</b>\n\n"
@@ -1179,10 +1219,10 @@ class TelegramShortsAgent:
         for q in sorted(queue, key=lambda x: x.get("publish_at", ""))[-10:]:
             msg += f"- <code>{E(str(q.get('publish_at', '-')))}</code> — {E(str(q.get('title', q.get('id', '')))[:60])}\n"
         msg += "\nJam optimal penonton Indonesia: <b>07:30 | 12:15 | 19:45 WIB</b>"
-        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+        self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": [
             [{"text": "Jadwalkan 9 Video Terbaru (3 hari)", "callback_data": "schedule_auto"}],
             self._back_row(),
-        ]})
+        ]}, message_id=message_id)
 
     def audit_latest(self, chat_id) -> None:
         vids = self.list_videos(1)
@@ -1229,14 +1269,16 @@ class TelegramShortsAgent:
 
     def _dispatch(self, chat_id, action: str, payload: str, message_id: Optional[int]) -> None:
         if action == "main_menu":
-            self.send_dashboard(chat_id)
+            self.send_dashboard(chat_id, message_id=message_id)
         elif action == "menu_html":
-            self.show_html_studio_menu(chat_id)
+            self.show_html_studio_menu(chat_id, message_id=message_id)
         elif action == "menu_create":
-            self.show_create_menu(chat_id)
+            self.show_create_menu(chat_id, message_id=message_id)
         elif action == "menu_more":
-            self.show_more_menu(chat_id)
+            self.show_more_menu(chat_id, message_id=message_id)
         elif action == "ask_topic":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.state["awaiting_topic"] = True
             self._save_state()
             self.send_message(
@@ -1245,31 +1287,39 @@ class TelegramShortsAgent:
                 "(contoh: <i>Bagaimana mobil melaju stabil di jalan raya?</i>):",
             )
         elif action == "menu_library":
-            self.show_library_menu(chat_id)
+            self.show_library_menu(chat_id, message_id=message_id)
         elif action == "menu_ideas":
-            self.show_ideas_menu(chat_id)
+            self.show_ideas_menu(chat_id, message_id=message_id)
         elif action == "menu_settings":
-            self.show_settings_menu(chat_id)
+            self.show_settings_menu(chat_id, message_id=message_id)
         elif action == "agent_calendar":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.execute_agent_mission(chat_id, "Buatkan kalender konten 7 hari lengkap dengan jam emas dan ide hook")
         elif action == "new_fast":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_message(chat_id, "Ketik: <code>/cepat topik kamu</code>\nAtau pilih dari /dunia.")
         elif action == "new_hd":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_message(chat_id, "Ketik: <code>/buat topik kamu</code>\nAtau pilih dari /dunia.")
         elif action == "world":
-            self.show_world(chat_id)
+            self.show_world(chat_id, message_id=message_id)
         elif action == "prop_biz_topics":
-            self.show_property_business_topics(chat_id)
+            self.show_property_business_topics(chat_id, message_id=message_id)
         elif action == "lib":
-            self.show_library(chat_id)
+            self.show_library(chat_id, message_id=message_id)
         elif action == "audit_latest":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.audit_latest(chat_id)
         elif action == "upload_hub":
-            self.show_upload_hub(chat_id)
+            self.show_upload_hub(chat_id, message_id=message_id)
         elif action == "sosmed":
-            self.send_message(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]})
+            self._show_menu(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
         elif action == "schedule":
-            self.show_schedule(chat_id)
+            self.show_schedule(chat_id, message_id=message_id)
         elif action == "schedule_auto":
             from .uploader import schedule_weekly_batch
             vids = list(reversed(self.list_videos(9)))
@@ -1277,11 +1327,11 @@ class TelegramShortsAgent:
             msg = f"🗓️ <b>{len(manifests)} video dijadwalkan</b> ke jam emas:\n\n"
             for m in manifests:
                 msg += f"• <code>{E(m['publish_at'])}</code> — {E(m['title'][:55])}\n"
-            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [self._back_row()]})
+            self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
         elif action == "preset":
-            self.show_preset(chat_id)
+            self.show_preset(chat_id, message_id=message_id)
         elif action == "style_menu":
-            self.show_style_menu(chat_id)
+            self.show_style_menu(chat_id, message_id=message_id)
         elif action.startswith("style_"):
             try:
                 sid = int(action.split("_", 1)[1])
@@ -1290,64 +1340,49 @@ class TelegramShortsAgent:
             if sid in STYLE_PRESETS:
                 self.state["style"] = sid
                 self._save_state()
-                lbl, _ = STYLE_PRESETS[sid]
-                self.send_message(chat_id, f"Gaya video aktif diubah ke <b>{E(lbl)}</b>.",
-                                  reply_markup=self.get_main_keyboard())
+                self.show_html_studio_menu(chat_id, message_id=message_id)
         elif action.startswith("preset_"):
             self.state["preset"] = action.split("_", 1)[1]
             self._save_state()
-            self.send_message(chat_id, f"Preset render diubah ke <b>{self.preset.upper()}</b>.",
-                              reply_markup=self.get_main_keyboard())
+            self.show_preset(chat_id, message_id=message_id)
         elif action == "voice_menu":
-            self.show_voice_menu(chat_id)
+            self.show_voice_menu(chat_id, message_id=message_id)
         elif action.startswith("veng_"):
             veng = action.split("_", 1)[1]
             if veng in ("auto", "edge", "gemini"):
                 self.state["voice_engine"] = veng
                 self._save_state()
                 self._apply_voice_env()
-                eng_labels = {
-                    "auto": "Auto (ElevenLabs Gratis → Edge TTS)",
-                    "edge": "Edge TTS Saja (Hemat Kuota ElevenLabs)",
-                    "gemini": "Gemini Native TTS Gratis → Edge TTS",
-                }
-                self.send_message(chat_id, f"✅ Mesin suara aktif: <b>{E(eng_labels[veng])}</b>")
-                self.show_voice_menu(chat_id)
+                self.show_voice_menu(chat_id, message_id=message_id)
         elif action.startswith("gmvoice_"):
             gkey = action.split("_", 1)[1]
             if gkey in GEMINI_TTS_VOICE_PRESETS:
                 self.state["gemini_voice"] = gkey
                 self._save_state()
                 self._apply_voice_env()
-                _, label = GEMINI_TTS_VOICE_PRESETS[gkey]
-                self.send_message(chat_id, f"✅ Suara Gemini Native TTS aktif: <b>{E(label)}</b>")
-                self.show_voice_menu(chat_id)
+                self.show_voice_menu(chat_id, message_id=message_id)
         elif action.startswith("elvoice_"):
             ekey = action.split("_", 1)[1]
             if ekey in ELEVENLABS_VOICE_PRESETS:
                 self.state["el_voice"] = ekey
                 self._save_state()
                 self._apply_voice_env()
-                _, label = ELEVENLABS_VOICE_PRESETS[ekey]
-                self.send_message(chat_id, f"✅ Suara ElevenLabs aktif: <b>{E(label)}</b>")
-                self.show_voice_menu(chat_id)
+                self.show_voice_menu(chat_id, message_id=message_id)
         elif action == "voice_toggle_dialogue":
             self.state["dialogue"] = not self.dialogue_enabled
             self._save_state()
             self._apply_voice_env()
-            mode_txt = "Duet (Cewek + Cowok Brian)" if self.dialogue_enabled else "Solo Cewek (100% Cewek)"
-            self.send_message(chat_id, f"✅ Mode karakter diubah ke <b>{E(mode_txt)}</b>.")
-            self.show_voice_menu(chat_id)
+            self.show_voice_menu(chat_id, message_id=message_id)
         elif action.startswith("voice_"):
             vkey = action.split("_", 1)[1]
             if vkey in HUMAN_VOICE_PRESETS:
                 self.state["voice"] = vkey
                 self._save_state()
                 self._apply_voice_env()
-                _, label = HUMAN_VOICE_PRESETS[vkey]
-                self.send_message(chat_id, f"✅ Suara cewek aktif: <b>{E(label)}</b>")
-                self.show_voice_menu(chat_id)
+                self.show_voice_menu(chat_id, message_id=message_id)
         elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic", "gen_wb", "gen_stick", "gen_3d", "gen_diorama", "gen_anime", "gen_html_diorama", "gen_info"):
+            if message_id:
+                self.delete_message(chat_id, message_id)
             style_override = {
                 "gen_wb": 7,
                 "gen_stick": 8,
@@ -1360,6 +1395,8 @@ class TelegramShortsAgent:
             preset = "fast" if action in ("gen_fast", "gen_wb", "gen_stick", "gen_info") else ("balanced" if action == "gen_hd" else self.preset)
             self.execute_generation_flow(chat_id, payload, preset=preset, style=style_override)
         elif action == "auto_random":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             idea = get_random_viral_idea()
             self.execute_generation_flow(chat_id, idea.get("title", "Kenapa kucing takut air?"), preset=self.preset)
         elif action == "radar_topics":
@@ -1379,7 +1416,7 @@ class TelegramShortsAgent:
                 msg += f"• {E(title)}\n"
                 buttons.append([self._btn(f"▶️ {title[:38]}", "gen_pick", title)])
             buttons.append(self._back_row())
-            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+            self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": buttons}, message_id=message_id)
         elif action == "wiki_topics":
             wiki_items = fetch_wikipedia_did_you_know(limit=4)
             msg = "🌐 <b>FAKTA UNIK WIKIPEDIA (TAHUKAH ANDA):</b>\n\n"
@@ -1389,7 +1426,7 @@ class TelegramShortsAgent:
                 msg += f"• <i>{E(t)}</i>\n\n"
                 buttons.append([self._btn(f"▶️ {t[:38]}", "gen_pick", t)])
             buttons.append(self._back_row())
-            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+            self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": buttons}, message_id=message_id)
         elif action == "batch_weekly_confirm":
             msg = (
                 "🏭 <b>PABRIK KONTEN 7 HARI (21 VIDEO OTOMATIS)</b>\n\n"
@@ -1397,23 +1434,35 @@ class TelegramShortsAgent:
                 "📅 Jadwal otomatis jam emas: 07:30 • 12:15 • 19:45 WIB\n\n"
                 "Mulai sekarang di background PC?"
             )
-            self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+            self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": [
                 [{"text": "🚀 Ya, Mulai Pabrik 21 Video!", "callback_data": "batch_weekly_run"}],
                 [{"text": "❌ Batal", "callback_data": "main_menu"}],
-            ]})
+            ]}, message_id=message_id)
         elif action == "batch_weekly_run":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.run_batch(chat_id)
         elif action == "status_queue":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_status(chat_id)
         elif action == "daily_report":
-            self.send_message(chat_id, format_daily_dispatch_report(), reply_markup=self.get_main_keyboard())
+            self._show_menu(chat_id, format_daily_dispatch_report(), reply_markup=self.get_main_keyboard(), message_id=message_id)
         elif action == "cuan_guide":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_cuan_guide(chat_id)
         elif action == "clipper_hub":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.show_clipper_hub(chat_id)
         elif action == "clip_analyze":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.execute_clipper_analysis(chat_id, payload)
         elif action in ("clip_hd", "clip_fast", "clip_split"):
+            if message_id:
+                self.delete_message(chat_id, message_id)
             parts = payload.split("|")
             if len(parts) >= 2:
                 vid = parts[0]
@@ -1421,48 +1470,70 @@ class TelegramShortsAgent:
                 mode = "splitscreen" if action == "clip_split" else ("zoomcrop" if action == "clip_fast" else "cinema")
                 self.execute_clipper_render(chat_id, vid, cidx, preset="fast", mode=mode)
         elif action == "clip_all":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.execute_clipper_batch_all(chat_id, payload)
         elif action == "muse_autopilot":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.execute_agent_mission(
                 chat_id,
                 "Jalankan misi autopilot penuh: carikan 1 topik viral terbaik hari ini, buatkan 1 video dengan gaya terbaik, "
                 "audit skornya, buat carousel dan caption, jadwalkan ke jam emas, lalu siapkan tombol persetujuan upload LIVE!",
             )
         elif action == "muse_memory":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.show_memory_menu(chat_id)
         elif action == "muse_clear_memory":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.state["agent_memory"] = []
             self._save_state()
             self.send_message(chat_id, "🧹 Semua memori jangka panjang Muse AI Agent telah dihapus.")
             self.show_memory_menu(chat_id)
         elif action == "muse_toggle_mode":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.state["agent_mode"] = not self.agent_mode
             self._save_state()
             status_lbl = "Muse AI Agent Otonom (AKTIF)" if self.agent_mode else "Mode Menu Klasik"
             self.send_message(chat_id, f"✅ Mode chat bebas diubah ke <b>{E(status_lbl)}</b>.")
             self.show_memory_menu(chat_id)
         elif action == "agent_cmd":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.execute_agent_mission(chat_id, payload)
         elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vseq"):
             vdir = self._resolve_vdir(payload)
             if not vdir:
                 self.send_message(chat_id, "Video tidak ditemukan (mungkin sudah dihapus).")
                 return
-            self._video_action(chat_id, action, vdir)
+            self._video_action(chat_id, action, vdir, message_id=message_id)
         elif action.startswith("sequel"):
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self._sequel(chat_id, payload)
 
-    def _video_action(self, chat_id, action: str, vdir: Path) -> None:
+    def _video_action(self, chat_id, action: str, vdir: Path, message_id: Optional[int] = None) -> None:
         title = self._video_title(vdir)
         if action == "vhub":
-            self.show_video_hub(chat_id, vdir)
+            self.show_video_hub(chat_id, vdir, message_id=message_id)
         elif action == "vsend":
-            self.send_message(chat_id, f"📤 Mengirim video ({_human_size(vdir / 'video-final.mp4')})...")
-            self.send_video(chat_id, vdir / "video-final.mp4", caption=f"🎬 <b>{E(title)}</b>",
-                            reply_markup=self.video_hub_keyboard(vdir))
+            if message_id:
+                self.delete_message(chat_id, message_id)
+            self.send_video(chat_id, vdir / "video-final.mp4", caption=f"🎬 <b>{E(title)}</b>")
+            hub_mid = self.send_message(chat_id, "Langkah berikutnya — salin caption, audit, atau upload:",
+                                        reply_markup=self.video_hub_keyboard(vdir))
+            if hub_mid:
+                self.state["last_menu_msg_id"] = hub_mid
         elif action == "vcap":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_caption_pack(chat_id, vdir)
         elif action == "vcar":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             slides = sorted((vdir / "carousel").glob("slide_*.png"))
             has_3d = (vdir / "carousel" / ".rendered_3d").exists()
             if slides and has_3d:
@@ -1470,22 +1541,29 @@ class TelegramShortsAgent:
                 return
             self._upgrade_and_send_carousel_3d(chat_id, vdir, title)
         elif action == "vaud":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_audit(chat_id, vdir)
         elif action == "vcom":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.send_first_comment(chat_id, vdir)
         elif action == "vupd":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self.run_upload(chat_id, vdir, live=False)
         elif action == "vupl":
             if not self.owner_locked():
-                self.send_message(
+                self._show_menu(
                     chat_id,
                     "🔒 <b>Upload LIVE dikunci demi keamanan.</b>\nKunci bot dulu ke akunmu: kirim /myid, isi "
                     "<code>TELEGRAM_CHAT_ID</code> di <code>.env</code>, lalu restart bot.\n"
                     "Sementara itu kamu bisa <b>Uji Upload (Dry-Run)</b> atau upload manual memakai caption siap salin.",
                     reply_markup=self.video_hub_keyboard(vdir),
+                    message_id=message_id,
                 )
                 return
-            self.send_message(
+            self._show_menu(
                 chat_id,
                 f"⚠️ <b>Konfirmasi UPLOAD LIVE</b>\n\n<b>{E(title)}</b>\nakan diterbitkan ke semua platform yang "
                 f"tersambung (lihat /sosmed). Lanjutkan?",
@@ -1493,12 +1571,17 @@ class TelegramShortsAgent:
                     [self._btn("✅ Ya, Terbitkan Sekarang", "vupl_go", vdir.name)],
                     [self._btn("❌ Batal", "vhub", vdir.name)],
                 ]},
+                message_id=message_id,
             )
         elif action == "vupl_go":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             if not self.owner_locked():
                 return
             self.run_upload(chat_id, vdir, live=True)
         elif action == "vseq":
+            if message_id:
+                self.delete_message(chat_id, message_id)
             self._sequel(chat_id, title)
 
     def _upgrade_and_send_carousel_3d(self, chat_id, vdir: Path, title: str) -> None:
@@ -2089,17 +2172,15 @@ class TelegramShortsAgent:
                 elif chosen_style in (7, 8, 11, 12, *range(13, 22)) and (out_dir / "animation.html").exists():
                     extra_note = "\nFile <code>animation.html</code> juga tersimpan di folder output."
 
-                self.edit_message(
-                    chat_id, mid,
-                    f"<b>Selesai dalam {elapsed} detik</b> — {E(mode_label)}\n<i>{E(topic)}</i>\n{audit_txt}{extra_note}"
-                    + ("\n<i>(naskah demo dipakai karena AI cloud belum tersedia)</i>" if used_demo else ""),
-                )
                 if (out_dir / "cover.jpg").exists():
                     self.send_photo(chat_id, out_dir / "cover.jpg", caption="<b>Cover Thumbnail</b>")
                 if final_video.exists():
                     self.send_video(chat_id, final_video, caption=f"<b>{E(self._video_title(out_dir))}</b>\n{audit_txt}")
-                self.send_message(chat_id, "Langkah berikutnya — salin caption, audit, atau upload:",
-                                  reply_markup=self.video_hub_keyboard(out_dir))
+                self.delete_message(chat_id, mid)
+                hub_mid = self.send_message(chat_id, "Langkah berikutnya — salin caption, audit, atau upload:",
+                                            reply_markup=self.video_hub_keyboard(out_dir))
+                if hub_mid:
+                    self.state["last_menu_msg_id"] = hub_mid
             except Exception as exc:
                 done.set()
                 self.edit_message(chat_id, mid, f"❌ <b>Gagal merakit:</b>\n<code>{E(str(exc))[:1500]}</code>")

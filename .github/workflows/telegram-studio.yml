@@ -7,6 +7,10 @@ on:
   schedule:
     - cron: '*/15 * * * *'
 
+permissions:
+  actions: write
+  contents: read
+
 concurrency:
   group: telegram-shorts-studio-bot
   cancel-in-progress: false
@@ -79,7 +83,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           REMOTION_CONCURRENCY: "3"
           REMOTION_GL: "swangle"
-          TELEGRAM_MAX_SECONDS: "1200"
+          TELEGRAM_MAX_SECONDS: "1680"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
@@ -121,12 +125,16 @@ jobs:
       - name: Chain Next 24/7 Bot Session
         if: success()
         env:
-          GH_TOKEN: ${{ secrets.GH_WORKFLOW_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_WORKFLOW_TOKEN || github.token }}
         run: |
           if [ -n "$GH_TOKEN" ]; then
-            QUEUED=$(gh run list --workflow=telegram-studio.yml --status=queued --json databaseId --jq 'length' || echo "0")
+            QUEUED=$(gh run list --workflow=telegram-studio.yml --status=queued --json databaseId --jq 'length' 2>/dev/null || echo "0")
             if [ "$QUEUED" = "0" ]; then
               echo "Menjadwalkan sesi berikutnya agar bot standby 24/7 tanpa jeda..."
-              gh workflow run telegram-studio.yml || true
+              gh workflow run telegram-studio.yml --ref "${{ github.ref_name }}" || echo "Peringatan: gh workflow run gagal (cek izin actions:write / cron cadangan)."
+            else
+              echo "Sudah ada $QUEUED sesi antrean berikutnya."
             fi
+          else
+            echo "Peringatan: GH_TOKEN kosong, mengandalkan jadwal cron."
           fi

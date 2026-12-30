@@ -1409,6 +1409,9 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "tJunction: function(" in html_3d
             and "fruit: function(" in html_3d
             and "archipelago: function(" in html_3d
+            and "showBeat: function(" in html_3d
+            and "barChart3D: function(" in html_3d
+            and "drivePath: function(" in html_3d
         )
 
         # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack
@@ -1453,6 +1456,10 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         tg.handle_message(12345, "/bisnis")
         tg.handle_callback(12345, "prop_biz_topics")
         assert any("Properti" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        tg.handle_callback(12345, "menu_create", message_id=77)
+        assert any(m == "editMessageText" and (d or {}).get("message_id") == 77 for m, d in sent)
+        tg.handle_callback(12345, "ask_topic", message_id=77)
+        assert any(m == "deleteMessage" and (d or {}).get("message_id") == 77 for m, d in sent)
         orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
         act, _args, _note = orch._fallback_plan_action("Bagaimana mobil sport melaju stabil di jalan raya?")
         assert act == "create_video", f"Expected create_video, got {act}"

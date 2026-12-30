@@ -2703,8 +2703,8 @@ def resolve_html_render_profile(mode: str, preset: str) -> dict:
         if p == "fast":
             return {"render_mode": "3d", "workers": 1, "fast_flag": True, "cap_w": 450, "cap_h": 800, "cap_fps": 30, "pr": 0.65, "out_w": 720, "out_h": 1280, "out_fps": 30}
         if p == "ultra":
-            return {"render_mode": "3d", "workers": 1, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 0.85, "out_w": 1080, "out_h": 1920, "out_fps": 30}
-        return {"render_mode": "3d", "workers": 1, "fast_flag": True, "cap_w": 540, "cap_h": 960, "cap_fps": 30, "pr": 0.70, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+            return {"render_mode": "3d", "workers": 2, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 0.85, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+        return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 540, "cap_h": 960, "cap_fps": 30, "pr": 0.70, "out_w": 1080, "out_h": 1920, "out_fps": 30}
     if p == "fast":
         return {"render_mode": "2d", "workers": 3, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 720, "out_h": 1280, "out_fps": 30}
     if p == "ultra":
