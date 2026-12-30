@@ -58,53 +58,58 @@ MAX_UPLOAD_BYTES = 49 * 1024 * 1024  # batas Bot API sendVideo 50 MB
 E = html.escape
 
 WORLD_TOPICS = [
-    ("🇯🇵 Jepang", "Kenapa Jepang hampir tidak punya tempat sampah tapi negaranya super bersih?"),
-    ("🇮🇩 Indonesia", "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?"),
-    ("🇪🇬 Mesir", "Bagaimana orang Mesir kuno membangun piramida tanpa mesin?"),
-    ("🇰🇷 Korea", "Kenapa orang Korea punya dua umur yang berbeda?"),
-    ("🇳🇱 Belanda", "Kenapa sebagian besar daratan Belanda berada di bawah laut?"),
-    ("🇮🇸 Islandia", "Kenapa Islandia hampir tidak punya nyamuk sama sekali?"),
-    ("🇨🇭 Swiss", "Kenapa Swiss selalu netral saat perang dunia?"),
-    ("🇧🇷 Brasil", "Kenapa hutan Amazon disebut paru-paru dunia?"),
-    ("📜 Cerita", "Kisah Malin Kundang: benarkah batu kutukan itu nyata?"),
-    ("🌍 Dunia", "Kenapa ada negara yang tidak punya tentara sama sekali?"),
+    ("Jepang", "Kenapa Jepang hampir tidak punya tempat sampah tapi negaranya super bersih?"),
+    ("Indonesia", "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?"),
+    ("Mesir", "Bagaimana orang Mesir kuno membangun piramida tanpa mesin?"),
+    ("Korea", "Kenapa orang Korea punya dua umur yang berbeda?"),
+    ("Belanda", "Kenapa sebagian besar daratan Belanda berada di bawah laut?"),
+    ("Islandia", "Kenapa Islandia hampir tidak punya nyamuk sama sekali?"),
+    ("Swiss", "Kenapa Swiss selalu netral saat perang dunia?"),
+    ("Brasil", "Kenapa hutan Amazon disebut paru-paru dunia?"),
+    ("Cerita Rakyat", "Kisah Malin Kundang: benarkah batu kutukan itu nyata?"),
+    ("Fakta Dunia", "Kenapa ada negara yang tidak punya tentara sama sekali?"),
 ]
 
 BOT_COMMANDS = [
-    ("start", "Dashboard utama studio"),
-    ("agent", "Perintah bebas ke Muse AI Agent: /agent <tugas apa saja>"),
-    ("autopilot", "Misi otonom penuh (Riset → Video → Audit → Jadwal)"),
-    ("memori", "Lihat & kelola ingatan permanen AI Agent"),
-    ("reset", "Mulai sesi obrolan AI Agent baru (memori tetap aman)"),
-    ("gaya", "Pilih gaya (3D / Diorama AI / Stickman / Whiteboard / Anime)"),
-    ("3d", "Video 3D Cutaway & Diorama/Jalanan ($0 API): /3d <topik>"),
-    ("diorama", "Video 3D Diorama AI (gaya Kalau Boleh Tau): /diorama <topik>"),
-    ("stickman", "Video Stickman Director (B1, $0 API): /stickman <topik>"),
-    ("whiteboard", "Video Whiteboard Live-Sketch (B9, $0 API): /whiteboard <topik>"),
-    ("anime", "Video Anime 2D AI (SFW Studio): /anime <topik>"),
-    ("clip", "AI Viral Clipper YouTube: /clip <link_yt>"),
-    ("buat", "Rakit video Full HD 1080p: /buat <topik>"),
-    ("cepat", "Rakit video kilat 720p: /cepat <topik>"),
-    ("dunia", "Pilih negara / cerita dunia"),
-    ("video", "Perpustakaan video + aksi lengkap"),
-    ("analisa", "Audit viral video terbaru"),
+    ("start", "Menu utama studio"),
+    ("html", "Studio Animasi HTML (3D Diorama, Whiteboard, Stickman, Infografis)"),
+    ("htmldiorama", "Video HTML 3D Diorama: /htmldiorama <topik>"),
+    ("whiteboard", "Video HTML Whiteboard mewah: /whiteboard <topik>"),
+    ("stickman", "Video HTML Stickman dinamis: /stickman <topik>"),
+    ("infografis", "Video HTML Infografis modern: /infografis <topik>"),
+    ("gaya", "Pilih semua jenis animasi (HTML dan 3D AI)"),
+    ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
+    ("diorama", "Video 3D Diorama AI (ZeroGPU): /diorama <topik>"),
+    ("anime", "Video Anime 2D AI (SFW): /anime <topik>"),
+    ("clip", "Clipper video YouTube: /clip <link_yt>"),
+    ("buat", "Buat video HD 1080p: /buat <topik>"),
+    ("cepat", "Buat video cepat 720p: /cepat <topik>"),
+    ("agent", "Perintah bebas ke AI Agent: /agent <tugas>"),
+    ("autopilot", "Misi autopilot penuh"),
+    ("memori", "Kelola memori AI Agent"),
+    ("reset", "Reset riwayat obrolan AI Agent"),
+    ("dunia", "Pilih tema negara dan cerita dunia"),
+    ("video", "Arsip video dan aksi upload"),
+    ("analisa", "Audit skor viral video terbaru"),
     ("upload", "Hub upload multi-platform"),
-    ("sosmed", "Status koneksi sosmed & cara sambung"),
-    ("laporan", "Laporan studio & proyeksi cuan"),
-    ("jadwal", "Antrean jadwal tayang jam emas"),
-    ("preset", "Ganti mode render (fast/balanced/ultra)"),
-    ("suara", "Pilih suara manusiawi cewek & mode duet"),
-    ("myid", "Lihat Chat ID kamu (kunci bot)"),
-    ("help", "Bantuan lengkap"),
+    ("sosmed", "Status koneksi sosmed"),
+    ("laporan", "Laporan studio"),
+    ("jadwal", "Jadwal tayang jam emas"),
+    ("preset", "Mode render (fast/balanced/ultra)"),
+    ("suara", "Pengaturan suara Indonesia"),
+    ("myid", "Lihat Chat ID pemilik"),
+    ("help", "Daftar perintah dan panduan"),
 ]
 
 STYLE_PRESETS = {
-    9: ("🎬 3D Blender Studio", "Render 3D Blender Cycles (gaya Kalau Boleh Tau & kilas60detik, 100% gratis)"),
-    1: ("🏘️ 3D Diorama Blender", "3D Isometric Miniature Diorama (gaya Kalau Boleh Tau)"),
-    8: ("🕺 Stickman (B1)", "Minimal Stickman Director — gaya Casually Explained ($0 API)"),
-    7: ("✏️ Whiteboard (B9)", "Whiteboard Live-Sketch — goresan pena real-time ($0 API)"),
-    2: ("🎌 Anime AI (SFW)", "Anime 2D AI — 6 adegan ZeroGPU H200 SFW aman monetisasi"),
-    6: ("🎨 Momo 2D", "Motion Graphics 2D Anime Keluarga (Remotion)"),
+    11: ("HTML 3D Diorama", "Animasi 3D Three.js gaya file HTML contoh (cepat, orbit zoom, siang-malam)"),
+    7: ("HTML Whiteboard", "Whiteboard 12 arketipe berbeda, pena spidol aktif, dan kamera zoom in/out"),
+    8: ("HTML Stickman", "Stickman dinamis 8 pose, lip-sync, dan kamera zoom in/out"),
+    12: ("HTML Infografis", "Motion infografis modern kartu kaca, grafik, gauge, dan timeline"),
+    9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
+    1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
+    2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
+    6: ("Momo 2D Remotion", "Motion graphics 2D keluarga (Remotion)"),
 }
 
 
@@ -414,57 +419,30 @@ class TelegramShortsAgent:
 
     # ------------------------------------------------------------ keyboards
     def get_main_keyboard(self) -> Dict:
-        """Dashboard tombol inline utama."""
+        """Menu utama ringkas 8 tombol (4 baris), rapi dan mudah dipahami."""
         return {
             "inline_keyboard": [
                 [
-                    {"text": "🤖 Misi Autopilot (Riset → Video → Jadwal)", "callback_data": "muse_autopilot"},
+                    {"text": "Buat Video Baru", "callback_data": "menu_create"},
+                    {"text": "Pilih Jenis Animasi", "callback_data": "style_menu"},
                 ],
                 [
-                    {"text": "🧠 Memori Agent", "callback_data": "muse_memory"},
-                    {"text": "✂️ AI Viral Clipper", "callback_data": "clipper_hub"},
+                    {"text": "Studio Animasi HTML", "callback_data": "menu_html"},
+                    {"text": "Clipper YouTube", "callback_data": "clipper_hub"},
                 ],
                 [
-                    {"text": "⚡ Video Kilat 720p", "callback_data": "new_fast"},
-                    {"text": "🎬 Video Full HD 1080p", "callback_data": "new_hd"},
+                    {"text": "Arsip & Upload", "callback_data": "menu_library"},
+                    {"text": "Ide & Kalender", "callback_data": "menu_ideas"},
                 ],
                 [
-                    {"text": "🌍 Negara & Cerita Dunia", "callback_data": "world"},
-                    {"text": "🎲 1 Video Acak", "callback_data": "auto_random"},
-                ],
-                [
-                    {"text": "📚 Perpustakaan Video", "callback_data": "lib"},
-                    {"text": "🔬 Audit Viral Terbaru", "callback_data": "audit_latest"},
-                ],
-                [
-                    {"text": "🚀 Upload Sosmed", "callback_data": "upload_hub"},
-                    {"text": "🔗 Status Sosmed", "callback_data": "sosmed"},
-                ],
-                [
-                    {"text": "📡 Radar Trend", "callback_data": "radar_topics"},
-                    {"text": "🌐 Fakta Wikipedia", "callback_data": "wiki_topics"},
-                ],
-                [
-                    {"text": "📈 Laporan Studio", "callback_data": "daily_report"},
-                    {"text": "📅 Jadwal Tayang", "callback_data": "schedule"},
-                ],
-                [
-                    {"text": f"🎨 Gaya: {STYLE_PRESETS[self.active_style][0]}", "callback_data": "style_menu"},
-                    {"text": f"⚙️ Preset: {self.preset.upper()}", "callback_data": "preset"},
-                ],
-                [
-                    {"text": "🎙️ Suara Manusiawi", "callback_data": "voice_menu"},
-                    {"text": "📊 Status Studio", "callback_data": "status_queue"},
-                ],
-                [
-                    {"text": "🏭 Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
-                    {"text": "💰 Strategi Cuan", "callback_data": "cuan_guide"},
+                    {"text": "Pengaturan", "callback_data": "menu_settings"},
+                    {"text": "Misi Autopilot", "callback_data": "muse_autopilot"},
                 ],
             ]
         }
 
     def _back_row(self) -> list:
-        return [{"text": "🏠 Menu Utama", "callback_data": "main_menu"}]
+        return [{"text": "Menu Utama", "callback_data": "main_menu"}]
 
     # --------------------------------------------------------- video library
     def list_videos(self, limit: int = 8) -> list[Path]:
@@ -484,26 +462,26 @@ class TelegramShortsAgent:
         n = vdir.name
         return {
             "inline_keyboard": [
-                [self._btn("🎬 Kirim Video", "vsend", n), self._btn("📋 Judul & Caption", "vcap", n)],
-                [self._btn("📸 6 Slide Carousel", "vcar", n), self._btn("🔬 Audit Viral", "vaud", n)],
-                [self._btn("💬 Komentar Pertama", "vcom", n), self._btn("🧪 Uji Upload (Dry-Run)", "vupd", n)],
-                [self._btn("🚀 UPLOAD LIVE", "vupl", n), self._btn("🔮 Sekuel Part 2", "vseq", n)],
-                [{"text": "📚 Perpustakaan", "callback_data": "lib"}, {"text": "🏠 Menu", "callback_data": "main_menu"}],
+                [self._btn("Kirim Video", "vsend", n), self._btn("Judul & Caption", "vcap", n)],
+                [self._btn("Carousel 6 Slide", "vcar", n), self._btn("Audit Viral", "vaud", n)],
+                [self._btn("Komentar Pertama", "vcom", n), self._btn("Uji Upload", "vupd", n)],
+                [self._btn("Upload Live", "vupl", n), self._btn("Sekuel Part 2", "vseq", n)],
+                [{"text": "Arsip Video", "callback_data": "lib"}, {"text": "Menu Utama", "callback_data": "main_menu"}],
             ]
         }
 
     def show_library(self, chat_id) -> None:
         vids = self.list_videos(10)
         if not vids:
-            self.send_message(chat_id, "📚 Belum ada video. Ketik <b>/cepat topik</b> untuk membuat video pertama!",
+            self.send_message(chat_id, "Belum ada video. Ketik <b>/cepat topik</b> atau buka <b>Buat Video Baru</b>.",
                               reply_markup={"inline_keyboard": [self._back_row()]})
             return
         rows = []
-        msg = "📚 <b>PERPUSTAKAAN VIDEO</b> (terbaru dulu)\n\n"
+        msg = "<b>Arsip Video</b> (terbaru di atas)\n\n"
         for i, v in enumerate(vids, 1):
             t = self._video_title(v)
             msg += f"{i}. {E(t[:70])} <i>({_human_size(v / 'video-final.mp4')})</i>\n"
-            rows.append([self._btn(f"{i}. {t[:40]}", "vhub", v.name)])
+            rows.append([self._btn(f"{i}. {t[:42]}", "vhub", v.name)])
         rows.append(self._back_row())
         self.send_message(chat_id, msg, reply_markup={"inline_keyboard": rows})
 
@@ -589,13 +567,13 @@ class TelegramShortsAgent:
         if not vids:
             self.send_message(chat_id, "Belum ada video untuk diupload.", reply_markup={"inline_keyboard": [self._back_row()]})
             return
-        rows = [[self._btn(f"🚀 {self._video_title(v)[:42]}", "vhub", v.name)] for v in vids]
-        rows.append([{"text": "🔗 Status Sosmed", "callback_data": "sosmed"}])
+        rows = [[self._btn(f"{self._video_title(v)[:44]}", "vhub", v.name)] for v in vids]
+        rows.append([{"text": "Status Sosmed", "callback_data": "sosmed"}])
         rows.append(self._back_row())
         self.send_message(
             chat_id,
-            "🚀 <b>HUB UPLOAD MULTI-PLATFORM</b>\n\nPilih video → <b>Uji Upload (Dry-Run)</b> untuk cek kesiapan, "
-            "lalu <b>UPLOAD LIVE</b> untuk terbit ke semua platform yang sudah tersambung.",
+            "<b>Hub Upload Multi-Platform</b>\n\nPilih video, lalu jalankan <b>Uji Upload</b> untuk cek kesiapan "
+            "atau <b>Upload Live</b> untuk menerbitkan ke platform yang tersambung.",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -654,14 +632,28 @@ class TelegramShortsAgent:
             self.send_dashboard(chat_id)
         elif cmd == "/help":
             self.send_help(chat_id)
+        elif cmd == "/html":
+            self.show_html_studio_menu(chat_id)
         elif cmd in ("/gaya", "/style"):
             self.show_style_menu(chat_id)
-        elif cmd in ("/stickman", "/whiteboard", "/3d", "/diorama", "/anime"):
-            style_map = {"/stickman": 8, "/whiteboard": 7, "/3d": 9, "/diorama": 1, "/anime": 2}
+        elif cmd in ("/htmldiorama", "/infografis", "/stickman", "/whiteboard", "/3d", "/diorama", "/anime"):
+            style_map = {
+                "/htmldiorama": 11,
+                "/infografis": 12,
+                "/stickman": 8,
+                "/whiteboard": 7,
+                "/3d": 9,
+                "/diorama": 1,
+                "/anime": 2,
+            }
             chosen_style = style_map[cmd]
             if not arg:
                 label, desc = STYLE_PRESETS[chosen_style]
-                self.send_message(chat_id, f"✍️ Ketik: <code>{cmd} Tanah segitiga di tikungan buat rumah dan 7 kamar kos</code>\n<i>{E(label)} — {E(desc)}</i>")
+                self.send_message(
+                    chat_id,
+                    f"Contoh: <code>{cmd} Tanah bentuk L untuk rumah, kosan, dan warung kopi</code>\n"
+                    f"<i>{E(label)} — {E(desc)}</i>",
+                )
                 return
             self.execute_generation_flow(chat_id, arg, preset=self.preset, style=chosen_style)
         elif cmd in ("/clip", "/clipper"):
@@ -701,13 +693,13 @@ class TelegramShortsAgent:
             if not arg:
                 self.send_message(
                     chat_id,
-                    "🤖 <b>MUSE AI AGENT</b>\n\n"
-                    "Kamu bisa langsung chat biasa tanpa perintah <code>/</code>! Contoh:\n"
-                    "• <i>Cari tren hari ini, bikin video 3D diorama, audit, lalu jadwalkan!</i>\n"
-                    "• <i>Ingat niche channel saya arsitektur rumah minimalis</i>\n"
-                    "• <i>Buatkan kalender konten 7 hari</i>\n"
-                    "• <i>Ganti suara ke Edge biar hemat kuota</i>\n"
-                    "• <i>Siapkan tombol upload LIVE untuk video terbaru</i>",
+                    "<b>MUSE AI AGENT</b>\n\n"
+                    "Kamu bisa langsung chat biasa tanpa perintah <code>/</code>. Contoh:\n"
+                    "- <i>Cari tren hari ini, bikin video HTML 3D diorama, audit, lalu jadwalkan</i>\n"
+                    "- <i>Ingat niche channel saya arsitektur rumah minimalis</i>\n"
+                    "- <i>Buatkan kalender konten 7 hari</i>\n"
+                    "- <i>Ganti suara ke Edge biar hemat kuota</i>\n"
+                    "- <i>Siapkan tombol upload LIVE untuk video terbaru</i>",
                 )
                 return
             self.execute_agent_mission(chat_id, arg)
@@ -723,7 +715,7 @@ class TelegramShortsAgent:
         elif cmd == "/reset":
             self.state["agent_history"] = []
             self._save_state()
-            self.send_message(chat_id, "🔄 Sesi obrolan Muse AI Agent di-reset. Memori jangka panjang tetap aman (/memori).")
+            self.send_message(chat_id, "Sesi obrolan AI Agent di-reset. Memori jangka panjang tetap aman (/memori).")
         elif cmd.startswith("/"):
             self.send_message(chat_id, "Perintah tidak dikenal. Ketik /help untuk daftar perintah.")
         else:
@@ -734,25 +726,25 @@ class TelegramShortsAgent:
             if self.agent_mode:
                 self.execute_agent_mission(chat_id, text)
                 return
-            # Topik bebas (mode klasik) → pilih gaya & mode render
+            # Topik bebas (mode klasik) -> pilih jenis animasi HTML atau 3D AI
             self.send_message(
                 chat_id,
-                f"🎯 <b>Topik Diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih gaya video yang ingin dibuat:",
+                f"<b>Topik diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih jenis animasi yang ingin dibuat:",
                 reply_markup={
                     "inline_keyboard": [
-                        [self._btn("⚙️ 3D Cutaway/Diorama ($0)", "gen_3d", text[:300]),
-                         self._btn("🏘️ 3D Diorama AI", "gen_diorama", text[:300])],
-                        [self._btn("🕺 Stickman (B1, $0)", "gen_stick", text[:300]),
-                         self._btn("✏️ Whiteboard (B9, $0)", "gen_wb", text[:300])],
-                        [self._btn("🎌 Anime AI (SFW)", "gen_anime", text[:300]),
-                         self._btn("🎬 Full HD 1080p", "gen_hd", text[:300])],
-                        [{"text": "❌ Batal", "callback_data": "main_menu"}],
+                        [self._btn("HTML 3D Diorama", "gen_html_diorama", text[:300]),
+                         self._btn("HTML Whiteboard", "gen_wb", text[:300])],
+                        [self._btn("HTML Stickman", "gen_stick", text[:300]),
+                         self._btn("HTML Infografis", "gen_info", text[:300])],
+                        [self._btn("3D Blender AI", "gen_3d", text[:300]),
+                         self._btn("Anime 2D AI", "gen_anime", text[:300])],
+                        [{"text": "Batal", "callback_data": "main_menu"}],
                     ]
                 },
             )
 
     def send_dashboard(self, chat_id) -> None:
-        busy = f"\n⏳ Sedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
+        busy = f"\nSedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
         n_vids = len(self.list_videos(999))
         stack_line = ""
         try:
@@ -760,42 +752,40 @@ class TelegramShortsAgent:
             vs = get_voice_status()
             ai_tag = ai_info["model"] if ai_info.get("ready") else "Belum diisi"
             v_tag = (
-                "ElevenLabs Free → Gemini TTS"
+                "ElevenLabs Free -> Gemini TTS"
                 if vs["provider"] == "auto" and vs["elevenlabs_ready"]
                 else f"Gemini 3.8 TTS ({vs.get('gemini_tts_voice', 'Puck')})"
                 if vs["provider"] in ("auto", "gemini") and vs.get("gemini_tts_enabled")
                 else f"Edge ID ({vs.get('edge_voice', 'id-ID-ArdiNeural')})"
             )
-            stack_line = f"🤖 AI: <b>{E(ai_tag)}</b> • 🎙️ Suara: <b>{E(v_tag)}</b>\n"
+            stack_line = f"AI: <b>{E(ai_tag)}</b> | Suara: <b>{E(v_tag)}</b>\n"
         except Exception:
             pass
-        agent_badge = "AKTIF ✅" if self.agent_mode else "Mode Klasik"
+        cur_style_lbl = STYLE_PRESETS[self.active_style][0]
+        agent_badge = "Aktif" if self.agent_mode else "Klasik"
         mem_count = len(self.state.get("agent_memory") or []) if isinstance(self.state.get("agent_memory"), list) else 0
         msg = (
-            "🎌 <b>STUDIO SHORTS MOMO — COMMAND CENTER</b>\n\n"
-            f"🤖 Muse AI Agent: <b>{agent_badge}</b> (Memori: <b>{mem_count}</b>)\n"
-            f"📦 Video siap: <b>{n_vids}</b> • ⚙️ Preset: <b>{self.preset.upper()}</b> • "
-            f"🔒 {'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}\n"
+            "<b>Studio Shorts Automation</b>\n\n"
+            f"Gaya aktif: <b>{E(cur_style_lbl)}</b>\n"
+            f"Preset: <b>{self.preset.upper()}</b> | Video siap: <b>{n_vids}</b>\n"
+            f"Mode chat AI: <b>{agent_badge}</b> (Memori: {mem_count}) | "
+            f"Kunci: <b>{'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}</b>\n"
             f"{stack_line}{busy}\n"
-            "💬 <b>Chat bebas seperti asisten pribadi!</b> Contoh:\n"
-            "<i>\"Cari tren hari ini, bikin video 3D diorama, audit, lalu jadwalkan!\"</i>"
+            "Pilih menu di bawah, atau langsung ketik pesan tugas ke AI Agent."
         )
         self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
 
     def send_help(self, chat_id) -> None:
-        lines = ["📖 <b>DAFTAR PERINTAH</b>\n"]
+        lines = ["<b>Daftar Perintah</b>\n"]
         for c, d in BOT_COMMANDS:
             lines.append(f"/{c} — {E(d)}")
         lines += [
             "",
-            "💡 <b>Alur cepat menghasilkan uang:</b>",
-            "1. <code>/cepat topik</code> atau pilih dari /dunia",
-            "2. /video → Judul &amp; Caption → salin",
-            "3. 🔬 Audit Viral → perbaiki jika skor &lt; 75",
-            "4. 🚀 UPLOAD LIVE (atau upload manual) di jam emas 07:30 / 12:15 / 19:45 WIB",
-            "5. 💬 Sematkan komentar pertama kreator untuk memancing diskusi",
-            "",
-            "🛡️ <i>Tidak ada bot view/komentar palsu — semua pertumbuhan organik & aman dari banned.</i>",
+            "<b>Alur cepat:</b>",
+            "1. Buka /html untuk animasi HTML-to-MP4 (cepat &amp; hemat)",
+            "2. Atau /gaya untuk memilih 3D Blender AI / Anime AI",
+            "3. Setelah selesai, buka Arsip &amp; Upload untuk caption, audit, dan upload",
+            "4. Jadwal tayang optimal: 07:30 / 12:15 / 19:45 WIB",
         ]
         self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": [self._back_row()]})
 
@@ -811,46 +801,143 @@ class TelegramShortsAgent:
         rows.append(self._back_row())
         self.send_message(
             chat_id,
-            "🌍 <b>JELAJAH NEGARA & CERITA DUNIA</b>\n\nPilih tema (Momo akan bercerita dengan ilustrasi negara, "
-            "peta, dan panel cerita). Atau ketik sendiri, misal: <code>/cepat Kenapa Mesir punya piramida?</code>",
+            "<b>Negara &amp; Cerita Dunia</b>\n\nPilih tema cerita di bawah, atau ketik: <code>/cepat Kenapa Mesir punya piramida?</code>",
             reply_markup={"inline_keyboard": rows},
+        )
+
+    def show_html_studio_menu(self, chat_id) -> None:
+        cur = self.active_style
+        rows = []
+        for sid in (11, 7, 8, 12):
+            label, _desc = STYLE_PRESETS[sid]
+            prefix = "[Aktif] " if sid == cur else ""
+            rows.append([{"text": f"{prefix}{label}", "callback_data": f"style_{sid}"}])
+        rows.append([{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}])
+        rows.append(self._back_row())
+        cur_label, cur_desc = STYLE_PRESETS[cur]
+        self.send_message(
+            chat_id,
+            "<b>Studio Animasi HTML (Cepat &amp; Hemat)</b>\n\n"
+            f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
+            "Semua animasi dibuat jadi 1 file HTML mandiri (<code>animation.html</code>) dengan kamera zoom in/out, "
+            "label atas, dan subtitle karaoke bawah, lalu direkam ke MP4 dan digabung suara natural Indonesia.\n\n"
+            "<b>Pilihan Mode HTML:</b>\n"
+            "- <b>HTML 3D Diorama</b>: Three.js 3D gaya contoh tanah L (arsitektur, kota, sains, alam)\n"
+            "- <b>HTML Whiteboard</b>: 12 arketipe gambar berbeda, pena spidol, warna, dan kamera zoom\n"
+            "- <b>HTML Stickman</b>: 8 pose dinamis, kedip mata, lip-sync, dan 10 properti latar\n"
+            "- <b>HTML Infografis</b>: kartu kaca modern, grafik batang, gauge, dan timeline\n\n"
+            "<b>Perintah langsung:</b>\n"
+            "<code>/htmldiorama Tanah bentuk L untuk rumah dan warung</code>\n"
+            "<code>/whiteboard Rekor dunia TransJakarta Jakarta</code>\n"
+            "<code>/stickman Kenapa otak sering lupa saat lewat pintu</code>\n"
+            "<code>/infografis Perbandingan biaya kos dan kontrakan</code>",
+            reply_markup={"inline_keyboard": rows},
+        )
+
+    def show_create_menu(self, chat_id) -> None:
+        self.send_message(
+            chat_id,
+            "<b>Buat Video Baru</b>\n\n"
+            f"Gaya aktif: <b>{E(STYLE_PRESETS[self.active_style][0])}</b> | Preset: <b>{self.preset.upper()}</b>\n\n"
+            "Pilih cara membuat video:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Video Kilat 720p", "callback_data": "new_fast"},
+                 {"text": "Video Full HD 1080p", "callback_data": "new_hd"}],
+                [{"text": "1 Video Acak", "callback_data": "auto_random"},
+                 {"text": "Negara & Cerita Dunia", "callback_data": "world"}],
+                [{"text": "Studio Animasi HTML", "callback_data": "menu_html"},
+                 {"text": "Pilih Jenis Animasi", "callback_data": "style_menu"}],
+                self._back_row(),
+            ]},
+        )
+
+    def show_library_menu(self, chat_id) -> None:
+        self.send_message(
+            chat_id,
+            "<b>Arsip &amp; Upload</b>\n\nKelola video yang sudah selesai dirakit, audit skor viral, dan upload ke sosmed:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Perpustakaan Video", "callback_data": "lib"},
+                 {"text": "Audit Viral Terbaru", "callback_data": "audit_latest"}],
+                [{"text": "Upload Sosmed", "callback_data": "upload_hub"},
+                 {"text": "Status Sosmed", "callback_data": "sosmed"}],
+                [{"text": "Laporan Studio", "callback_data": "daily_report"}],
+                self._back_row(),
+            ]},
+        )
+
+    def show_ideas_menu(self, chat_id) -> None:
+        self.send_message(
+            chat_id,
+            "<b>Ide &amp; Kalender</b>\n\nCari topik viral, susun kalender konten 7 hari, atau jadwalkan tayang otomatis:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Radar Trend", "callback_data": "radar_topics"},
+                 {"text": "Fakta Wikipedia", "callback_data": "wiki_topics"}],
+                [{"text": "Jadwal Tayang", "callback_data": "schedule"},
+                 {"text": "Kalender 7 Hari", "callback_data": "agent_calendar"}],
+                [{"text": "Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
+                 {"text": "Strategi Cuan", "callback_data": "cuan_guide"}],
+                self._back_row(),
+            ]},
+        )
+
+    def show_settings_menu(self, chat_id) -> None:
+        cur_style = STYLE_PRESETS[self.active_style][0]
+        self.send_message(
+            chat_id,
+            "<b>Pengaturan Studio</b>\n\n"
+            f"Gaya aktif: <b>{E(cur_style)}</b>\n"
+            f"Preset render: <b>{self.preset.upper()}</b>\n"
+            f"Mesin suara: <b>{self.voice_engine.upper()}</b>",
+            reply_markup={"inline_keyboard": [
+                [{"text": f"Gaya: {cur_style}", "callback_data": "style_menu"},
+                 {"text": f"Preset: {self.preset.upper()}", "callback_data": "preset"}],
+                [{"text": "Pengaturan Suara", "callback_data": "voice_menu"},
+                 {"text": "Memori Agent", "callback_data": "muse_memory"}],
+                [{"text": "Status Studio", "callback_data": "status_queue"}],
+                self._back_row(),
+            ]},
         )
 
     def show_style_menu(self, chat_id) -> None:
         cur = self.active_style
         rows = []
-        for sid in (9, 1, 8, 7, 2, 6):
+        for sid in (11, 7, 8, 12, 9, 1, 2, 6):
             label, _desc = STYLE_PRESETS[sid]
-            mark = "✅ " if sid == cur else ""
+            mark = "[Aktif] " if sid == cur else ""
             rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
+        rows.append([{"text": "Buka Studio Animasi HTML", "callback_data": "menu_html"}])
         rows.append(self._back_row())
         cur_label, cur_desc = STYLE_PRESETS[cur]
         self.send_message(
             chat_id,
-            "🎨 <b>PILIH GAYA VIDEO STUDIO</b>\n\n"
+            "<b>Pilih Jenis Animasi</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
-            "• <b>⚙️ 3D Cutaway &amp; Diorama</b> — $0 API, Three.js Diorama Rumah/Kosan, Jalanan Kota (gaya kilas60detik), Mesin, Pipa + ekspor Blender <code>bpy</code>\n"
-            "• <b>🏘️ 3D Diorama AI</b> — AI Isometric Diorama ala <i>Kalau Boleh Tau</i> (butuh API Gambar)\n"
-            "• <b>🕺 Stickman (B1)</b> — $0 API, karakter ekspresif + line boil 8fps + lip-sync\n"
-            "• <b>✏️ Whiteboard (B9)</b> — $0 API, goresan pena SerialPen real-time + marquee 8-handle\n"
-            "• <b>🎌 Anime AI (SFW)</b> — multi-provider (Gemini/APIMart/fal/HF), karakter terkunci &amp; aman monet\n"
-            "• <b>🎨 Momo 2D</b> — motion graphics 2D keluarga (Remotion)",
+            "<b>Mode HTML-to-MP4 (cepat &amp; hemat):</b>\n"
+            "- HTML 3D Diorama (Three.js gaya file HTML contoh)\n"
+            "- HTML Whiteboard (12 arketipe, pena spidol, zoom in/out)\n"
+            "- HTML Stickman (8 pose, lip-sync, zoom in/out)\n"
+            "- HTML Infografis (kartu kaca, grafik, gauge, timeline)\n\n"
+            "<b>Mode AI Render &amp; Remotion:</b>\n"
+            "- 3D Blender AI (ZeroGPU H200, kualitas gambar 3D)\n"
+            "- 3D Diorama AI (isometric miniature ZeroGPU H200)\n"
+            "- Anime 2D AI (SFW ZeroGPU H200)\n"
+            "- Momo 2D Remotion (motion graphics 2D keluarga)",
             reply_markup={"inline_keyboard": rows},
         )
 
     def show_preset(self, chat_id) -> None:
         def mark(p):
-            return "✅ " if self.preset == p else ""
+            return "[Aktif] " if self.preset == p else ""
         self.send_message(
             chat_id,
-            "⚙️ <b>MODE RENDER</b>\n\n"
-            "⚡ <b>fast</b> — 720p @ 24fps, tercepat (cocok uji ide / TikTok)\n"
-            "🎬 <b>balanced</b> — 1080p @ 30fps, cepat &amp; tajam (default)\n"
-            "💎 <b>ultra</b> — 1080p @ 30fps, kualitas encoder maksimum (lebih lama)",
+            "<b>Mode Render</b>\n\n"
+            "- <b>fast</b>: 720p @ 24fps, paling cepat\n"
+            "- <b>balanced</b>: 1080p @ 30fps, tajam dan seimbang (default)\n"
+            "- <b>ultra</b>: 1080p @ 30fps, kualitas encoder maksimum",
             reply_markup={"inline_keyboard": [
-                [{"text": f"{mark('fast')}⚡ fast", "callback_data": "preset_fast"},
-                 {"text": f"{mark('balanced')}🎬 balanced", "callback_data": "preset_balanced"},
-                 {"text": f"{mark('ultra')}💎 ultra", "callback_data": "preset_ultra"}],
+                [{"text": f"{mark('fast')}fast", "callback_data": "preset_fast"},
+                 {"text": f"{mark('balanced')}balanced", "callback_data": "preset_balanced"},
+                 {"text": f"{mark('ultra')}ultra", "callback_data": "preset_ultra"}],
                 self._back_row(),
             ]},
         )
@@ -864,18 +951,18 @@ class TelegramShortsAgent:
         duet_label = "Duet (2 Karakter)" if duet_on else "Solo Mengalir (Paling Natural)"
         vs = get_voice_status()
         veng = self.voice_engine
-        el_status = "✅ AKTIF" if vs["elevenlabs_ready"] else "⚪ Belum diisi ELEVENLABS_API_KEY"
-        gm_status = f"✅ AKTIF ({g_name})" if vs.get("gemini_tts_enabled") else ("🟡 Siap (nonaktif)" if vs["gemini_tts_ready"] else "⚪ Belum diisi GEMINI_API_KEY")
+        el_status = "Aktif" if vs["elevenlabs_ready"] else "Belum diisi"
+        gm_status = f"Aktif ({g_name})" if vs.get("gemini_tts_enabled") else ("Siap (nonaktif)" if vs["gemini_tts_ready"] else "Belum diisi")
 
         rows = [
-            [{"text": f"{'✅ ' if veng == 'auto' else ''}✨ Auto: Gemini 3.8 / ElevenLabs → Edge ID", "callback_data": "veng_auto"}],
-            [{"text": f"{'✅ ' if veng == 'gemini' else ''}🌟 Gemini Native TTS Indonesia (Paling Manusiawi)", "callback_data": "veng_gemini"}],
-            [{"text": f"{'✅ ' if veng == 'edge' else ''}🆓 Edge TTS Indonesia (Ardi/Gadis, Unlimited)", "callback_data": "veng_edge"}],
+            [{"text": f"{'[Aktif] ' if veng == 'auto' else ''}Auto: Gemini 3.8 / ElevenLabs -> Edge ID", "callback_data": "veng_auto"}],
+            [{"text": f"{'[Aktif] ' if veng == 'gemini' else ''}Gemini Native TTS Indonesia", "callback_data": "veng_gemini"}],
+            [{"text": f"{'[Aktif] ' if veng == 'edge' else ''}Edge TTS Indonesia (Unlimited)", "callback_data": "veng_edge"}],
         ]
         if vs["gemini_tts_ready"]:
             g_row_1, g_row_2 = [], []
             for idx, (k, (vn, _lbl)) in enumerate(GEMINI_TTS_VOICE_PRESETS.items()):
-                mark = "✅ " if k == gkey else ""
+                mark = "[Aktif] " if k == gkey else ""
                 btn = {"text": f"{mark}Gemini: {vn}", "callback_data": f"gmvoice_{k}"}
                 if idx < 2:
                     g_row_1.append(btn)
@@ -887,7 +974,7 @@ class TelegramShortsAgent:
             ekey = self.el_voice_key
             el_row_1, el_row_2 = [], []
             for idx, (k, (_vid, lbl)) in enumerate(ELEVENLABS_VOICE_PRESETS.items()):
-                mark = "✅ " if k == ekey else ""
+                mark = "[Aktif] " if k == ekey else ""
                 btn = {"text": f"{mark}EL: {lbl.split('—')[0].strip()}", "callback_data": f"elvoice_{k}"}
                 if idx < 2:
                     el_row_1.append(btn)
@@ -898,20 +985,20 @@ class TelegramShortsAgent:
 
         for key in ("ardi", "gadis"):
             _vid, label = HUMAN_VOICE_PRESETS[key]
-            mark = "✅ " if key == vkey else ""
-            rows.append([{"text": f"{mark}🎙️ {label}", "callback_data": f"voice_{key}"}])
-        toggle_txt = "🎭 Mode: Duet (Klik -> Solo Mengalir)" if duet_on else "🎙️ Mode: Solo Mengalir (Klik -> Duet)"
+            mark = "[Aktif] " if key == vkey else ""
+            rows.append([{"text": f"{mark}{label}", "callback_data": f"voice_{key}"}])
+        toggle_txt = "Mode: Duet (ubah ke Solo)" if duet_on else "Mode: Solo Mengalir (ubah ke Duet)"
         rows.append([{"text": toggle_txt, "callback_data": "voice_toggle_dialogue"}])
         rows.append(self._back_row())
         self.send_message(
             chat_id,
-            "🎙️ <b>PENGATURAN SUARA MANUSIAWI INDONESIA</b>\n\n"
-            f"• Gemini 3.8 Native TTS (Gratis): <b>{gm_status}</b>\n"
-            f"• ElevenLabs Free (<code>{E(vs['elevenlabs_model'])}</code>): <b>{el_status}</b>\n"
-            "• Edge TTS Indonesia (<code>id-ID-Ardi/Gadis</code>): <b>✅ SELALU SIAP</b>\n\n"
+            "<b>Pengaturan Suara Indonesia</b>\n\n"
+            f"- Gemini 3.8 Native TTS: <b>{gm_status}</b>\n"
+            f"- ElevenLabs Free (<code>{E(vs['elevenlabs_model'])}</code>): <b>{el_status}</b>\n"
+            "- Edge TTS Indonesia (<code>id-ID-Ardi/Gadis</code>): <b>Selalu siap</b>\n\n"
             f"Mesin aktif: <b>{E(veng.upper())}</b>\n"
-            f"Suara Gemini aktif: <b>{E(g_label)}</b>\n"
-            f"Suara Edge aktif: <b>{E(active_label)}</b> (<code>{E(active_id)}</code>)\n"
+            f"Suara Gemini: <b>{E(g_label)}</b>\n"
+            f"Suara Edge: <b>{E(active_label)}</b> (<code>{E(active_id)}</code>)\n"
             f"Mode narasi: <b>{E(duet_label)}</b>",
             reply_markup={"inline_keyboard": rows},
         )
@@ -919,14 +1006,14 @@ class TelegramShortsAgent:
     def show_schedule(self, chat_id) -> None:
         from .uploader import load_upload_queue
         queue = load_upload_queue()
-        msg = "📅 <b>ANTREAN JADWAL TAYANG</b>\n\n"
+        msg = "<b>Antrean Jadwal Tayang</b>\n\n"
         if not queue:
             msg += "Antrean kosong.\n"
         for q in sorted(queue, key=lambda x: x.get("publish_at", ""))[-10:]:
-            msg += f"• <code>{E(str(q.get('publish_at', '-')))}</code> — {E(str(q.get('title', q.get('id', '')))[:60])}\n"
-        msg += "\n⏰ Jam emas penonton Indonesia: <b>07:30 • 12:15 • 19:45 WIB</b>"
+            msg += f"- <code>{E(str(q.get('publish_at', '-')))}</code> — {E(str(q.get('title', q.get('id', '')))[:60])}\n"
+        msg += "\nJam optimal penonton Indonesia: <b>07:30 | 12:15 | 19:45 WIB</b>"
         self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
-            [{"text": "🗓️ Jadwalkan 9 Video Terbaru (3 hari)", "callback_data": "schedule_auto"}],
+            [{"text": "Jadwalkan 9 Video Terbaru (3 hari)", "callback_data": "schedule_auto"}],
             self._back_row(),
         ]})
 
@@ -976,10 +1063,22 @@ class TelegramShortsAgent:
     def _dispatch(self, chat_id, action: str, payload: str, message_id: Optional[int]) -> None:
         if action == "main_menu":
             self.send_dashboard(chat_id)
+        elif action == "menu_html":
+            self.show_html_studio_menu(chat_id)
+        elif action == "menu_create":
+            self.show_create_menu(chat_id)
+        elif action == "menu_library":
+            self.show_library_menu(chat_id)
+        elif action == "menu_ideas":
+            self.show_ideas_menu(chat_id)
+        elif action == "menu_settings":
+            self.show_settings_menu(chat_id)
+        elif action == "agent_calendar":
+            self.execute_agent_mission(chat_id, "Buatkan kalender konten 7 hari lengkap dengan jam emas dan ide hook")
         elif action == "new_fast":
-            self.send_message(chat_id, "⚡ Ketik: <code>/cepat topik kamu</code>\natau pilih dari /dunia 🌍")
+            self.send_message(chat_id, "Ketik: <code>/cepat topik kamu</code>\nAtau pilih dari /dunia.")
         elif action == "new_hd":
-            self.send_message(chat_id, "🎬 Ketik: <code>/buat topik kamu</code>\natau pilih dari /dunia 🌍")
+            self.send_message(chat_id, "Ketik: <code>/buat topik kamu</code>\nAtau pilih dari /dunia.")
         elif action == "world":
             self.show_world(chat_id)
         elif action == "lib":
@@ -1008,17 +1107,17 @@ class TelegramShortsAgent:
             try:
                 sid = int(action.split("_", 1)[1])
             except Exception:
-                sid = 8
+                sid = 11
             if sid in STYLE_PRESETS:
                 self.state["style"] = sid
                 self._save_state()
                 lbl, _ = STYLE_PRESETS[sid]
-                self.send_message(chat_id, f"✅ Gaya video aktif diubah ke <b>{E(lbl)}</b>.",
+                self.send_message(chat_id, f"Gaya video aktif diubah ke <b>{E(lbl)}</b>.",
                                   reply_markup=self.get_main_keyboard())
         elif action.startswith("preset_"):
             self.state["preset"] = action.split("_", 1)[1]
             self._save_state()
-            self.send_message(chat_id, f"✅ Preset render diubah ke <b>{self.preset.upper()}</b>.",
+            self.send_message(chat_id, f"Preset render diubah ke <b>{self.preset.upper()}</b>.",
                               reply_markup=self.get_main_keyboard())
         elif action == "voice_menu":
             self.show_voice_menu(chat_id)
@@ -1069,9 +1168,17 @@ class TelegramShortsAgent:
                 _, label = HUMAN_VOICE_PRESETS[vkey]
                 self.send_message(chat_id, f"✅ Suara cewek aktif: <b>{E(label)}</b>")
                 self.show_voice_menu(chat_id)
-        elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic", "gen_wb", "gen_stick", "gen_3d", "gen_diorama", "gen_anime"):
-            style_override = {"gen_wb": 7, "gen_stick": 8, "gen_3d": 9, "gen_diorama": 1, "gen_anime": 2}.get(action)
-            preset = "fast" if action in ("gen_fast", "gen_wb", "gen_stick") else ("balanced" if action == "gen_hd" else self.preset)
+        elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic", "gen_wb", "gen_stick", "gen_3d", "gen_diorama", "gen_anime", "gen_html_diorama", "gen_info"):
+            style_override = {
+                "gen_wb": 7,
+                "gen_stick": 8,
+                "gen_3d": 9,
+                "gen_diorama": 1,
+                "gen_anime": 2,
+                "gen_html_diorama": 11,
+                "gen_info": 12,
+            }.get(action)
+            preset = "fast" if action in ("gen_fast", "gen_wb", "gen_stick", "gen_info") else ("balanced" if action == "gen_hd" else self.preset)
             self.execute_generation_flow(chat_id, payload, preset=preset, style=style_override)
         elif action == "auto_random":
             idea = get_random_viral_idea()
@@ -1229,15 +1336,16 @@ class TelegramShortsAgent:
         local_info = f"ONLINE ({local_target[1]})" if local_target else "Siaga (fallback otomatis)"
         connected = [r["label"] for r in get_monetization_platforms_status() if r["connected"]]
         msg = (
-            f"📊 <b>STATUS STUDIO</b>\n\n"
-            f"• Server PC        : <b>ONLINE</b>\n"
-            f"• Job render       : <b>{E(self.current_job) if self.current_job else 'Idle'}</b>\n"
-            f"• Preset render    : <b>{self.preset.upper()}</b>\n"
-            f"• Model lokal      : <b>{E(local_info)}</b>\n"
-            f"• Total video siap : <b>{len(self.list_videos(999))}</b>\n"
-            f"• Sosmed tersambung: <b>{E(', '.join(connected)) or 'belum ada (lihat /sosmed)'}</b>\n"
-            f"• Kunci pemilik    : <b>{'Ya' if self.owner_locked() else 'Belum (/myid)'}</b>\n"
-            f"• Folder output    : <code>data/output/</code>"
+            f"<b>Status Studio</b>\n\n"
+            f"- Server cloud     : <b>Online</b>\n"
+            f"- Job render       : <b>{E(self.current_job) if self.current_job else 'Idle'}</b>\n"
+            f"- Gaya aktif       : <b>{E(STYLE_PRESETS[self.active_style][0])}</b>\n"
+            f"- Preset render    : <b>{self.preset.upper()}</b>\n"
+            f"- Model lokal      : <b>{E(local_info)}</b>\n"
+            f"- Total video siap : <b>{len(self.list_videos(999))}</b>\n"
+            f"- Sosmed tersambung: <b>{E(', '.join(connected)) or 'belum ada (/sosmed)'}</b>\n"
+            f"- Kunci pemilik    : <b>{'Ya' if self.owner_locked() else 'Belum (/myid)'}</b>\n"
+            f"- Folder output    : <code>data/output/</code>"
         )
         self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
 
@@ -1591,12 +1699,12 @@ class TelegramShortsAgent:
     def show_memory_menu(self, chat_id: int | str) -> None:
         mem = self.state.get("agent_memory") if isinstance(self.state.get("agent_memory"), list) else []
         lines = [
-            "🧠 <b>MEMORI &amp; MODE MUSE AI AGENT</b>",
+            "<b>Memori &amp; Mode AI Agent</b>",
             "",
-            f"Mode chat bebas: <b>{'🤖 Otonom (Muse AI Agent)' if self.agent_mode else '📋 Menu Klasik'}</b>",
+            f"Mode chat bebas: <b>{'Otonom (AI Agent)' if self.agent_mode else 'Menu Klasik'}</b>",
             f"Riwayat obrolan aktif: <b>{len(self.state.get('agent_history') or [])}</b> pesan",
             "",
-            "📌 <b>Ingatan Jangka Panjang:</b>",
+            "<b>Ingatan Jangka Panjang:</b>",
         ]
         if mem:
             for i, item in enumerate(mem, 1):
@@ -1605,13 +1713,13 @@ class TelegramShortsAgent:
             lines.append("  <i>Belum ada memori tersimpan.</i>")
         lines += [
             "",
-            "💡 Contoh: ketik <i>\"Ingat niche channel saya arsitektur rumah minimalis\"</i>",
+            "Contoh: ketik <i>\"Ingat niche channel saya arsitektur rumah minimalis\"</i>",
         ]
-        toggle_txt = "🔄 Ubah ke Mode Klasik" if self.agent_mode else "🤖 Aktifkan Muse AI Agent"
+        toggle_txt = "Ubah ke Mode Klasik" if self.agent_mode else "Aktifkan AI Agent"
         rows = [
             [{"text": toggle_txt, "callback_data": "muse_toggle_mode"}],
-            [{"text": "🚀 Jalankan Misi Autopilot", "callback_data": "muse_autopilot"}],
-            [{"text": "🧹 Hapus Semua Memori", "callback_data": "muse_clear_memory"}],
+            [{"text": "Jalankan Misi Autopilot", "callback_data": "muse_autopilot"}],
+            [{"text": "Hapus Semua Memori", "callback_data": "muse_clear_memory"}],
             self._back_row(),
         ]
         self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
@@ -1691,17 +1799,17 @@ class TelegramShortsAgent:
         preset = preset or self.preset
         chosen_style = int(style if style is not None else self.active_style)
         if chosen_style not in STYLE_PRESETS:
-            chosen_style = 8
+            chosen_style = 11
         style_label = STYLE_PRESETS[chosen_style][0]
         if not self._job_lock.acquire(blocking=False):
-            self.send_message(chat_id, f"⏳ Studio sedang merender: <i>{E(self.current_job or '')}</i>\nTunggu selesai ya!")
+            self.send_message(chat_id, f"Studio sedang merender: <i>{E(self.current_job or '')}</i>\nTunggu selesai ya.")
             return
         self.current_job = topic[:80]
-        mode_label = f"{style_label} • {'⚡ KILAT 720p' if preset == 'fast' else f'🎬 {preset.upper()}'}"
+        mode_label = f"{style_label} | {'Kilat 720p' if preset == 'fast' else preset.upper()}"
 
         def _worker():
             t0 = time.time()
-            mid = self.send_message(chat_id, f"⚙️ <b>MULAI MERAKIT</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>")
+            mid = self.send_message(chat_id, f"<b>Mulai merakit</b> — {E(mode_label)}\n<i>{E(topic)}</i>")
             tee = _StageTee(sys.stdout)
             done = threading.Event()
 
@@ -1709,8 +1817,8 @@ class TelegramShortsAgent:
                 while not done.wait(8):
                     self.edit_message(
                         chat_id, mid,
-                        f"⚙️ <b>MERAKIT VIDEO</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>\n\n"
-                        f"⏱️ {int(time.time() - t0)} detik\n📍 {E(tee.last_stage)}",
+                        f"<b>Merakit video</b> — {E(mode_label)}\n<i>{E(topic)}</i>\n\n"
+                        f"Waktu berjalan: {int(time.time() - t0)} detik\nTahap: {E(tee.last_stage)}",
                     )
 
             threading.Thread(target=_ticker, daemon=True).start()
@@ -1736,24 +1844,26 @@ class TelegramShortsAgent:
                 try:
                     from .analytics import analyze_video_package
                     a = analyze_video_package(out_dir)
-                    audit_txt = (f"⭐ Skor Viral <b>{a['viral_score']}/100</b> • {E(a['resolution'])} @ {a['fps']}fps • "
-                                 f"{a['duration_sec']}s • {a['size_mb']} MB")
+                    audit_txt = (f"Skor Viral <b>{a['viral_score']}/100</b> | {E(a['resolution'])} @ {a['fps']}fps | "
+                                 f"{a['duration_sec']}s | {a['size_mb']} MB")
                 except Exception:
                     pass
                 extra_note = ""
                 if chosen_style == 9 and (out_dir / "blender_cutaway_scene.py").exists():
-                    extra_note = "\n🧩 <i>Bonus: file <code>blender_cutaway_scene.py</code> juga tersedia untuk render Cycles 4K di Blender/Higgsfield.</i>"
+                    extra_note = "\nFile <code>blender_cutaway_scene.py</code> juga tersimpan di folder output."
+                elif chosen_style in (7, 8, 11, 12) and (out_dir / "animation.html").exists():
+                    extra_note = "\nFile <code>animation.html</code> juga tersimpan di folder output."
 
                 self.edit_message(
                     chat_id, mid,
-                    f"✅ <b>SELESAI dalam {elapsed} detik!</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>\n{audit_txt}{extra_note}"
+                    f"<b>Selesai dalam {elapsed} detik</b> — {E(mode_label)}\n<i>{E(topic)}</i>\n{audit_txt}{extra_note}"
                     + ("\n<i>(naskah demo dipakai karena AI cloud belum tersedia)</i>" if used_demo else ""),
                 )
                 if (out_dir / "cover.jpg").exists():
-                    self.send_photo(chat_id, out_dir / "cover.jpg", caption="🖼️ <b>Cover Thumbnail</b>")
+                    self.send_photo(chat_id, out_dir / "cover.jpg", caption="<b>Cover Thumbnail</b>")
                 if final_video.exists():
-                    self.send_video(chat_id, final_video, caption=f"🎬 <b>{E(self._video_title(out_dir))}</b>\n{audit_txt}")
-                self.send_message(chat_id, "👇 <b>Langkah berikutnya</b> — salin caption, audit, atau upload:",
+                    self.send_video(chat_id, final_video, caption=f"<b>{E(self._video_title(out_dir))}</b>\n{audit_txt}")
+                self.send_message(chat_id, "Langkah berikutnya — salin caption, audit, atau upload:",
                                   reply_markup=self.video_hub_keyboard(out_dir))
             except Exception as exc:
                 done.set()

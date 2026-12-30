@@ -254,16 +254,24 @@ ANIMATION_STYLES = {
         "description": "Animasi 2D cel-shaded 1080x1920 @ 30fps di Remotion: maskot lucu Momo dengan lip-sync, 14 latar dunia penuh (kota, negara, sejarah, alam), kartu cerita & wisata, serta kinetic captions.",
     },
     7: {
-        "name": "Whiteboard Live-Sketch Director (Gaya B9 — Goresan Pena Real-Time, $0 API)",
-        "description": "Kanvas kertas putih hangat #FEFEFC, antrean pena SerialPen real-time, marquee editor 8-handle, diagram garis tinta + aksen merah, dan card captions safe-zone 68%.",
+        "name": "HTML Whiteboard Mewah (Zoom In/Out & 12 Arketipe)",
+        "description": "Studio whiteboard HTML5-to-MP4 dengan 12 arketipe ilustrasi berbeda, pena spidol real-time, warna stabilo, kamera zoom in/out & pan halus, serta subtitle karaoke.",
     },
     8: {
-        "name": "Minimal Stickman Director (Gaya B1 — Casually Explained, $0 API)",
-        "description": "Karakter stickman ekspresif (kedip mata, lip-sync bicara, 8 pose) dengan line boil 8fps, properti visual per beat, kontras panggung terang/gelap, dan card captions safe-zone 68%.",
+        "name": "HTML Stickman Dinamis (Zoom In/Out & Lip-Sync)",
+        "description": "Stickman HTML5-to-MP4 dengan 8 pose ekspresif, kedip mata, lip-sync kata, 10 prop latar spesifik topik, dan kamera zoom in/out.",
     },
     9: {
-        "name": "3D Engineering Cutaway Studio (Three.js 3D + Word-Synced Cues + BT.709)",
-        "description": "Model cutaway 3D prosedural (pipa fluida, mesin piston turbo, baterai/chip, organ bio, tektonik bumi) tersinkronisasi per kata dengan kamera orbit, tag teknis, card captions 68%, dan ekspor skrip Blender bpy.",
+        "name": "3D Blender AI Studio (Kalau Boleh Tau & Jalanan)",
+        "description": "Render 3D Blender Cycles via 5 Space ZeroGPU H200 gratis dengan transisi xfade, header viral, subtitle karaoke, dan ekspor skrip Blender bpy.",
+    },
+    11: {
+        "name": "HTML 3D Diorama (Three.js Gaya Contoh HTML)",
+        "description": "Animasi diorama 3D Three.js mandiri dalam 1 file HTML (awan, burung, pohon, kendaraan, cutaway atap, siang-malam, orbit zoom in/out) direkam ke MP4.",
+    },
+    12: {
+        "name": "HTML Motion Infografis Modern (Kartu Kaca & Grafik)",
+        "description": "Infografis HTML5-to-MP4 modern dengan kartu glassmorphism, bar chart, radial gauge, timeline bernomor, dan kamera zoom in/out.",
     },
 }
 

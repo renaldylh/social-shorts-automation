@@ -50,11 +50,13 @@ MAX_HISTORY_CHARS = 600
 MAX_AGENT_STEPS = 6
 
 STYLE_NAMES = {
-    9: "3D Blender Studio (Kalau Boleh Tau & kilas60detik, Gratis)",
-    1: "3D Diorama Blender (Kalau Boleh Tau)",
-    8: "Stickman Director (B1 $0)",
-    7: "Whiteboard Live-Sketch (B9 $0)",
-    2: "Anime 2D AI (ZeroGPU H200 SFW)",
+    11: "HTML 3D Diorama (Three.js Gaya Contoh HTML)",
+    7: "HTML Whiteboard Mewah (Zoom In/Out & 12 Arketipe)",
+    8: "HTML Stickman Dinamis (Zoom In/Out & Lip-Sync)",
+    12: "HTML Motion Infografis Modern",
+    9: "3D Blender AI (Kalau Boleh Tau & Jalanan, ZeroGPU)",
+    1: "3D Diorama AI (Kalau Boleh Tau, ZeroGPU)",
+    2: "Anime 2D AI (ZeroGPU SFW)",
     6: "Momo Motion Graphics 2D (Remotion)",
 }
 
@@ -218,7 +220,7 @@ class StudioToolbox:
     TOOL_SPECS = [
         ("web_research", '{"query": "kata kunci", "max_results": 5}', "Riset fakta dari Wikipedia ID/EN & DuckDuckGo ($0)."),
         ("find_trending_topics", '{"category": "all|sains|tips|quiz|uang", "limit": 5}', "Ambil tren Google Trends ID + fakta Wikipedia + kurasi viral."),
-        ("create_video", '{"topic": "...", "style": 9|1|8|7|2|6, "preset": "fast|balanced|ultra", "custom_instructions": ""}', "Rakit & kirim video Shorts + cover + caption ke Telegram."),
+        ("create_video", '{"topic": "...", "style": 11|7|8|12|9|1|2|6, "preset": "fast|balanced|ultra", "custom_instructions": ""}', "Rakit & kirim video Shorts + cover + caption ke Telegram."),
         ("clip_youtube_video", '{"url": "https://youtu.be/...", "max_clips": 3, "auto_render": true, "mode": "cinema|zoomcrop|splitscreen"}', "Bedah & potong klip video asli YouTube + hook + subtitle karaoke."),
         ("audit_video", '{"video_id": "latest|<folder_id>"}', "Audit skor viral (0-100) dan kualitas teknis sebuah video."),
         ("generate_carousel_and_captions", '{"video_id": "latest|<folder_id>", "send_to_chat": true}', "Buat 6 slide carousel + judul A/B + komentar pertama + thread."),
@@ -332,7 +334,7 @@ class StudioToolbox:
             return {"status": "error", "error": "Parameter 'topic' wajib diisi."}
 
         raw_style = args.get("style")
-        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 9) if raw_style is not None else self.bot.active_style
+        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 12) if raw_style is not None else self.bot.active_style
         if chosen_style not in STYLE_NAMES:
             chosen_style = self.bot.active_style
 
@@ -631,7 +633,7 @@ class StudioToolbox:
         self._emit("⚙️ Memperbarui pengaturan studio...")
         changed: dict[str, Any] = {}
         if args.get("style") is not None:
-            sid = _parse_int(args.get("style"), self.bot.active_style, 1, 9)
+            sid = _parse_int(args.get("style"), self.bot.active_style, 1, 12)
             if sid in STYLE_NAMES:
                 self.bot.state["style"] = sid
                 changed["style"] = f"{sid} ({STYLE_NAMES[sid]})"
@@ -791,7 +793,7 @@ class StudioToolbox:
         niche = str(args.get("niche") or "").strip()
         count = _parse_int(args.get("count"), 1, 1, 2)
         raw_style = args.get("style")
-        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 9) if raw_style is not None else self.bot.active_style
+        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 12) if raw_style is not None else self.bot.active_style
         if chosen_style not in STYLE_NAMES:
             chosen_style = self.bot.active_style
 
@@ -905,14 +907,18 @@ class MuseAgentOrchestrator:
         self.bot._save_state()
 
     def _detect_style_from_text(self, low: str) -> Optional[int]:
-        if any(k in low for k in ("diorama ai", "kalau boleh tau", "kbt")):
-            return 1
-        if any(k in low for k in ("3d", "cutaway", "kilas60detik", "jalanan")):
-            return 9
+        if any(k in low for k in ("html diorama", "html 3d", "tanah l", "diorama html")):
+            return 11
+        if any(k in low for k in ("infografis", "html infografis", "motion infografis")):
+            return 12
         if "stickman" in low:
             return 8
         if any(k in low for k in ("whiteboard", "sketsa", "papan tulis")):
             return 7
+        if any(k in low for k in ("diorama ai", "kalau boleh tau", "kbt")):
+            return 1
+        if any(k in low for k in ("blender", "3d blender", "3d", "cutaway", "kilas60detik", "jalanan")):
+            return 9
         if "anime" in low:
             return 2
         if any(k in low for k in ("2d", "momo", "motion graphic")):
@@ -995,7 +1001,7 @@ class MuseAgentOrchestrator:
             return "find_trending_topics", {"category": "all", "limit": 5}, "Mencari topik viral & tren."
 
         if any(k in low for k in ("buatkan", "buat ", "bikin ", "bikinin", "render ")):
-            topic = re.sub(r"^(tolong\s+)?(buatkan|buat|bikin|bikinin|render)\s+(saya\s+)?(video\s+)?(3d|diorama|stickman|whiteboard|anime|2d|kilat|hd)?\s*(tentang|soal)?\s*", "", msg, flags=re.IGNORECASE).strip()
+            topic = re.sub(r"^(tolong\s+)?(buatkan|buat|bikin|bikinin|render)\s+(saya\s+)?(video\s+)?(html\s+)?(3d|diorama|stickman|whiteboard|infografis|blender|anime|2d|kilat|hd)?\s*(tentang|soal)?\s*", "", msg, flags=re.IGNORECASE).strip()
             st = self._detect_style_from_text(low)
             preset = "fast" if any(k in low for k in ("kilat", "cepat", "fast")) else None
             return "create_video", {"topic": topic or msg, "style": st, "preset": preset}, "Merakit video Shorts."

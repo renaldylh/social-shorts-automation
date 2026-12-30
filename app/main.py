@@ -265,7 +265,7 @@ def cmd_auto(args):
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
-        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9)),
+        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12)),
     )
 
     final_video = out_dir / "video-final.mp4"
@@ -317,22 +317,43 @@ def cmd_auto(args):
             scale=1.0,
             preset=preset,
         )
-    elif style in (7, 8):
+    elif style in (7, 8, 11, 12):
+        from .html_studio import assemble_html_studio_short
         from .remotion_bridge import resolve_preset
         from .stickman_engine import assemble_stickman_short
         preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
-        mode = "whiteboard" if style == 7 else "stickman"
-        label = "Whiteboard Live-Sketch B9" if style == 7 else "Minimal Stickman B1"
-        print(f"\n[Langkah 4/5 & 5/5] Merender {label} ($0 API Pure-Code, preset={preset})...")
-        info = assemble_stickman_short(
-            draft=draft,
-            out_dir=out_dir,
-            narration_path=narration_path,
-            word_timings=word_timings,
-            final_video_path=final_video,
-            mode=mode,
-            preset=preset,
-        )
+        mode_map = {
+            7: "html_whiteboard",
+            8: "html_stickman",
+            11: "html_diorama",
+            12: "html_infografis",
+        }
+        mode = mode_map[style]
+        print(f"\n[Langkah 4/5 & 5/5] Merakit & merekam HTML Studio ({mode}, preset={preset}, $0 API)...")
+        try:
+            info = assemble_html_studio_short(
+                draft=draft,
+                out_dir=out_dir,
+                narration_path=narration_path,
+                word_timings=word_timings,
+                final_video_path=final_video,
+                mode=mode,
+                preset=preset,
+            )
+        except Exception as html_exc:
+            if style in (7, 8):
+                print(f"[HTML Studio] Fallback ke Pillow engine lokal ({html_exc})")
+                info = assemble_stickman_short(
+                    draft=draft,
+                    out_dir=out_dir,
+                    narration_path=narration_path,
+                    word_timings=word_timings,
+                    final_video_path=final_video,
+                    mode="whiteboard" if style == 7 else "stickman",
+                    preset=preset,
+                )
+            else:
+                raise
     elif style == 5:
         from .remotion_bridge import assemble_remotion_short, is_remotion_available
         if not is_remotion_available():

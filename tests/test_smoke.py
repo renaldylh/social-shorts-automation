@@ -887,6 +887,103 @@ def test_blender_cinema_and_human_voice():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_html_studio_and_clean_menus():
+    import shutil
+    from unittest.mock import patch
+    from app.agent_brain import MuseAgentOrchestrator, StudioToolbox
+    from app.html_studio import _detect_diorama_world, build_html_animation
+    from app.telegram_bot import STATE_FILE, STYLE_PRESETS, TelegramShortsAgent
+    from app.video import ANIMATION_STYLES
+
+    # 1. Style registry intact + HTML Studio modes registered
+    assert "3D Toon Remotion" in ANIMATION_STYLES[5]["name"]
+    assert "Motion Graphics 2D" in ANIMATION_STYLES[6]["name"]
+    for sid in (7, 8, 9, 11, 12):
+        assert sid in ANIMATION_STYLES
+        assert sid in STYLE_PRESETS
+
+    # 2. World detection for HTML 3D Diorama
+    assert _detect_diorama_world("Tanah bentuk L untuk rumah, kosan, dan warung kopi") == "architecture"
+    assert _detect_diorama_world("Rekor dunia bus TransJakarta Jakarta") == "city_traffic"
+    assert _detect_diorama_world("Cara kerja baterai HP dan listrik") == "science_lab"
+    assert _detect_diorama_world("Kenapa Indonesia punya ribuan pulau") == "nature_world"
+
+    # 3. Build standalone HTML for all 4 modes
+    tmp_dir = ROOT / "data" / "output" / "_test_html_studio"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        script = (
+            "Tahukah kamu bus biru-putih di Jakarta memegang rekor dunia? "
+            "Sistem TransJakarta membentang lebih dari 251 kilometer dengan belasan koridor. "
+            "Bedanya dengan bus biasa, jalur khususnya membuat perjalanan jauh lebih cepat. "
+            "Cara kerjanya mirip roda gigi kota yang rapi tanpa macet. "
+            "Ada tiga manfaat besar: hemat biaya, tepat waktu, dan kurangi polusi. "
+            "Itulah kenapa Jakarta mencetak rekor BRT terpanjang di dunia!"
+        )
+        words = [
+            {"word": w, "start": round(i * 0.25, 3), "end": round(i * 0.25 + 0.22, 3)}
+            for i, w in enumerate(script.split())
+        ]
+        draft = {
+            "title": "Rekor Dunia TransJakarta",
+            "topic": "Rekor Dunia TransJakarta Jakarta",
+            "script_data": {"hook": script.split(".")[0], "script": script},
+        }
+        with patch("app.html_studio.chat_completion", side_effect=RuntimeError("offline unit test")):
+            for mode, min_bytes in [
+                ("html_diorama", 600000),
+                ("html_whiteboard", 12000),
+                ("html_stickman", 10000),
+                ("html_infografis", 10000),
+            ]:
+                out_html = tmp_dir / f"{mode}.html"
+                _, plan = build_html_animation(draft, words, 14.0, out_html, mode=mode)
+                assert out_html.exists() and out_html.stat().st_size >= min_bytes, f"{mode} too small"
+                src = out_html.read_text(encoding="utf-8")
+                assert "window.seek" in src and "__animReady" in src and "subtitle" in src
+                assert len(plan["scenes"]) >= 4
+                if mode == "html_whiteboard":
+                    archs = {s.get("archetype") for s in plan["scenes"]}
+                    assert len(archs) >= 4, f"Expected >=4 distinct archetypes, got {archs}"
+                elif mode == "html_stickman":
+                    poses = {s.get("pose") for s in plan["scenes"]}
+                    assert len(poses) >= 3
+                elif mode == "html_infografis":
+                    layouts = {s.get("layout") for s in plan["scenes"]}
+                    assert len(layouts) >= 3
+
+        # 4. Telegram clean menus (4 rows x 2 buttons) & callbacks
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+
+        kb = tg.get_main_keyboard()
+        assert len(kb["inline_keyboard"]) == 4
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 8
+
+        tg.handle_message(12345, "/html")
+        assert any("Studio Animasi HTML" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        for cb in ("menu_html", "menu_create", "menu_library", "menu_ideas", "menu_settings", "style_11", "style_12", "style_7", "style_8"):
+            tg.handle_callback(12345, cb)
+        assert tg.active_style == 8
+
+        # 5. Agent style detection includes new HTML styles
+        orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
+        assert orch._detect_style_from_text("buat video html diorama tanah l") == 11
+        assert orch._detect_style_from_text("buat video infografis modern") == 12
+        assert orch._detect_style_from_text("buat video whiteboard") == 7
+        assert orch._detect_style_from_text("buat video stickman") == 8
+        assert orch._detect_style_from_text("buat video blender 3d") == 9
+        assert orch._detect_style_from_text("buat video diorama ai") == 1
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -903,4 +1000,5 @@ if __name__ == "__main__":
     test_free_gemini_pro_and_elevenlabs_stack()
     test_muse_autonomous_agent()
     test_blender_cinema_and_human_voice()
+    test_html_studio_and_clean_menus()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")
