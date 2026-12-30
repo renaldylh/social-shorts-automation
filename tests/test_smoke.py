@@ -1020,10 +1020,11 @@ def test_3d_carousel_upgrade():
         assert '"subtheme": "battery"' in src
         assert "80% OPTIMAL" in src
 
-        # 4. Pillow bright fallback returns 6 PNGs cleanly when use_3d=False
+        # 4. Pillow bright fallback returns 6 PNGs cleanly when use_3d=False & removes .rendered_3d marker
         pngs = generate_carousel_slides(tmp_dir, "Rahasia baterai HP awet", sd, use_3d=False)
         assert len(pngs) == 6 and all(p.exists() and p.stat().st_size > 10000 for p in pngs)
         assert not (d1 / "carousel").exists()
+        assert not (d1 / ".rendered_3d").exists()
 
         # 5. Telegram /carousel command wired cleanly
         tg = TelegramShortsAgent(token="dummy_token_test")

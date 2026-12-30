@@ -386,7 +386,7 @@ def cmd_auto(args):
 
     carousel_slides = []
     try:
-        carousel_slides = generate_carousel_slides(out_dir, title, draft["script_data"])
+        carousel_slides = generate_carousel_slides(out_dir, title, draft["script_data"], use_3d=False)
     except Exception as exc:
         print(f"[Peringatan Carousel]: {exc}")
 

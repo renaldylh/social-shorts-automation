@@ -104,7 +104,7 @@ function createCdpClient(wsUrl) {
   });
 }
 
-async function waitForDevToolsPort(proc, timeoutMs = 20000) {
+async function waitForDevToolsPort(proc, timeoutMs = 25000) {
   return new Promise((resolve, reject) => {
     let stderrBuf = "";
     const timer = setTimeout(() => {
@@ -146,27 +146,72 @@ function writePipe(stream, buf) {
   });
 }
 
-async function main() {
-  const cli = parseArgs(process.argv.slice(2));
-  const htmlPath = path.resolve(String(cli.html || ""));
-  const outMp4 = path.resolve(String(cli.out || ""));
-  const coverPath = cli.cover ? path.resolve(String(cli.cover)) : "";
-  const width = Number(cli.width || 720);
-  const height = Number(cli.height || 1280);
-  const fps = Number(cli.fps || 24);
-  const duration = Number(cli.duration || 15);
-  const coverTime = Number(cli["cover-time"] || Math.min(1.8, Math.max(0.4, duration * 0.12)));
-
-  if (!htmlPath || !fs.existsSync(htmlPath)) {
-    throw new Error(`File HTML tidak ditemukan: ${htmlPath}`);
+function buildBrowserGlFlags(renderMode) {
+  if (renderMode === "2d") {
+    return ["--disable-gpu"];
   }
-  if (!outMp4) {
-    throw new Error("Argumen --out wajib diisi.");
+  if (process.platform === "linux") {
+    return [
+      "--enable-webgl",
+      "--ignore-gpu-blocklist",
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+    ];
   }
-  fs.mkdirSync(path.dirname(outMp4), { recursive: true });
-  if (coverPath) fs.mkdirSync(path.dirname(coverPath), { recursive: true });
+  return ["--enable-webgl", "--ignore-gpu-blocklist"];
+}
 
-  const browser = await resolveBrowserExecutable();
+function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4 }) {
+  const args = [
+    "-y",
+    "-v", "error",
+    "-f", "image2pipe",
+    "-vcodec", "mjpeg",
+    "-framerate", String(fps),
+    "-i", "pipe:0",
+  ];
+  const filters = [];
+  if (outWidth !== width || outHeight !== height) {
+    filters.push(`scale=${outWidth}:${outHeight}:flags=lanczos,unsharp=3:3:0.30`);
+  }
+  if (filters.length) {
+    args.push("-vf", filters.join(","));
+  }
+  if (outFps !== fps) {
+    args.push("-r", String(outFps));
+  }
+  args.push(
+    "-c:v", "libx264",
+    "-preset", "veryfast",
+    "-crf", "19",
+    "-pix_fmt", "yuv420p",
+    "-colorspace", "bt709",
+    "-color_primaries", "bt709",
+    "-color_trc", "bt709",
+    "-an",
+    outMp4,
+  );
+  return args;
+}
+
+async function renderChunk({
+  browser,
+  targetUrl,
+  width,
+  height,
+  fps,
+  outWidth,
+  outHeight,
+  outFps,
+  startFrame,
+  endFrame,
+  coverFrame,
+  coverPath,
+  renderMode,
+  chunkMp4,
+  onFrameDone,
+}) {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "html-studio-"));
   const headlessFlag = browser.isShell ? "--headless" : "--headless=new";
 
@@ -178,11 +223,7 @@ async function main() {
     "--disable-setuid-sandbox",
     "--disable-dev-shm-usage",
     "--disable-gpu-sandbox",
-    "--enable-webgl",
-    "--ignore-gpu-blocklist",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
+    ...buildBrowserGlFlags(renderMode),
     "--hide-scrollbars",
     "--mute-audio",
     "--no-first-run",
@@ -220,10 +261,8 @@ async function main() {
       mobile: false,
     });
 
-    const targetUrl = `${pathToFileURL(htmlPath).href}?record=1`;
     await cdp.send("Page.navigate", { url: targetUrl });
 
-    // Tunggu sinyal siap dari HTML
     const tWait = Date.now();
     let ready = false;
     while (Date.now() - tWait < 30000) {
@@ -239,7 +278,6 @@ async function main() {
     }
     if (!ready) throw new Error("Timeout menunggu window.__animReady / window.__dioramaReady di HTML.");
 
-    // Pastikan ukuran DOM stage penuh tepat width x height
     await cdp.send("Runtime.evaluate", {
       expression: `(() => {
         document.body.classList.add('record');
@@ -252,28 +290,15 @@ async function main() {
       returnByValue: true,
     });
 
-    const totalFrames = Math.max(fps, Math.round(duration * fps));
-    const coverFrame = Math.min(totalFrames - 1, Math.max(0, Math.round(coverTime * fps)));
+    // Warmup 1 frame agar font & WebGL pipeline siap sebelum loop
+    await cdp.send("Runtime.evaluate", {
+      expression: `window.seek(${(startFrame / fps).toFixed(4)});`,
+      returnByValue: true,
+    });
 
     ffmpeg = spawn(
       "ffmpeg",
-      [
-        "-y",
-        "-v", "error",
-        "-f", "image2pipe",
-        "-vcodec", "mjpeg",
-        "-framerate", String(fps),
-        "-i", "pipe:0",
-        "-c:v", "libx264",
-        "-preset", "veryfast",
-        "-crf", "19",
-        "-pix_fmt", "yuv420p",
-        "-colorspace", "bt709",
-        "-color_primaries", "bt709",
-        "-color_trc", "bt709",
-        "-an",
-        outMp4,
-      ],
+      buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4: chunkMp4 }),
       { stdio: ["pipe", "pipe", "pipe"] }
     );
 
@@ -287,18 +312,15 @@ async function main() {
       });
     });
 
-    console.log(`[HTML Recorder] Merekam ${totalFrames} frame (${width}x${height} @ ${fps}fps, ${duration.toFixed(2)}s)...`);
-    const tRec = Date.now();
-    for (let f = 0; f < totalFrames; f++) {
+    for (let f = startFrame; f < endFrame; f++) {
       const t = (f / fps).toFixed(4);
       await cdp.send("Runtime.evaluate", {
-        expression: `new Promise((res) => { window.seek(${t}); requestAnimationFrame(() => res(true)); })`,
-        awaitPromise: true,
+        expression: `window.seek(${t});`,
         returnByValue: true,
       });
       const shot = await cdp.send("Page.captureScreenshot", {
         format: "jpeg",
-        quality: 88,
+        quality: 86,
         optimizeForSpeed: true,
       });
       const buf = Buffer.from(shot.data, "base64");
@@ -306,15 +328,11 @@ async function main() {
         fs.writeFileSync(coverPath, buf);
       }
       await writePipe(ffmpeg.stdin, buf);
-      if (f > 0 && (f % (fps * 5) === 0 || f === totalFrames - 1)) {
-        const pct = Math.round(((f + 1) / totalFrames) * 100);
-        console.log(`[HTML Recorder] Progres ${pct}% (${f + 1}/${totalFrames}) - ${((Date.now() - tRec) / 1000).toFixed(1)}s`);
-      }
+      if (onFrameDone) onFrameDone();
     }
 
     ffmpeg.stdin.end();
     await ffDone;
-    console.log(`[HTML Recorder] Selesai -> ${outMp4} (${((Date.now() - tRec) / 1000).toFixed(1)}s)`);
   } finally {
     if (cdp) cdp.close();
     try {
@@ -324,6 +342,147 @@ async function main() {
       fs.rmSync(userDataDir, { recursive: true, force: true });
     } catch {}
   }
+}
+
+function concatChunks(chunkFiles, outMp4) {
+  return new Promise((resolve, reject) => {
+    const tmpDir = path.dirname(chunkFiles[0]);
+    const listFile = path.join(tmpDir, "concat_list.txt");
+    const lines = chunkFiles.map((f) => `file '${f.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`);
+    fs.writeFileSync(listFile, lines.join("\n"), "utf-8");
+    const ff = spawn(
+      "ffmpeg",
+      ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", outMp4],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    );
+    let err = "";
+    ff.stderr.on("data", (d) => (err += d.toString("utf-8")));
+    ff.once("error", reject);
+    ff.once("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`FFmpeg concat gagal (code=${code}): ${err.slice(-500)}`));
+    });
+  });
+}
+
+async function main() {
+  const cli = parseArgs(process.argv.slice(2));
+  const htmlPath = path.resolve(String(cli.html || ""));
+  const outMp4 = path.resolve(String(cli.out || ""));
+  const coverPath = cli.cover ? path.resolve(String(cli.cover)) : "";
+  const width = Math.max(320, Number(cli.width || 720));
+  const height = Math.max(480, Number(cli.height || 1280));
+  const fps = Math.max(10, Number(cli.fps || 24));
+  const outWidth = Math.max(320, Number(cli["out-width"] || width));
+  const outHeight = Math.max(480, Number(cli["out-height"] || height));
+  const outFps = Math.max(10, Number(cli["out-fps"] || fps));
+  const duration = Math.max(1, Number(cli.duration || 15));
+  const renderMode = String(cli["render-mode"] || "3d").toLowerCase() === "2d" ? "2d" : "3d";
+  const fast = Boolean(cli.fast);
+  const pr = cli.pr ? String(cli.pr) : "";
+  const coverTime = Number(cli["cover-time"] || Math.min(1.8, Math.max(0.4, duration * 0.12)));
+
+  if (!htmlPath || !fs.existsSync(htmlPath)) {
+    throw new Error(`File HTML tidak ditemukan: ${htmlPath}`);
+  }
+  if (!outMp4) {
+    throw new Error("Argumen --out wajib diisi.");
+  }
+  fs.mkdirSync(path.dirname(outMp4), { recursive: true });
+  if (coverPath) fs.mkdirSync(path.dirname(coverPath), { recursive: true });
+
+  const totalFrames = Math.max(fps, Math.round(duration * fps));
+  const coverFrame = Math.min(totalFrames - 1, Math.max(0, Math.round(coverTime * fps)));
+  const reqWorkers = Math.max(1, Math.min(4, Number(cli.workers || 1)));
+  const workers = totalFrames >= 60 ? reqWorkers : 1;
+
+  const qs = ["record=1"];
+  if (fast) qs.push("fast=1");
+  if (pr) qs.push(`pr=${encodeURIComponent(pr)}`);
+  const targetUrl = `${pathToFileURL(htmlPath).href}?${qs.join("&")}`;
+
+  const browser = await resolveBrowserExecutable();
+  console.log(
+    `[HTML Recorder] Merekam ${totalFrames} frame (${width}x${height}@${fps} -> ${outWidth}x${outHeight}@${outFps}, mode=${renderMode}, workers=${workers}, ${duration.toFixed(2)}s)...`
+  );
+
+  const tRec = Date.now();
+  let doneCount = 0;
+  let lastLogAt = 0;
+  let lastPct = -1;
+  const onFrameDone = () => {
+    doneCount++;
+    const now = Date.now();
+    const pct = Math.round((doneCount / totalFrames) * 100);
+    if (doneCount === totalFrames || (pct >= lastPct + 10 && now - lastLogAt >= 2500) || now - lastLogAt >= 5000) {
+      lastLogAt = now;
+      lastPct = pct;
+      const elapsed = (now - tRec) / 1000;
+      const msPerF = elapsed * 1000 / Math.max(1, doneCount);
+      console.log(`[HTML Recorder] Progres ${pct}% (${doneCount}/${totalFrames}) - ${elapsed.toFixed(1)}s (${msPerF.toFixed(0)}ms/f)`);
+    }
+  };
+
+  if (workers === 1) {
+    await renderChunk({
+      browser,
+      targetUrl,
+      width,
+      height,
+      fps,
+      outWidth,
+      outHeight,
+      outFps,
+      startFrame: 0,
+      endFrame: totalFrames,
+      coverFrame,
+      coverPath,
+      renderMode,
+      chunkMp4: outMp4,
+      onFrameDone,
+    });
+  } else {
+    const chunkDir = fs.mkdtempSync(path.join(os.tmpdir(), "html-chunks-"));
+    try {
+      const chunkFiles = [];
+      const tasks = [];
+      const per = Math.ceil(totalFrames / workers);
+      for (let w = 0; w < workers; w++) {
+        const startFrame = w * per;
+        const endFrame = Math.min(totalFrames, (w + 1) * per);
+        if (startFrame >= endFrame) continue;
+        const chunkMp4 = path.join(chunkDir, `chunk_${w}.mp4`);
+        chunkFiles.push(chunkMp4);
+        tasks.push(
+          renderChunk({
+            browser,
+            targetUrl,
+            width,
+            height,
+            fps,
+            outWidth,
+            outHeight,
+            outFps,
+            startFrame,
+            endFrame,
+            coverFrame,
+            coverPath,
+            renderMode,
+            chunkMp4,
+            onFrameDone,
+          })
+        );
+      }
+      await Promise.all(tasks);
+      await concatChunks(chunkFiles, outMp4);
+    } finally {
+      try {
+        fs.rmSync(chunkDir, { recursive: true, force: true });
+      } catch {}
+    }
+  }
+
+  console.log(`[HTML Recorder] Selesai -> ${outMp4} (${((Date.now() - tRec) / 1000).toFixed(1)}s)`);
 }
 
 main().catch((err) => {

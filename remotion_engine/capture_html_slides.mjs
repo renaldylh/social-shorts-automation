@@ -148,6 +148,10 @@ async function main() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "html-slides-"));
   const headlessFlag = browser.isShell ? "--headless" : "--headless=new";
 
+  const glFlags = process.platform === "linux"
+    ? ["--enable-webgl", "--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
+    : ["--enable-webgl", "--ignore-gpu-blocklist"];
+
   const browserArgs = [
     headlessFlag,
     "--remote-debugging-port=0",
@@ -156,11 +160,7 @@ async function main() {
     "--disable-setuid-sandbox",
     "--disable-dev-shm-usage",
     "--disable-gpu-sandbox",
-    "--enable-webgl",
-    "--ignore-gpu-blocklist",
-    "--use-gl=angle",
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
+    ...glFlags,
     "--hide-scrollbars",
     "--mute-audio",
     "--no-first-run",
@@ -228,8 +228,7 @@ async function main() {
     const tRec = Date.now();
     for (let i = 0; i < count; i++) {
       await cdp.send("Runtime.evaluate", {
-        expression: `new Promise((res) => { window.showSlide(${i}); requestAnimationFrame(() => res(true)); })`,
-        awaitPromise: true,
+        expression: `window.showSlide(${i});`,
         returnByValue: true,
       });
       const shot = await cdp.send("Page.captureScreenshot", { format: "png" });

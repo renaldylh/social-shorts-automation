@@ -564,12 +564,13 @@ def generate_carousel_slides(
     slides_meta = _build_slides_content(title, script_data, world, subtheme)
 
     html_path = carousel_dir / "carousel_3d.html"
+    marker_3d = carousel_dir / ".rendered_3d"
     build_carousel_3d_html(html_path, title, script_data)
 
     node = shutil.which("node")
     if use_3d and node and CAPTURE_SLIDES_SCRIPT.exists() and THREE_JS_PATH.exists():
         try:
-            subprocess.run(
+            proc = subprocess.Popen(
                 [
                     node, str(CAPTURE_SLIDES_SCRIPT),
                     "--html", str(html_path.resolve()),
@@ -578,14 +579,25 @@ def generate_carousel_slides(
                     "--width", "1080",
                     "--height", "1920",
                 ],
-                check=True,
-                timeout=120,
                 cwd=str(ROOT / "remotion_engine"),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
             )
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                clean = line.rstrip()
+                if clean:
+                    print(clean, flush=True)
+            rc = proc.wait(timeout=120)
             pngs = [carousel_dir / f"slide_{i:02d}.png" for i in range(1, 7)]
-            if all(p.exists() and p.stat().st_size > 15000 for p in pngs):
+            if rc == 0 and all(p.exists() and p.stat().st_size > 15000 for p in pngs):
+                marker_3d.write_text("ok", encoding="utf-8")
                 return pngs
         except Exception as exc:
             print(f"[Carousel 3D] Fallback ke Pillow terang ({exc})")
 
+    marker_3d.unlink(missing_ok=True)
     return _generate_pillow_fallback(carousel_dir, slides_meta)

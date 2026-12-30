@@ -525,12 +525,15 @@ var _seed = 1234567;
 function rnd(){ _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646; }
 function pick(a){ return a[Math.floor(rnd() * a.length) % a.length]; }
 
-var IS_RECORD = new URLSearchParams(location.search).get("record")==="1";
+var _qs = new URLSearchParams(location.search);
+var IS_RECORD = _qs.get("record") === "1";
+var FAST_REC = _qs.get("fast") === "1";
+var REC_PR = Math.max(0.4, Math.min(1.5, parseFloat(_qs.get("pr") || "0") || 0));
 var stage = document.getElementById("stage");
 var renderer = new THREE.WebGLRenderer({ antialias: !IS_RECORD, preserveDrawingBuffer: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(REC_PR > 0 ? REC_PR : Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.type = FAST_REC ? THREE.BasicShadowMap : THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.07;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -545,7 +548,8 @@ var camera = new THREE.PerspectiveCamera(42, 9/16, 0.1, 260);
 var hemi = new THREE.HemisphereLight(0xcfeaff, 0x7a9a5b, 0.88); scene.add(hemi);
 var sun = new THREE.DirectionalLight(0xfff2d8, 2.35);
 sun.position.set(18, 27, 13); sun.castShadow = true;
-sun.shadow.mapSize.set(768, 768);
+var smSize = FAST_REC ? 512 : 768;
+sun.shadow.mapSize.set(smSize, smSize);
 sun.shadow.camera.left = -27; sun.shadow.camera.right = 27;
 sun.shadow.camera.top = 27; sun.shadow.camera.bottom = -27;
 sun.shadow.camera.near = 2; sun.shadow.camera.far = 80;
@@ -1954,7 +1958,34 @@ def assemble_html_studio_short(
     final_video_path = Path(final_video_path)
     final_video_path.parent.mkdir(parents=True, exist_ok=True)
 
-    width, height, fps = (720, 1280, 24) if preset == "fast" else ((1080, 1920, 30) if preset == "ultra" else (1080, 1920, 24))
+    if mode == "html_diorama":
+        render_mode = "3d"
+        workers = 1
+        fast_flag = preset != "ultra"
+        if preset == "fast":
+            cap_w, cap_h, cap_fps, pr = 540, 960, 16, 0.65
+            out_w, out_h, out_fps = 720, 1280, 24
+        elif preset == "ultra":
+            cap_w, cap_h, cap_fps, pr = 720, 1280, 24, 0.90
+            out_w, out_h, out_fps = 1080, 1920, 24
+        else:
+            cap_w, cap_h, cap_fps, pr = 540, 960, 18, 0.75
+            out_w, out_h, out_fps = 1080, 1920, 24
+    else:
+        render_mode = "2d"
+        workers = 3
+        fast_flag = False
+        pr = 1.0
+        if preset == "fast":
+            cap_w, cap_h, cap_fps = 720, 1280, 20
+            out_w, out_h, out_fps = 720, 1280, 24
+        elif preset == "ultra":
+            cap_w, cap_h, cap_fps = 1080, 1920, 30
+            out_w, out_h, out_fps = 1080, 1920, 30
+        else:
+            cap_w, cap_h, cap_fps = 720, 1280, 24
+            out_w, out_h, out_fps = 1080, 1920, 24
+
     audio_dur = _probe_duration(Path(narration_path))
     if audio_dur <= 1.0:
         script_txt = str((draft.get("script_data") or {}).get("script") or draft.get("title") or "")
@@ -1964,25 +1995,54 @@ def assemble_html_studio_short(
     html_path = out_dir / "animation.html"
     _, plan = build_html_animation(draft, word_timings, total_dur, html_path, mode=mode)
     cover_path = out_dir / "cover.jpg"
-    print(f"[HTML Studio] Mode={mode} | {len(plan['scenes'])} adegan unik | {width}x{height}@{fps} | {total_dur:.2f}s")
+    print(
+        f"[HTML Studio] Mode={mode} | {len(plan['scenes'])} adegan unik | "
+        f"{cap_w}x{cap_h}@{cap_fps} -> {out_w}x{out_h}@{out_fps} (w={workers}) | {total_dur:.2f}s",
+        flush=True,
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         raw_mp4 = Path(tmp) / "raw_html.mp4"
-        subprocess.run(
-            [
-                node, str(RECORDER_SCRIPT),
-                "--html", str(html_path.resolve()),
-                "--out", str(raw_mp4.resolve()),
-                "--cover", str(cover_path.resolve()),
-                "--width", str(width),
-                "--height", str(height),
-                "--fps", str(fps),
-                "--duration", f"{total_dur:.3f}",
-                "--cover-time", f"{min(2.0, total_dur * 0.14):.2f}",
-            ],
-            check=True,
+        rec_cmd = [
+            node, str(RECORDER_SCRIPT),
+            "--html", str(html_path.resolve()),
+            "--out", str(raw_mp4.resolve()),
+            "--cover", str(cover_path.resolve()),
+            "--width", str(cap_w),
+            "--height", str(cap_h),
+            "--fps", str(cap_fps),
+            "--out-width", str(out_w),
+            "--out-height", str(out_h),
+            "--out-fps", str(out_fps),
+            "--render-mode", render_mode,
+            "--workers", str(workers),
+            "--pr", f"{pr:.2f}",
+            "--duration", f"{total_dur:.3f}",
+            "--cover-time", f"{min(2.0, total_dur * 0.14):.2f}",
+        ]
+        if fast_flag:
+            rec_cmd.append("--fast")
+        tail_lines: list[str] = []
+        proc = subprocess.Popen(
+            rec_cmd,
             cwd=str(ROOT / "remotion_engine"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            clean = line.rstrip()
+            if clean:
+                print(clean, flush=True)
+                tail_lines.append(clean)
+                if len(tail_lines) > 25:
+                    tail_lines.pop(0)
+        rc = proc.wait()
+        if rc != 0:
+            raise RuntimeError(f"record_html.mjs gagal (code={rc}): {' | '.join(tail_lines[-6:])}")
 
         # Mix audio: narasi utama + BGM lembut (-24 dB) + whoosh halus tiap ganti adegan
         assets = ensure_audio_assets()
@@ -2031,8 +2091,8 @@ def assemble_html_studio_short(
         "cover": str(cover_path),
         "html": str(html_path),
         "mode": mode,
-        "resolution": f"{width}x{height}",
-        "fps": fps,
+        "resolution": f"{out_w}x{out_h}",
+        "fps": out_fps,
         "scenes": len(plan["scenes"]),
         "duration_seconds": round(_probe_duration(final_video_path) or total_dur, 2),
     }

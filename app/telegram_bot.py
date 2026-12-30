@@ -142,7 +142,13 @@ class _StageTee(io.TextIOBase):
             pass
         for line in s.splitlines():
             line = line.strip()
-            if line.startswith("[Langkah") or line.startswith("[Remotion Explainer]") or line.startswith("[Render Speed]"):
+            if (
+                line.startswith("[Langkah")
+                or line.startswith("[Remotion Explainer]")
+                or line.startswith("[Render Speed]")
+                or line.startswith("[HTML ")
+                or line.startswith("[Carousel 3D]")
+            ):
                 self.last_stage = line[:160]
         return len(s)
 
@@ -942,9 +948,9 @@ class TelegramShortsAgent:
         self.send_message(
             chat_id,
             "<b>Mode Render</b>\n\n"
-            "- <b>fast</b>: 720p @ 24fps, paling cepat\n"
-            "- <b>balanced</b>: 1080p @ 30fps, tajam dan seimbang (default)\n"
-            "- <b>ultra</b>: 1080p @ 30fps, kualitas encoder maksimum",
+            "- <b>fast</b>: 720p @ 24fps, paling cepat (~30-60 detik)\n"
+            "- <b>balanced</b>: 1080p @ 24fps, tajam dan seimbang (~1-2 menit, default)\n"
+            "- <b>ultra</b>: 1080p @ 24-30fps, kualitas maksimum (lebih lama)",
             reply_markup={"inline_keyboard": [
                 [{"text": f"{mark('fast')}fast", "callback_data": "preset_fast"},
                  {"text": f"{mark('balanced')}balanced", "callback_data": "preset_balanced"},
@@ -1292,7 +1298,7 @@ class TelegramShortsAgent:
             self.send_caption_pack(chat_id, vdir)
         elif action == "vcar":
             slides = sorted((vdir / "carousel").glob("slide_*.png"))
-            has_3d = (vdir / "carousel" / "carousel_3d.html").exists()
+            has_3d = (vdir / "carousel" / ".rendered_3d").exists()
             if slides and has_3d:
                 self.send_media_group(chat_id, slides, caption=f"<b>Carousel 3D (6 Slide)</b> — {E(title)}")
                 return
