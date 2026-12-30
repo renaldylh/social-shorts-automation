@@ -558,11 +558,15 @@ def test_free_gemini_pro_and_elevenlabs_stack():
     from app.telegram_bot import STATE_FILE, TelegramShortsAgent
     import app.voice as voice_mod
 
-    # 1. Model Gemini Pro & Flash-Lite terdaftar
-    assert "gemini-pro" in DEFAULT_PROVIDERS
-    assert DEFAULT_PROVIDERS["gemini-pro"]["model"] == "gemini-2.5-pro"
+    # 1. Model Gemini 3 aktif & fallback alias terdaftar
+    assert "gemini" in DEFAULT_PROVIDERS
+    assert DEFAULT_PROVIDERS["gemini"]["model"] == "gemini-3-flash-preview"
     assert "gemini-flash-lite" in DEFAULT_PROVIDERS
-    assert DEFAULT_PROVIDERS["gemini-flash-lite"]["model"] == "gemini-2.5-flash-lite"
+    assert DEFAULT_PROVIDERS["gemini-flash-lite"]["model"] == "gemini-3.1-flash-lite"
+    assert "gemini-lite-latest" in DEFAULT_PROVIDERS
+    assert DEFAULT_PROVIDERS["gemini-lite-latest"]["model"] == "gemini-flash-lite-latest"
+    assert "gemini-pro" in DEFAULT_PROVIDERS
+    assert DEFAULT_PROVIDERS["gemini-pro"]["model"] == "gemini-pro-latest"
 
     keys_to_restore = [
         "AI_PROVIDER", "AI_BASE_URL", "AI_MODEL", "AI_API_KEY",
@@ -573,7 +577,7 @@ def test_free_gemini_pro_and_elevenlabs_stack():
     old_env = {k: os.environ.get(k) for k in keys_to_restore}
     old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
     try:
-        # 2. Prioritas Gemini 2.5 Pro -> Flash -> Flash-Lite sebelum HuggingFace
+        # 2. Prioritas Gemini 3 Flash -> 3.1 Flash-Lite -> Lite Latest -> Pro sebelum HuggingFace
         for k in ["AI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"]:
             os.environ[k] = ""
         os.environ["AI_PROVIDER"] = "huggingface"
@@ -581,8 +585,13 @@ def test_free_gemini_pro_and_elevenlabs_stack():
         os.environ["HF_TOKEN"] = "hf_dummy_test_token"
         cands = _collect_cloud_candidates()
         models = [m for (_p, _u, m, _k) in cands]
-        assert models[:3] == ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"], f"Urutan salah: {models}"
-        assert any(m == DEFAULT_PROVIDERS["huggingface"]["model"] for m in models[3:])
+        assert models[:4] == [
+            "gemini-3-flash-preview",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-pro-latest",
+        ], f"Urutan salah: {models}"
+        assert any(m == DEFAULT_PROVIDERS["huggingface"]["model"] for m in models[4:])
 
         # 3. get_voice_status() tidak membocorkan API key & pakai default Sarah + eleven_flash_v2_5
         os.environ["ELEVENLABS_API_KEY"] = "sk_el_dummy_super_secret_999"

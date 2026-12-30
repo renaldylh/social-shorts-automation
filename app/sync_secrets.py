@@ -84,11 +84,11 @@ def _load_secrets_from_env(env_path: Path) -> dict[str, str]:
         secrets_map[key] = val
 
     # Jika user mengisi GEMINI_API_KEY sementara AI_PROVIDER masih huggingface/kosong,
-    # prioritaskan Gemini 2.5 Pro Free Tier di cloud tanpa mengubah file .env lokal.
+    # prioritaskan Gemini 3 Flash aktif (verified HTTP 200) di cloud tanpa mengubah file .env lokal.
     cur_provider = (secrets_map.get("AI_PROVIDER") or "").strip().lower()
     if secrets_map.get("GEMINI_API_KEY") and (not cur_provider or cur_provider.startswith("huggingface")):
-        secrets_map["AI_PROVIDER"] = "gemini-pro"
-        secrets_map["AI_MODEL"] = "gemini-2.5-pro"
+        secrets_map["AI_PROVIDER"] = "gemini"
+        secrets_map["AI_MODEL"] = "gemini-3-flash-preview"
         secrets_map["AI_BASE_URL"] = "https://generativelanguage.googleapis.com/v1beta/openai/"
     return secrets_map
 

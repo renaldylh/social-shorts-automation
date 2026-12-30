@@ -277,13 +277,23 @@ def _elevenlabs(text: str, out_path: Path) -> str:
 
 
 def _gemini_tts(text: str, out_path: Path) -> str:
-    """TTS ekspresif gratis via Gemini Native Audio REST API (tanpa library tambahan)."""
+    """TTS ekspresif gratis via Gemini Native Audio REST API dengan fallback multi-model."""
     api_key = env("GEMINI_API_KEY").strip()
     if not api_key:
         raise ValueError("gemini_tts_not_configured")
 
     voice_name = env("GEMINI_TTS_VOICE").strip() or "Aoede"
-    model = env("GEMINI_TTS_MODEL").strip() or "gemini-2.5-flash-preview-tts"
+    raw_models = [
+        env("GEMINI_TTS_MODEL").strip(),
+        "gemini-3.8-flash-tts",
+        "gemini-3.8-flash-lite-tts",
+        "gemini-2.5-flash-preview-tts",
+    ]
+    models: list[str] = []
+    for m in raw_models:
+        if m and m not in models:
+            models.append(m)
+
     prompt = (
         "Bacakan naskah berikut dengan suara pendongeng animasi keluarga Indonesia "
         "yang hangat, ceria, ramah, dan ekspresif seperti bercerita langsung kepada anak "
@@ -291,28 +301,46 @@ def _gemini_tts(text: str, out_path: Path) -> str:
         f"{text}"
     )
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    resp = requests.post(
-        url,
-        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-        json={
-            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {
-                    "voiceConfig": {
-                        "prebuiltVoiceConfig": {"voiceName": voice_name}
-                    }
+    data = None
+    used_model = models[0]
+    last_err = ""
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {
+                        "responseModalities": ["AUDIO"],
+                        "speechConfig": {
+                            "voiceConfig": {
+                                "prebuiltVoiceConfig": {"voiceName": voice_name}
+                            }
+                        },
+                    },
                 },
-            },
-        },
-        timeout=120,
-    )
-    if resp.status_code in (401, 402, 403, 429):
-        raise ValueError(f"quota: Gemini TTS HTTP {resp.status_code}")
-    resp.raise_for_status()
+                timeout=120,
+            )
+            if resp.status_code in (401, 403):
+                raise ValueError(f"quota: Gemini TTS HTTP {resp.status_code}")
+            if resp.status_code in (404, 429, 503):
+                last_err = f"{model} HTTP {resp.status_code}"
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            used_model = model
+            break
+        except ValueError:
+            raise
+        except Exception as exc:
+            last_err = f"{model}: {exc}"
+            continue
 
-    data = resp.json()
+    if data is None:
+        raise ValueError(f"quota: Gemini TTS semua model gagal ({last_err})")
+
     audio_bytes = b""
     mime = ""
     for cand in data.get("candidates") or []:
@@ -352,7 +380,7 @@ def _gemini_tts(text: str, out_path: Path) -> str:
             capture_output=True,
         )
 
-    return f"saved via Gemini Native TTS ({voice_name}): {out_path.name}"
+    return f"saved via Gemini Native TTS ({used_model}, {voice_name}): {out_path.name}"
 
 
 def _edge_tts(text: str, out_path: Path, timings_path: Path | None = None,

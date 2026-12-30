@@ -44,7 +44,7 @@ def _build_locked_prompt(prompt: str, style: int = 2) -> str:
 
 def _generate_gemini_image(prompt: str, out_path: Path, gemini_key: str) -> bool:
     """Generate gambar SFW via Google Gemini Image API (`GEMINI_API_KEY`) dengan fallback multi-model."""
-    raw_models = [env("GEMINI_IMAGE_MODEL").strip(), "gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]
+    raw_models = [env("GEMINI_IMAGE_MODEL").strip(), "gemini-3.1-flash-image", "gemini-3.1-flash-lite-image"]
     models: list[str] = []
     for m in raw_models:
         if m and m not in models:
