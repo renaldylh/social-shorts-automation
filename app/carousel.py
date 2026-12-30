@@ -24,6 +24,7 @@ from .html_studio import (
     THREE_JS_PATH,
     _detect_diorama_subtheme,
     _detect_diorama_world,
+    _guess_3d_kit_from_text,
     build_diorama_world_js,
 )
 
@@ -83,6 +84,15 @@ def _camera_presets_for_world(world: str, subtheme: str) -> list[dict]:
             {"cam": [22, 38, 24, -1.0, 0.0, -1.2], "focus": [-2.2, 6.6, -2.5, 2.5], "lift": 0.0, "path": False, "night": 0.08, "warn": 0.0, "darkCard": False},
             {"cam": [-26, 25, 30, 0.0, -1.0, -0.5], "focus": None, "lift": 0.0, "path": False, "night": 0.52, "warn": 0.0, "darkCard": True},
             {"cam": [36, 26, 30, 0.0, -1.1, -0.5], "focus": None, "lift": 0.0, "path": False, "night": 0.95, "warn": 0.0, "darkCard": True},
+        ]
+    if world == "dynamic_3d":
+        return [
+            {"cam": [24, 24, 24, 0.0, 2.0, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": False},
+            {"cam": [-18, 18, 17, 0.0, 2.4, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": False},
+            {"cam": [36, 30, 22, 0.0, 2.0, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": False},
+            {"cam": [-32, 34, 20, 0.0, 2.2, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": False},
+            {"cam": [16, 16, 18, 0.0, 2.5, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": True},
+            {"cam": [-26, 26, 23, 0.0, 2.1, 0.0], "focus": None, "lift": 0.0, "path": False, "night": 0.0, "warn": 0.0, "darkCard": True},
         ]
     # architecture (Tanah Bentuk L — DNA animasi-diorama-tanah-l.html)
     return [
@@ -183,6 +193,7 @@ def build_carousel_3d_html(out_html: Path, title: str, script_data: dict) -> Pat
         "title": title,
         "world": world,
         "subtheme": subtheme,
+        "kit": _guess_3d_kit_from_text(topic_hint, 0, 1, set()),
         "slides": slides,
     }
     data_json = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
@@ -373,6 +384,9 @@ function renderSlide(idx){{
   // State 3D Diorama
   var tAnim = 1.6 + curIdx * 1.15;
   heroParts.forEach(function(hp){{ hp.g.scale.setScalar(1); }});
+  if (typeof animateDynamicItems === "function" && typeof dynAnims !== "undefined" && dynAnims.length){{
+    animateDynamicItems(dynAnims, tAnim, 0.5);
+  }}
   var liftAmt = s.lift || 0;
   liftRoofs.forEach(function(lr){{
     lr.g.position.y = lr.baseY + liftAmt * 2.55;

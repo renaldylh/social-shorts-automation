@@ -79,6 +79,15 @@ BOT_COMMANDS = [
     ("whiteboard", "Video HTML Whiteboard mewah: /whiteboard <topik>"),
     ("stickman", "Video HTML Stickman dinamis: /stickman <topik>"),
     ("infografis", "Video HTML Infografis modern: /infografis <topik>"),
+    ("kartun", "Video HTML Kartun 2D: /kartun <topik>"),
+    ("chibi", "Video HTML Chibi Anime: /chibi <topik>"),
+    ("maskot", "Video HTML Maskot Hewan: /maskot <topik>"),
+    ("robot", "Video HTML Robot Tech: /robot <topik>"),
+    ("papercut", "Video HTML Paper Cutout: /papercut <topik>"),
+    ("pixel", "Video HTML Pixel Art: /pixel <topik>"),
+    ("clay", "Video HTML Clay Plastisin: /clay <topik>"),
+    ("komik", "Video HTML Komik Panel: /komik <topik>"),
+    ("peta", "Video HTML Peta Perjalanan: /peta <topik>"),
     ("carousel", "Buat 6 slide Carousel 3D Diorama: /carousel <topik>"),
     ("gaya", "Pilih semua jenis animasi (HTML dan 3D AI)"),
     ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
@@ -109,6 +118,15 @@ STYLE_PRESETS = {
     7: ("HTML Whiteboard", "Whiteboard 12 arketipe berbeda, pena spidol aktif, dan kamera zoom in/out"),
     8: ("HTML Stickman", "Stickman dinamis 8 pose, lip-sync, dan kamera zoom in/out"),
     12: ("HTML Infografis", "Motion infografis modern kartu kaca, grafik, gauge, dan timeline"),
+    13: ("HTML Kartun 2D", "Karakter kartun 2D ekspresif, langit dinamis, dan zoom sorotan"),
+    14: ("HTML Chibi Anime", "Karakter chibi pastel cerah dengan kilau bintang, hati, dan zoom sorotan"),
+    15: ("HTML Maskot Hewan", "Maskot kucing oranye lucu melompat & berkedip di taman cerah"),
+    16: ("HTML Robot Tech", "Robot futuristik & jaringan cyber biru neon dengan zoom teknologi"),
+    17: ("HTML Paper Cutout", "Efek lapisan kertas berlapis bayangan hangat (paper craft)"),
+    18: ("HTML Pixel Art", "Gaya game retro 8-bit piksel dengan awan bergerak & sorotan kotak"),
+    19: ("HTML Clay Plastisin", "Gaya plastisin empuk menggemaskan dengan animasi kenyal (squash)"),
+    20: ("HTML Komik Panel", "Panel komik halftone pop-art dengan efek suara dinamis & burst zoom"),
+    21: ("HTML Peta Perjalanan", "Peta rute perjalanan animasi dengan kendaraan & pin 5 tahap dinamis"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -742,12 +760,26 @@ class TelegramShortsAgent:
             self.execute_carousel_3d(chat_id, arg)
         elif cmd in ("/gaya", "/style"):
             self.show_style_menu(chat_id)
-        elif cmd in ("/htmldiorama", "/infografis", "/stickman", "/whiteboard", "/3d", "/diorama", "/anime"):
+        elif cmd in (
+            "/htmldiorama", "/infografis", "/stickman", "/whiteboard",
+            "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
+            "/pixel", "/clay", "/komik", "/peta",
+            "/3d", "/diorama", "/anime",
+        ):
             style_map = {
                 "/htmldiorama": 11,
                 "/infografis": 12,
                 "/stickman": 8,
                 "/whiteboard": 7,
+                "/kartun": 13,
+                "/chibi": 14,
+                "/maskot": 15,
+                "/robot": 16,
+                "/papercut": 17,
+                "/pixel": 18,
+                "/clay": 19,
+                "/komik": 20,
+                "/peta": 21,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -913,31 +945,33 @@ class TelegramShortsAgent:
 
     def show_html_studio_menu(self, chat_id) -> None:
         cur = self.active_style
-        rows = []
-        for sid in (11, 7, 8, 12):
+
+        def _sbtn(sid: int) -> dict:
             label, _desc = STYLE_PRESETS[sid]
             prefix = "[Aktif] " if sid == cur else ""
-            rows.append([{"text": f"{prefix}{label}", "callback_data": f"style_{sid}"}])
-        rows.append([{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}])
-        rows.append(self._back_row())
+            return {"text": f"{prefix}{label}", "callback_data": f"style_{sid}"}
+
+        rows = [
+            [_sbtn(11), _sbtn(7)],
+            [_sbtn(8), _sbtn(12)],
+            [_sbtn(13), _sbtn(14)],
+            [_sbtn(15), _sbtn(16)],
+            [_sbtn(17), _sbtn(18)],
+            [_sbtn(19), _sbtn(20)],
+            [_sbtn(21), {"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
+            self._back_row(),
+        ]
         cur_label, cur_desc = STYLE_PRESETS[cur]
         self.send_message(
             chat_id,
-            "<b>Studio Animasi HTML (Cepat &amp; Hemat)</b>\n\n"
+            "<b>Studio Animasi HTML (13 Tema, Min 30 FPS)</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
-            "Semua animasi dibuat jadi 1 file HTML mandiri (<code>animation.html</code>) dengan kamera zoom in/out, "
-            "label atas, dan subtitle karaoke bawah, lalu direkam ke MP4 dan digabung suara natural Indonesia.\n\n"
-            "<b>Pilihan Mode HTML:</b>\n"
-            "- <b>HTML 3D Diorama</b>: Three.js 3D gaya contoh tanah L (arsitektur, kota, sains, alam)\n"
-            "- <b>HTML Whiteboard</b>: 12 arketipe gambar berbeda, pena spidol, warna, dan kamera zoom\n"
-            "- <b>HTML Stickman</b>: 8 pose dinamis, kedip mata, lip-sync, dan 10 properti latar\n"
-            "- <b>HTML Infografis</b>: kartu kaca modern, grafik batang, gauge, dan timeline\n\n"
+            "Semua animasi dibuat jadi 1 file HTML mandiri dengan kamera zoom in/out, "
+            "label atas, subtitle karaoke bawah, dan thumbnail warna-warni gaya Shorts/TikTok.\n\n"
             "<b>Perintah langsung:</b>\n"
-            "<code>/htmldiorama Tanah bentuk L untuk rumah dan warung</code>\n"
-            "<code>/whiteboard Rekor dunia TransJakarta Jakarta</code>\n"
-            "<code>/stickman Kenapa otak sering lupa saat lewat pintu</code>\n"
-            "<code>/infografis Perbandingan biaya kos dan kontrakan</code>\n"
-            "<code>/carousel Rahasia baterai HP awet bertahun-tahun</code>",
+            "<code>/htmldiorama</code>, <code>/whiteboard</code>, <code>/stickman</code>, <code>/infografis</code>\n"
+            "<code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>, <code>/robot</code>, <code>/papercut</code>\n"
+            "<code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -1019,11 +1053,11 @@ class TelegramShortsAgent:
             chat_id,
             "<b>Pilih Jenis Animasi</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
-            "<b>Mode HTML-to-MP4 (cepat &amp; hemat):</b>\n"
-            "- HTML 3D Diorama (Three.js gaya file HTML contoh)\n"
-            "- HTML Whiteboard (12 arketipe, pena spidol, zoom in/out)\n"
-            "- HTML Stickman (8 pose, lip-sync, zoom in/out)\n"
-            "- HTML Infografis (kartu kaca, grafik, gauge, timeline)\n\n"
+            "<b>Mode HTML-to-MP4 (cepat &amp; hemat, min 30fps):</b>\n"
+            "- HTML 3D Diorama (Three.js 3D dinamis per beat + zoom in/out dramatis)\n"
+            "- HTML Whiteboard (20 arketipe + SVG AI kustom, pena spidol, zoom in/out)\n"
+            "- HTML Stickman (8 pose, lip-sync, SVG AI, zoom in/out)\n"
+            "- HTML Infografis (kartu kaca, grafik, gauge, timeline + SVG AI)\n\n"
             "<b>Mode AI Render &amp; Remotion:</b>\n"
             "- 3D Blender AI (ZeroGPU H200, kualitas gambar 3D)\n"
             "- 3D Diorama AI (isometric miniature ZeroGPU H200)\n"
@@ -1038,9 +1072,9 @@ class TelegramShortsAgent:
         self.send_message(
             chat_id,
             "<b>Mode Render</b>\n\n"
-            "- <b>fast</b>: 720p @ 24fps, paling cepat (~30-60 detik)\n"
-            "- <b>balanced</b>: 1080p @ 24fps, tajam dan seimbang (~1-2 menit, default)\n"
-            "- <b>ultra</b>: 1080p @ 24-30fps, kualitas maksimum (lebih lama)",
+            "- <b>fast</b>: 720p @ 30fps, paling cepat &amp; halus (~1-2 menit)\n"
+            "- <b>balanced</b>: 1080p @ 30fps, tajam dan halus (default)\n"
+            "- <b>ultra</b>: 1080p @ 30-60fps, kualitas maksimum (lebih lama)",
             reply_markup={"inline_keyboard": [
                 [{"text": f"{mark('fast')}fast", "callback_data": "preset_fast"},
                  {"text": f"{mark('balanced')}balanced", "callback_data": "preset_balanced"},

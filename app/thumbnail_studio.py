@@ -1,0 +1,676 @@
+"""Studio Thumbnail Viral YouTube Shorts & TikTok (1080x1920 JPEG).
+
+Mengubah frame hero bersih dari video menjadi cover penuh warna dengan 6 tema
+yang bervariasi, teks 3D tebal, badge perhatian miring, panah penunjuk,
+dan pill statistik agar menarik klik di Shorts / Reels / TikTok.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html as _html
+import math
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Optional
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+
+from .config import ROOT
+
+CAPTURE_SINGLE_SCRIPT = ROOT / "remotion_engine" / "capture_single_html.mjs"
+
+THUMBNAIL_THEMES: list[dict] = [
+    {
+        "name": "Electric Burst",
+        "bg1": "#1d4ed8",
+        "bg2": "#0f172a",
+        "ray": "rgba(253,224,71,0.18)",
+        "glow": "#f97316",
+        "line1": "#ffffff",
+        "line2": "#fde047",
+        "shadow": "#dc2626",
+        "stroke": "#0f172a",
+        "badge_bg": "#ef4444",
+        "badge_fg": "#ffffff",
+        "badge_text": "TERNYATA!",
+        "frame_border": "#38bdf8",
+        "pill_bg": "#facc15",
+        "pill_fg": "#0f172a",
+        "arrow": "#fde047",
+        "stat_bg": "#ef4444",
+        "stat_fg": "#ffffff",
+        "tilt": -4.0,
+        "card_rot": -1.4,
+    },
+    {
+        "name": "Cyber Neon Pop",
+        "bg1": "#1e1b4b",
+        "bg2": "#3b0764",
+        "ray": "rgba(34,211,238,0.16)",
+        "glow": "#ec4899",
+        "line1": "#ffffff",
+        "line2": "#22d3ee",
+        "shadow": "#ec4899",
+        "stroke": "#090418",
+        "badge_bg": "#ec4899",
+        "badge_fg": "#ffffff",
+        "badge_text": "FAKTA GILA!",
+        "frame_border": "#22d3ee",
+        "pill_bg": "#22d3ee",
+        "pill_fg": "#090418",
+        "arrow": "#f472b6",
+        "stat_bg": "#7c3aed",
+        "stat_fg": "#ffffff",
+        "tilt": 3.5,
+        "card_rot": 1.3,
+    },
+    {
+        "name": "Sunset Shock",
+        "bg1": "#ea580c",
+        "bg2": "#881337",
+        "ray": "rgba(254,240,138,0.20)",
+        "glow": "#facc15",
+        "line1": "#ffffff",
+        "line2": "#fde047",
+        "shadow": "#9f1239",
+        "stroke": "#1c0a00",
+        "badge_bg": "#facc15",
+        "badge_fg": "#111827",
+        "badge_text": "90% SALAH!",
+        "frame_border": "#fde047",
+        "pill_bg": "#e11d48",
+        "pill_fg": "#ffffff",
+        "arrow": "#fef08a",
+        "stat_bg": "#0f172a",
+        "stat_fg": "#fde047",
+        "tilt": -3.2,
+        "card_rot": -1.1,
+    },
+    {
+        "name": "Volt Emerald",
+        "bg1": "#065f46",
+        "bg2": "#022c22",
+        "ray": "rgba(163,230,53,0.18)",
+        "glow": "#14b8a6",
+        "line1": "#ffffff",
+        "line2": "#a3e635",
+        "shadow": "#0f766e",
+        "stroke": "#022018",
+        "badge_bg": "#a3e635",
+        "badge_fg": "#052e16",
+        "badge_text": "RAHASIA!",
+        "frame_border": "#a3e635",
+        "pill_bg": "#14b8a6",
+        "pill_fg": "#ffffff",
+        "arrow": "#bef264",
+        "stat_bg": "#f59e0b",
+        "stat_fg": "#111827",
+        "tilt": 3.0,
+        "card_rot": 1.2,
+    },
+    {
+        "name": "Royal Amber",
+        "bg1": "#6d28d9",
+        "bg2": "#311042",
+        "ray": "rgba(251,191,36,0.18)",
+        "glow": "#d946ef",
+        "line1": "#ffffff",
+        "line2": "#fbbf24",
+        "shadow": "#9d174d",
+        "stroke": "#160624",
+        "badge_bg": "#e11d48",
+        "badge_fg": "#fef08a",
+        "badge_text": "BIKIN KAGET!",
+        "frame_border": "#fbbf24",
+        "pill_bg": "#fbbf24",
+        "pill_fg": "#1e1b4b",
+        "arrow": "#fbbf24",
+        "stat_bg": "#d946ef",
+        "stat_fg": "#ffffff",
+        "tilt": -3.8,
+        "card_rot": -1.3,
+    },
+    {
+        "name": "Coral Sky Split",
+        "bg1": "#0284c7",
+        "bg2": "#e11d48",
+        "ray": "rgba(254,240,138,0.22)",
+        "glow": "#fb7185",
+        "line1": "#ffffff",
+        "line2": "#fef08a",
+        "shadow": "#0c4a6e",
+        "stroke": "#082f49",
+        "badge_bg": "#fef08a",
+        "badge_fg": "#082f49",
+        "badge_text": "WAJIB TAHU!",
+        "frame_border": "#fef08a",
+        "pill_bg": "#0f172a",
+        "pill_fg": "#fef08a",
+        "arrow": "#fef08a",
+        "stat_bg": "#0284c7",
+        "stat_fg": "#ffffff",
+        "tilt": 3.4,
+        "card_rot": 1.1,
+    },
+]
+
+
+def _pick_theme(topic: str, title: str, theme_idx: Optional[int] = None) -> tuple[int, dict]:
+    if theme_idx is not None:
+        idx = int(theme_idx) % len(THUMBNAIL_THEMES)
+    else:
+        seed = (topic or title or "shorts").encode("utf-8", errors="ignore")
+        idx = hashlib.md5(seed).digest()[0] % len(THUMBNAIL_THEMES)
+    return idx, THUMBNAIL_THEMES[idx]
+
+
+def _truncate_phrase(text: str, max_chars: int) -> str:
+    clean = " ".join((text or "").split()).strip()
+    if len(clean) <= max_chars:
+        return clean
+    words = clean.split()
+    out = []
+    cur = 0
+    for w in words:
+        add = len(w) + (1 if out else 0)
+        if out and cur + add > max_chars:
+            break
+        out.append(w)
+        cur += add
+    return " ".join(out) if out else clean[:max_chars]
+
+
+def _extract_stat_pill(text: str, explicit_stat: str = "") -> str:
+    if explicit_stat and str(explicit_stat).strip():
+        return str(explicit_stat).strip().upper()[:14]
+    m = re.search(
+        r"(\d[\d.,]*\s*(?:km|m|%|x|ribu|juta|miliar|detik|menit|jam|hari|tahun|koridor|kali))",
+        text or "",
+        flags=re.IGNORECASE,
+    )
+    if m:
+        return m.group(1).strip().upper().replace("KALI", "X")[:14]
+    return ""
+
+
+def _build_thumb_copy(
+    title: str,
+    topic: str = "",
+    script_data: Optional[dict] = None,
+    stat_hint: str = "",
+) -> dict:
+    raw = " ".join((title or topic or "FAKTA MENARIK").split()).strip()
+    raw = re.sub(
+        r"^(?:kenapa\s+ya\s+|kenapa\s+|tahukah\s+kamu\s+|apakah\s+|inilah\s+|rahasia\s+di\s+balik\s+)",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    ).strip()
+    raw = raw.rstrip("?!.,;:")
+    words = [w for w in raw.split() if w]
+    if not words:
+        words = ["FAKTA", "MENARIK", "HARI", "INI"]
+
+    if len(words) <= 2:
+        line1 = words[0].upper()
+        line2 = (words[1] if len(words) > 1 else "BIKIN KAGET!").upper()
+    elif len(words) == 3:
+        line1 = " ".join(words[:2]).upper()
+        line2 = words[2].upper()
+    else:
+        split_at = 2 if len(" ".join(words[:2])) <= 14 else 1
+        line1 = " ".join(words[:split_at]).upper()
+        line2 = " ".join(words[split_at:split_at + 3]).upper()
+
+    line1 = _truncate_phrase(line1, 16)
+    line2 = _truncate_phrase(line2, 18)
+    l2w = line2.split()
+    while len(l2w) > 1 and l2w[-1] in {"TANPA", "DARI", "YANG", "DAN", "DI", "KE", "UNTUK", "PADA", "TAPI"}:
+        l2w.pop()
+    line2 = " ".join(l2w)
+    if not line2:
+        line2 = "WAJIB CEK!"
+
+    script_txt = ""
+    hook_txt = ""
+    if isinstance(script_data, dict):
+        script_txt = str(script_data.get("script") or "")
+        hook_txt = str(script_data.get("hook") or script_data.get("twist") or "")
+
+    stat_pill = _extract_stat_pill(f"{title} {topic} {hook_txt} {script_txt}", stat_hint)
+    if hook_txt:
+        sub_hook = _truncate_phrase(re.sub(r"[^\w\s%.,!?-]", "", hook_txt), 34)
+    else:
+        sub_hook = _truncate_phrase(f"Fakta singkat: {title}", 34)
+
+    return {
+        "line1": line1,
+        "line2": line2,
+        "stat_pill": stat_pill,
+        "sub_hook": sub_hook or "TONTON SAMPAI HABIS!",
+    }
+
+
+def _headline_font_px(text: str, base_px: int, min_px: int = 62) -> int:
+    n = max(1, len(text))
+    if n <= 8:
+        return base_px
+    scaled = int(base_px * (9.2 / n))
+    return max(min_px, min(base_px, scaled))
+
+
+def _image_to_data_uri(img_path: Path) -> str:
+    if not img_path or not Path(img_path).exists():
+        return ""
+    try:
+        with Image.open(img_path) as im:
+            im = im.convert("RGB")
+            im = ImageEnhance.Color(im).enhance(1.16)
+            im = ImageEnhance.Contrast(im).enhance(1.05)
+            im = ImageEnhance.Brightness(im).enhance(0.97)
+            tmp = tempfile.NamedTemporaryFile(suffix=".jpg", delete=False)
+            tmp_path = Path(tmp.name)
+            tmp.close()
+            try:
+                im.save(tmp_path, format="JPEG", quality=90, optimize=True)
+                b64 = base64.b64encode(tmp_path.read_bytes()).decode("ascii")
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        return f"data:image/jpeg;base64,{b64}"
+    except Exception:
+        return ""
+
+
+def _build_thumbnail_html(img_uri: str, copy_data: dict, theme: dict, idx: int) -> str:
+    line1 = _html.escape(copy_data["line1"])
+    line2 = _html.escape(copy_data["line2"])
+    sub_hook = _html.escape(copy_data["sub_hook"])
+    badge_text = _html.escape(theme["badge_text"])
+    stat_pill = _html.escape(copy_data["stat_pill"])
+
+    fs1 = _headline_font_px(copy_data["line1"], 108, 66)
+    fs2 = _headline_font_px(copy_data["line2"], 126, 72)
+
+    stat_html = ""
+    if stat_pill:
+        side = "right: 46px;" if idx % 2 == 0 else "left: 46px;"
+        srot = 7 if idx % 2 == 0 else -7
+        stat_html = (
+            f'<div class="stat-pill" style="{side} transform: rotate({srot}deg); '
+            f'background:{theme["stat_bg"]}; color:{theme["stat_fg"]};">{stat_pill}</div>'
+        )
+
+    arrow_svg = (
+        '<svg class="arrow" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">'
+        f'<path d="M22 24 C108 18, 146 68, 134 148" stroke="{theme["arrow"]}" stroke-width="18" '
+        'stroke-linecap="round" filter="url(#ds)"/>'
+        f'<path d="M98 118 L134 156 L162 110" stroke="{theme["arrow"]}" stroke-width="18" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        '<defs><filter id="ds" x="-20%" y="-20%" width="140%" height="140%">'
+        '<feDropShadow dx="0" dy="8" stdDeviation="6" flood-color="#000" flood-opacity="0.5"/>'
+        '</filter></defs></svg>'
+    )
+
+    bg_img_html = f'<img class="bg-blur" src="{img_uri}" alt="" />' if img_uri else ""
+    hero_img_html = (
+        f'<img id="heroImg" class="hero-img" src="{img_uri}" alt="" />'
+        if img_uri
+        else '<div class="hero-fallback"></div>'
+    )
+
+    return f"""<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: 1080px; height: 1920px; overflow: hidden;
+    background: {theme["bg2"]};
+    font-family: "Arial Black", "Impact", "Segoe UI", system-ui, sans-serif;
+  }}
+  .poster {{
+    position: relative; width: 1080px; height: 1920px; overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 48%, {theme["glow"]}66 0%, transparent 48%),
+      linear-gradient(155deg, {theme["bg1"]} 0%, {theme["bg2"]} 100%);
+  }}
+  .bg-blur {{
+    position: absolute; inset: -40px; width: 1160px; height: 2000px;
+    object-fit: cover; opacity: 0.24; filter: blur(18px) saturate(1.5);
+  }}
+  .rays {{
+    position: absolute; left: -360px; top: 80px; width: 1800px; height: 1800px;
+    background: repeating-conic-gradient(
+      from 0deg,
+      {theme["ray"]} 0deg 10deg,
+      transparent 10deg 24deg
+    );
+    opacity: 0.95;
+  }}
+  .top-scrim {{
+    position: absolute; left: 0; right: 0; top: 0; height: 540px;
+    background: linear-gradient(180deg, rgba(6,10,24,0.82) 0%, rgba(6,10,24,0.42) 66%, transparent 100%);
+  }}
+  .bot-scrim {{
+    position: absolute; left: 0; right: 0; bottom: 0; height: 420px;
+    background: linear-gradient(0deg, rgba(6,10,24,0.86) 0%, rgba(6,10,24,0.45) 60%, transparent 100%);
+  }}
+  .frame-border-outer {{
+    position: absolute; inset: 18px; border-radius: 56px;
+    border: 10px solid {theme["frame_border"]};
+    box-shadow: 0 0 42px {theme["frame_border"]}88, inset 0 0 36px {theme["glow"]}55;
+    pointer-events: none; z-index: 9;
+  }}
+  .hero-wrap {{
+    position: absolute; left: 78px; top: 500px; width: 924px; height: 990px;
+    border-radius: 48px; overflow: hidden; z-index: 3;
+    border: 14px solid #ffffff;
+    box-shadow:
+      0 0 0 10px {theme["frame_border"]},
+      0 32px 72px rgba(0,0,0,0.62),
+      0 0 80px {theme["glow"]}aa;
+    transform: rotate({theme["card_rot"]}deg);
+    background: #0f172a;
+  }}
+  .hero-img {{
+    width: 100%; height: 100%; object-fit: cover;
+    transform: scale(1.06);
+    filter: contrast(1.06) saturate(1.18) brightness(0.98);
+  }}
+  .hero-fallback {{
+    width: 100%; height: 100%;
+    background: linear-gradient(135deg, {theme["glow"]}, {theme["bg1"]});
+  }}
+  .hero-ring {{
+    position: absolute; right: -55px; bottom: -55px; width: 250px; height: 250px;
+    border-radius: 50%; border: 14px solid {theme["frame_border"]}99;
+    pointer-events: none;
+  }}
+  .top-band {{
+    position: absolute; top: 68px; left: 42px; right: 42px; z-index: 6;
+    display: flex; flex-direction: column; align-items: center; text-align: center;
+  }}
+  .badge {{
+    display: inline-block;
+    background: {theme["badge_bg"]}; color: {theme["badge_fg"]};
+    font-size: 46px; font-weight: 900; letter-spacing: 0.04em;
+    padding: 14px 44px; border-radius: 26px;
+    border: 7px solid #ffffff;
+    box-shadow: 0 12px 0 {theme["stroke"]}, 0 20px 36px rgba(0,0,0,0.45);
+    transform: rotate({theme["tilt"]}deg);
+    margin-bottom: 24px;
+  }}
+  .headline {{
+    font-weight: 900; line-height: 0.96; text-transform: uppercase;
+    letter-spacing: -0.02em; width: 100%;
+    -webkit-text-stroke: 16px {theme["stroke"]};
+    paint-order: stroke fill;
+    text-shadow: 0 12px 0 {theme["shadow"]}, 0 20px 28px rgba(0,0,0,0.55);
+  }}
+  .hl1 {{ display: block; color: {theme["line1"]}; font-size: {fs1}px; margin-bottom: 8px; }}
+  .hl2 {{ display: block; color: {theme["line2"]}; font-size: {fs2}px; }}
+  .stat-pill {{
+    position: absolute; top: 1365px; z-index: 8;
+    font-size: 54px; font-weight: 900; padding: 16px 36px; border-radius: 999px;
+    border: 8px solid #ffffff;
+    box-shadow: 0 10px 0 {theme["stroke"]}, 0 20px 42px rgba(0,0,0,0.55);
+  }}
+  .arrow {{
+    position: absolute; top: 418px; left: 56px; width: 170px; height: 170px; z-index: 7;
+    transform: rotate(-18deg);
+  }}
+  .spark {{
+    position: absolute; z-index: 7; font-size: 64px; font-weight: 900; color: {theme["line2"]};
+    text-shadow: 0 6px 0 {theme["stroke"]};
+  }}
+  .bot-band {{
+    position: absolute; left: 52px; right: 52px; bottom: 86px; z-index: 7;
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+  }}
+  .hook-pill {{
+    background: {theme["pill_bg"]}; color: {theme["pill_fg"]};
+    font-size: 38px; font-weight: 900; text-align: center;
+    padding: 20px 44px; border-radius: 999px; max-width: 960px;
+    border: 7px solid #ffffff;
+    box-shadow: 0 10px 0 {theme["stroke"]}, 0 18px 40px rgba(0,0,0,0.55);
+    line-height: 1.15;
+  }}
+  .cta-bar {{
+    color: #ffffff; font-size: 28px; font-weight: 900; letter-spacing: 0.14em;
+    text-transform: uppercase;
+    text-shadow: 0 4px 12px rgba(0,0,0,0.8);
+  }}
+</style>
+</head>
+<body>
+<div class="poster">
+  {bg_img_html}
+  <div class="rays"></div>
+  <div class="top-scrim"></div>
+  <div class="bot-scrim"></div>
+  <div class="hero-wrap">
+    {hero_img_html}
+    <div class="hero-ring"></div>
+  </div>
+  {arrow_svg}
+  <div class="spark" style="top:465px; right:52px; transform:rotate(14deg);">*</div>
+  <div class="top-band">
+    <div class="badge">{badge_text}</div>
+    <div class="headline">
+      <span class="hl1">{line1}</span>
+      <span class="hl2">{line2}</span>
+    </div>
+  </div>
+  {stat_html}
+  <div class="bot-band">
+    <div class="hook-pill">{sub_hook}</div>
+    <div class="cta-bar">TONTON SAMPAI HABIS</div>
+  </div>
+  <div class="frame-border-outer"></div>
+</div>
+<script>
+window.__thumbReady = false;
+var img = document.getElementById("heroImg");
+function markReady(){{ window.__thumbReady = true; }}
+if (!img || img.complete) {{ setTimeout(markReady, 40); }}
+else {{ img.onload = markReady; img.onerror = markReady; setTimeout(markReady, 1500); }}
+</script>
+</body>
+</html>"""
+
+
+def _hex_to_rgb(hx: str, default: tuple[int, int, int] = (20, 20, 40)) -> tuple[int, int, int]:
+    s = str(hx or "").strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        except Exception:
+            pass
+    return default
+
+
+def _load_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = [
+        "C:/Windows/Fonts/impact.ttf",
+        "C:/Windows/Fonts/ariblk.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    ]
+    try:
+        from .video import find_font
+        f = find_font(bold=True)
+        if f:
+            candidates.insert(0, str(f))
+    except Exception:
+        pass
+    for c in candidates:
+        if Path(c).exists():
+            try:
+                return ImageFont.truetype(c, size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _render_thumbnail_pillow(
+    raw_frame_path: Optional[Path],
+    out_path: Path,
+    copy_data: dict,
+    theme: dict,
+) -> Path:
+    W, H = 1080, 1920
+    c1 = _hex_to_rgb(theme["bg1"], (29, 78, 216))
+    c2 = _hex_to_rgb(theme["bg2"], (15, 23, 42))
+    glow = _hex_to_rgb(theme["glow"], (249, 115, 22))
+    border = _hex_to_rgb(theme["frame_border"], (56, 189, 248))
+
+    canvas = Image.new("RGB", (W, H), c2)
+    draw = ImageDraw.Draw(canvas)
+    for y in range(0, H, 4):
+        t = y / H
+        col = tuple(int(c1[i] * (1 - t) + c2[i] * t) for i in range(3))
+        draw.rectangle([0, y, W, y + 4], fill=col)
+
+    # Radial sunburst stripes
+    cx, cy = W // 2, int(H * 0.50)
+    overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    for k in range(0, 360, 24):
+        a0 = math.radians(k)
+        a1 = math.radians(k + 10)
+        r = 1280
+        pts = [(cx, cy), (cx + math.cos(a0) * r, cy + math.sin(a0) * r), (cx + math.cos(a1) * r, cy + math.sin(a1) * r)]
+        od.polygon(pts, fill=(*glow, 52))
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), overlay)
+
+    # Framed color-popped hero visual
+    card_box = (84, 510, 996, 1480)
+    cw, ch = card_box[2] - card_box[0], card_box[3] - card_box[1]
+    hero_card = Image.new("RGBA", (cw, ch), (*c1, 255))
+    if raw_frame_path and Path(raw_frame_path).exists():
+        try:
+            with Image.open(raw_frame_path) as im:
+                im = im.convert("RGB")
+                im = ImageEnhance.Color(im).enhance(1.30)
+                im = ImageEnhance.Contrast(im).enhance(1.16)
+                scale = max(cw / im.width, ch / im.height)
+                im = im.resize((int(im.width * scale), int(im.height * scale)), Image.Resampling.LANCZOS)
+                ox = (im.width - cw) // 2
+                oy = (im.height - ch) // 2
+                hero_card = im.crop((ox, oy, ox + cw, oy + ch)).convert("RGBA")
+        except Exception:
+            pass
+
+    mask = Image.new("L", (cw, ch), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, cw, ch], radius=46, fill=255)
+    cd = ImageDraw.Draw(canvas)
+    cd.rounded_rectangle([card_box[0] - 18, card_box[1] - 18, card_box[2] + 18, card_box[3] + 18], radius=58, fill=(*border, 255))
+    cd.rounded_rectangle([card_box[0] - 10, card_box[1] - 10, card_box[2] + 10, card_box[3] + 10], radius=52, fill=(255, 255, 255, 255))
+    canvas.paste(hero_card, (card_box[0], card_box[1]), mask)
+
+    # Outer vibrant border
+    cd.rounded_rectangle([18, 18, W - 18, H - 18], radius=52, outline=(*border, 255), width=12)
+
+    # Top badge pill
+    badge_bg = _hex_to_rgb(theme["badge_bg"], (239, 68, 68))
+    badge_fg = _hex_to_rgb(theme["badge_fg"], (255, 255, 255))
+    f_badge = _load_bold_font(48)
+    bt = theme["badge_text"]
+    bb = cd.textbbox((0, 0), bt, font=f_badge)
+    bw, bh = bb[2] - bb[0] + 76, bb[3] - bb[1] + 38
+    bx0 = (W - bw) // 2
+    by0 = 76
+    cd.rounded_rectangle([bx0, by0 + 10, bx0 + bw, by0 + bh + 10], radius=24, fill=(10, 12, 24, 220))
+    cd.rounded_rectangle([bx0, by0, bx0 + bw, by0 + bh], radius=24, fill=(*badge_bg, 255), outline=(255, 255, 255, 255), width=7)
+    cd.text((W // 2, by0 + bh // 2), bt, font=f_badge, fill=(*badge_fg, 255), anchor="mm")
+
+    # Giant 2-line headline with thick stroke
+    stroke_col = _hex_to_rgb(theme["stroke"], (10, 14, 28))
+    f1 = _load_bold_font(_headline_font_px(copy_data["line1"], 104, 62))
+    f2 = _load_bold_font(_headline_font_px(copy_data["line2"], 122, 68))
+    cd.text((W // 2, 256), copy_data["line1"], font=f1, fill=(*_hex_to_rgb(theme["line1"], (255, 255, 255)), 255), anchor="mm", stroke_width=10, stroke_fill=(*stroke_col, 255))
+    cd.text((W // 2, 386), copy_data["line2"], font=f2, fill=(*_hex_to_rgb(theme["line2"], (253, 224, 71)), 255), anchor="mm", stroke_width=12, stroke_fill=(*stroke_col, 255))
+
+    # Optional stat pill
+    if copy_data["stat_pill"]:
+        sbg = _hex_to_rgb(theme["stat_bg"], (239, 68, 68))
+        sfg = _hex_to_rgb(theme["stat_fg"], (255, 255, 255))
+        fs = _load_bold_font(54)
+        st = copy_data["stat_pill"]
+        sb = cd.textbbox((0, 0), st, font=fs)
+        sw, sh = sb[2] - sb[0] + 64, sb[3] - sb[1] + 32
+        sx0 = W - sw - 54
+        sy0 = 1368
+        cd.rounded_rectangle([sx0, sy0, sx0 + sw, sy0 + sh], radius=sh // 2, fill=(*sbg, 255), outline=(255, 255, 255, 255), width=7)
+        cd.text((sx0 + sw // 2, sy0 + sh // 2), st, font=fs, fill=(*sfg, 255), anchor="mm")
+
+    # Bottom teaser pill
+    pbg = _hex_to_rgb(theme["pill_bg"], (250, 204, 21))
+    pfg = _hex_to_rgb(theme["pill_fg"], (15, 23, 42))
+    fp = _load_bold_font(40)
+    sh_txt = copy_data["sub_hook"]
+    pb = cd.textbbox((0, 0), sh_txt, font=fp)
+    pw, ph = min(W - 88, pb[2] - pb[0] + 84), pb[3] - pb[1] + 42
+    px0 = (W - pw) // 2
+    py0 = 1645
+    cd.rounded_rectangle([px0, py0, px0 + pw, py0 + ph], radius=ph // 2, fill=(*pbg, 255), outline=(255, 255, 255, 255), width=7)
+    cd.text((W // 2, py0 + ph // 2), sh_txt, font=fp, fill=(*pfg, 255), anchor="mm")
+    cd.text((W // 2, 1790), "TONTON SAMPAI HABIS", font=_load_bold_font(30), fill=(255, 255, 255, 245), anchor="mm")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.convert("RGB").save(out_path, format="JPEG", quality=92, optimize=True)
+    return out_path
+
+
+def generate_viral_thumbnail(
+    raw_frame_path: Optional[Path],
+    out_path: Path,
+    title: str,
+    topic: str = "",
+    script_data: Optional[dict] = None,
+    stat_hint: str = "",
+    theme_idx: Optional[int] = None,
+    use_browser: bool = True,
+) -> Path:
+    """Hasilkan thumbnail 1080x1920 penuh warna gaya YouTube Shorts / TikTok."""
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    idx, theme = _pick_theme(topic, title, theme_idx=theme_idx)
+    copy_data = _build_thumb_copy(title, topic=topic, script_data=script_data, stat_hint=stat_hint)
+
+    node = shutil.which("node")
+    if use_browser and node and CAPTURE_SINGLE_SCRIPT.exists():
+        img_uri = _image_to_data_uri(Path(raw_frame_path)) if raw_frame_path else ""
+        html_src = _build_thumbnail_html(img_uri, copy_data, theme, idx)
+        with tempfile.TemporaryDirectory() as tmp:
+            html_file = Path(tmp) / "thumb.html"
+            html_file.write_text(html_src, encoding="utf-8")
+            try:
+                proc = subprocess.run(
+                    [
+                        node,
+                        str(CAPTURE_SINGLE_SCRIPT),
+                        "--html", str(html_file.resolve()),
+                        "--out", str(out_path.resolve()),
+                        "--width", "1080",
+                        "--height", "1920",
+                        "--quality", "92",
+                    ],
+                    cwd=str(ROOT / "remotion_engine"),
+                    capture_output=True,
+                    text=True,
+                    timeout=35,
+                )
+                if proc.returncode == 0 and out_path.exists() and out_path.stat().st_size > 15_000:
+                    return out_path
+            except Exception:
+                pass
+
+    return _render_thumbnail_pillow(Path(raw_frame_path) if raw_frame_path else None, out_path, copy_data, theme)

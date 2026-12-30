@@ -1091,6 +1091,218 @@ def test_telegram_video_size_cap():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_dynamic_unlimited_html_and_viral_thumbnails():
+    import shutil
+    from unittest.mock import patch
+    from PIL import Image
+    from app.html_studio import (
+        DYNAMIC_3D_KITS,
+        WB_ARCHETYPES,
+        _detect_diorama_world,
+        _sanitize_objects_3d,
+        _sanitize_svg_markup,
+        _split_script_into_scenes,
+        build_html_animation,
+        resolve_html_render_profile,
+    )
+    from app.subtitles import extract_word_timestamps
+    from app.thumbnail_studio import THUMBNAIL_THEMES, generate_viral_thumbnail
+
+    # 1. General topics use dynamic_3d (never default to Tanah L architecture)
+    assert _detect_diorama_world("Kenapa mata berkedip ribuan kali sehari tapi kita gak sadar?") == "dynamic_3d"
+    assert _detect_diorama_world("Tanah bentuk L untuk rumah, kosan, dan warung kopi") == "architecture"
+    assert _detect_diorama_world("Rekor dunia bus TransJakarta Jakarta") == "city_traffic"
+    assert _detect_diorama_world("Cara kerja baterai HP dan listrik") == "science_lab"
+    assert _detect_diorama_world("Kenapa Indonesia punya ribuan pulau") == "nature_world"
+
+    # 2. Dense phrase-level beats snapped to word_timings (>= 8 beats for 26s script)
+    script = (
+        "Tahukah kamu mata kita berkedip sampai 15.000 kali setiap hari? "
+        "Setiap kedipan menyapu air mata agar kornea tetap lembap dan jernih. "
+        "Kelopak mata bekerja seperti tameng cepat yang menahan debu dan bakteri. "
+        "Saat mata tertutup sepersekian detik, layar dunia tidak pernah gelap. "
+        "Itu karena otak kita mematikan sensor gelap seperti tombol jeda kamera. "
+        "Otak menyambung gambar sebelum dan sesudah kedipan supaya tetap mulus!"
+    )
+    words = extract_word_timestamps(None, script_text=script, total_seconds=26.0)
+    beats = _split_script_into_scenes(script, 26.0, word_timings=words)
+    assert len(beats) >= 8, f"Expected >=8 dense beats, got {len(beats)}"
+    assert abs((beats[-1]["start"] + beats[-1]["dur"]) - 26.0) < 0.05
+
+    # 3. Strict SVG sanitizer strips scripts/handlers/foreignObject
+    dirty_svg = (
+        '<svg viewBox="0 0 100 100" onclick="alert(1)"><script>evil()</script>'
+        '<foreignObject><div/></foreignObject>'
+        '<circle cx="50" cy="50" r="30" fill="#38bdf8" stroke="#1e293b"/>'
+        '<rect x="10" y="10" width="20" height="20" fill="#fde047"/>'
+        '<path d="M10 80 L90 80" stroke="#e4572e" stroke-width="6"/></svg>'
+    )
+    assert _sanitize_svg_markup(dirty_svg) == ""
+    clean_svg = (
+        '<svg viewBox="0 0 560 440">'
+        '<circle cx="280" cy="220" r="120" fill="#ffffff" stroke="#1e293b" stroke-width="8"/>'
+        '<circle cx="280" cy="220" r="55" fill="#38bdf8" stroke="#0284c7" stroke-width="6"/>'
+        '<circle cx="280" cy="220" r="24" fill="#0f172a"/></svg>'
+    )
+    san = _sanitize_svg_markup(clean_svg)
+    assert "<svg" in san and "viewBox=\"0 0 560 440\"" in san and "<script" not in san.lower()
+
+    # 4. 3D primitive sanitizer validates & clamps
+    valid_objs = _sanitize_objects_3d([
+        {"t": "sphere", "p": [0, 3, 0], "s": [2, 2, 2], "c": "#ffffff", "anim": "pulse"},
+        {"t": "box", "p": [99, 50, -99], "s": [1, 1, 1], "c": "#0284c7", "anim": "blink_top"},
+        {"t": "invalid_shape", "p": [0, 1, 0]},
+        {"t": "torus", "p": [0, 3, 0], "s": [3, 0.2, 3], "c": "#facc15", "anim": "spin_z"},
+    ])
+    assert len(valid_objs) == 3
+    assert valid_objs[1]["p"][0] == 7.5 and valid_objs[1]["p"][1] == 8.5
+
+    # 5. Enforce >= 30 FPS across ALL presets & ALL 4 HTML modes
+    for mode in ("html_diorama", "html_whiteboard", "html_stickman", "html_infografis"):
+        for preset in ("fast", "balanced", "ultra"):
+            prof = resolve_html_render_profile(mode, preset)
+            assert prof["cap_fps"] >= 30 and prof["out_fps"] >= 30, f"{mode}/{preset} below 30fps: {prof}"
+
+    # 6. Dynamic 3D HTML build for eye-blinking topic uses dynamic_3d + diverse kits
+    tmp_dir = ROOT / "data" / "output" / "_test_dyn_studio"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        draft = {
+            "title": "Kenapa Mata Berkedip 15.000x?",
+            "topic": "Kenapa mata berkedip ribuan kali sehari tapi kita gak sadar?",
+            "script_data": {"hook": "15.000x sehari!", "script": script},
+        }
+        with patch("app.html_studio.chat_completion", side_effect=RuntimeError("offline unit test")):
+            out_html, plan = build_html_animation(draft, words, 26.0, tmp_dir / "eye_3d.html", mode="html_diorama")
+        assert plan["world"] == "dynamic_3d"
+        assert len(plan["scenes"]) >= 8
+        kits = {s["subject_3d"] for s in plan["scenes"]}
+        assert len(kits) >= 4 and "eye_blink" in kits
+        assert all(k in DYNAMIC_3D_KITS for k in kits)
+        for i in range(1, len(plan["scenes"])):
+            assert plan["scenes"][i]["subject_3d"] != plan["scenes"][i - 1]["subject_3d"]
+            assert plan["scenes"][i]["camera"] != plan["scenes"][i - 1]["camera"]
+        html_src = out_html.read_text(encoding="utf-8")
+        assert '"world": "dynamic_3d"' in html_src and "thumb-clean" in html_src and "cuePop" in html_src
+        assert len(WB_ARCHETYPES) >= 20
+
+        # 7. Viral thumbnail Pillow path produces 6 distinct vibrant 1080x1920 JPEGs
+        raw_img = tmp_dir / "raw_hero.jpg"
+        Image.new("RGB", (720, 1280), (45, 130, 220)).save(raw_img)
+        for tidx in range(len(THUMBNAIL_THEMES)):
+            t_out = tmp_dir / f"thumb_{tidx}.jpg"
+            generate_viral_thumbnail(
+                raw_img, t_out, title="Kenapa Mata Berkedip 15.000x?",
+                script_data=draft["script_data"], theme_idx=tidx, use_browser=False,
+            )
+            assert t_out.exists() and t_out.stat().st_size > 10_000
+            with Image.open(t_out) as im:
+                assert im.size == (1080, 1920)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_html_template_pack_12_themes():
+    import json
+    import re
+    import shutil
+    from unittest.mock import patch
+    from app.agent_brain import STYLE_NAMES, MuseAgentOrchestrator, StudioToolbox
+    from app.html_studio import build_html_animation
+    from app.html_templates import TEMPLATES_DIR, TEMPLATE_PACK, TEMPLATE_STYLE_TO_MODE
+    from app.subtitles import extract_word_timestamps
+    from app.telegram_bot import STATE_FILE, STYLE_PRESETS, TelegramShortsAgent
+    from app.video import ANIMATION_STYLES
+
+    # 1. All 12 uploaded HTML template files exist
+    assert len(TEMPLATE_PACK) == 12
+    for mode, info in TEMPLATE_PACK.items():
+        p = TEMPLATES_DIR / info["file"]
+        assert p.exists() and p.stat().st_size > 10_000, f"Missing template {p}"
+
+    # 2. Styles 13..21 registered across ANIMATION_STYLES, STYLE_PRESETS, STYLE_NAMES
+    for sid in range(13, 22):
+        assert sid in TEMPLATE_STYLE_TO_MODE
+        assert sid in ANIMATION_STYLES
+        assert sid in STYLE_PRESETS
+        assert sid in STYLE_NAMES
+
+    # 3. Build standalone HTML for ALL 12 tpl_* modes on eye-blinking topic
+    script = (
+        "Tahukah kamu mata kita berkedip sampai 15.000 kali setiap hari? "
+        "Setiap kedipan menyapu air mata agar kornea tetap lembap dan jernih. "
+        "Kelopak mata bekerja seperti tameng cepat menahan debu dan bakteri. "
+        "Saat mata tertutup sepersekian detik, layar dunia tidak pernah gelap. "
+        "Otak kita mematikan sensor gelap seperti tombol jeda kamera!"
+    )
+    words = extract_word_timestamps(None, script_text=script, total_seconds=20.0)
+    draft = {
+        "title": "Kenapa Mata Berkedip 15.000x?",
+        "topic": "Kenapa mata berkedip ribuan kali sehari?",
+        "script_data": {"hook": "15.000x sehari!", "script": script},
+    }
+    tmp_dir = ROOT / "data" / "output" / "_test_tpl_pack"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        with patch("app.html_studio.chat_completion", side_effect=RuntimeError("offline unit test")):
+            for mode in TEMPLATE_PACK:
+                out_html, plan = build_html_animation(draft, words, 20.0, tmp_dir / f"{mode}.html", mode=mode)
+                assert out_html.exists() and out_html.stat().st_size > 15_000
+                src = out_html.read_text(encoding="utf-8")
+                assert "window.__animReady=true" in src and "thumb-clean" in src
+                assert "CIREBON" not in src and "PLASTIK" not in src and "undefined" not in src
+                m_cam = re.search(r"const CAM = (\[.*?\]);", src)
+                assert m_cam, f"CAM missing in {mode}"
+                cams = json.loads(m_cam.group(1))
+                assert len(cams) >= 8
+                for i in range(1, len(cams)):
+                    assert abs(cams[i]["z0"] - cams[i - 1]["z1"]) < 0.001, f"Non-continuous zoom in {mode}"
+
+        # 4. Telegram /html, /kartun../peta, callbacks style_13..21, main menu 4x2
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+        kb = tg.get_main_keyboard()
+        assert len(kb["inline_keyboard"]) == 4
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 8
+
+        tg.handle_message(12345, "/html")
+        for cmd in ("/kartun", "/chibi", "/maskot", "/robot", "/papercut", "/pixel", "/clay", "/komik", "/peta"):
+            tg.handle_message(12345, cmd)
+        for sid in range(13, 22):
+            tg.handle_callback(12345, f"style_{sid}")
+            assert tg.active_style == sid
+
+        # 5. Agent brain detects all 9 new themes
+        orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
+        expected = {
+            "buat video kartun 2d": 13,
+            "buat video chibi lucu": 14,
+            "buat video maskot hewan": 15,
+            "buat video robot": 16,
+            "buat video paper cutout": 17,
+            "buat video pixel art": 18,
+            "buat video clay plastisin": 19,
+            "buat video komik panel": 20,
+            "buat video peta perjalanan": 21,
+            "buat video anime": 2,
+            "buat video whiteboard": 7,
+            "buat video stickman": 8,
+            "buat video html diorama": 11,
+            "buat video infografis": 12,
+        }
+        for phrase, exp_sid in expected.items():
+            got = orch._detect_style_from_text(phrase)
+            assert got == exp_sid, f"'{phrase}' -> got {got}, expected {exp_sid}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1110,4 +1322,6 @@ if __name__ == "__main__":
     test_html_studio_and_clean_menus()
     test_3d_carousel_upgrade()
     test_telegram_video_size_cap()
+    test_dynamic_unlimited_html_and_viral_thumbnails()
+    test_html_template_pack_12_themes()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

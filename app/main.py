@@ -265,7 +265,7 @@ def cmd_auto(args):
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
-        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12)),
+        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)),
     )
 
     final_video = out_dir / "video-final.mp4"
@@ -317,8 +317,9 @@ def cmd_auto(args):
             scale=1.0,
             preset=preset,
         )
-    elif style in (7, 8, 11, 12):
+    elif style in (7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21):
         from .html_studio import assemble_html_studio_short
+        from .html_templates import TEMPLATE_STYLE_TO_MODE
         from .remotion_bridge import resolve_preset
         from .stickman_engine import assemble_stickman_short
         preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
@@ -327,6 +328,7 @@ def cmd_auto(args):
             8: "html_stickman",
             11: "html_diorama",
             12: "html_infografis",
+            **TEMPLATE_STYLE_TO_MODE,
         }
         mode = mode_map[style]
         print(f"\n[Langkah 4/5 & 5/5] Merakit & merekam HTML Studio ({mode}, preset={preset}, $0 API)...")

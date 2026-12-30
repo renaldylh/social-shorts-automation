@@ -54,6 +54,15 @@ STYLE_NAMES = {
     7: "HTML Whiteboard Mewah (Zoom In/Out & 12 Arketipe)",
     8: "HTML Stickman Dinamis (Zoom In/Out & Lip-Sync)",
     12: "HTML Motion Infografis Modern",
+    13: "HTML Kartun 2D",
+    14: "HTML Chibi Anime",
+    15: "HTML Maskot Hewan",
+    16: "HTML Robot Tech",
+    17: "HTML Paper Cutout",
+    18: "HTML Pixel Art",
+    19: "HTML Clay Plastisin",
+    20: "HTML Komik Panel",
+    21: "HTML Peta Perjalanan",
     9: "3D Blender AI (Kalau Boleh Tau & Jalanan, ZeroGPU)",
     1: "3D Diorama AI (Kalau Boleh Tau, ZeroGPU)",
     2: "Anime 2D AI (ZeroGPU SFW)",
@@ -334,7 +343,7 @@ class StudioToolbox:
             return {"status": "error", "error": "Parameter 'topic' wajib diisi."}
 
         raw_style = args.get("style")
-        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 12) if raw_style is not None else self.bot.active_style
+        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 21) if raw_style is not None else self.bot.active_style
         if chosen_style not in STYLE_NAMES:
             chosen_style = self.bot.active_style
 
@@ -633,7 +642,7 @@ class StudioToolbox:
         self._emit("⚙️ Memperbarui pengaturan studio...")
         changed: dict[str, Any] = {}
         if args.get("style") is not None:
-            sid = _parse_int(args.get("style"), self.bot.active_style, 1, 12)
+            sid = _parse_int(args.get("style"), self.bot.active_style, 1, 21)
             if sid in STYLE_NAMES:
                 self.bot.state["style"] = sid
                 changed["style"] = f"{sid} ({STYLE_NAMES[sid]})"
@@ -793,7 +802,7 @@ class StudioToolbox:
         niche = str(args.get("niche") or "").strip()
         count = _parse_int(args.get("count"), 1, 1, 2)
         raw_style = args.get("style")
-        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 12) if raw_style is not None else self.bot.active_style
+        chosen_style = _parse_int(raw_style, self.bot.active_style, 1, 21) if raw_style is not None else self.bot.active_style
         if chosen_style not in STYLE_NAMES:
             chosen_style = self.bot.active_style
 
@@ -915,6 +924,24 @@ class MuseAgentOrchestrator:
             return 8
         if any(k in low for k in ("whiteboard", "sketsa", "papan tulis")):
             return 7
+        if "chibi" in low:
+            return 14
+        if "kartun" in low:
+            return 13
+        if any(k in low for k in ("maskot", "hewan")):
+            return 15
+        if "robot" in low:
+            return 16
+        if any(k in low for k in ("paper cutout", "papercut", "potongan kertas")):
+            return 17
+        if any(k in low for k in ("pixel", "8-bit", "retro")):
+            return 18
+        if any(k in low for k in ("clay", "plastisin")):
+            return 19
+        if any(k in low for k in ("komik", "comic")):
+            return 20
+        if any(k in low for k in ("peta", "perjalanan", "rute")):
+            return 21
         if any(k in low for k in ("diorama ai", "kalau boleh tau", "kbt")):
             return 1
         if any(k in low for k in ("blender", "3d blender", "3d", "cutaway", "kilas60detik", "jalanan")):
@@ -1001,7 +1028,7 @@ class MuseAgentOrchestrator:
             return "find_trending_topics", {"category": "all", "limit": 5}, "Mencari topik viral & tren."
 
         if any(k in low for k in ("buatkan", "buat ", "bikin ", "bikinin", "render ")):
-            topic = re.sub(r"^(tolong\s+)?(buatkan|buat|bikin|bikinin|render)\s+(saya\s+)?(video\s+)?(html\s+)?(3d|diorama|stickman|whiteboard|infografis|blender|anime|2d|kilat|hd)?\s*(tentang|soal)?\s*", "", msg, flags=re.IGNORECASE).strip()
+            topic = re.sub(r"^(tolong\s+)?(buatkan|buat|bikin|bikinin|render)\s+(saya\s+)?(video\s+)?(html\s+)?(3d|diorama|stickman|whiteboard|infografis|kartun|chibi|maskot|robot|papercut|pixel|clay|plastisin|komik|peta|blender|anime|2d|kilat|hd)?\s*(tentang|soal)?\s*", "", msg, flags=re.IGNORECASE).strip()
             st = self._detect_style_from_text(low)
             preset = "fast" if any(k in low for k in ("kilat", "cepat", "fast")) else None
             return "create_video", {"topic": topic or msg, "style": st, "preset": preset}, "Merakit video Shorts."

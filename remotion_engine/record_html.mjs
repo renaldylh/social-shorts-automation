@@ -208,7 +208,8 @@ async function renderChunk({
   outFps,
   startFrame,
   endFrame,
-  coverFrame,
+  captureCleanCover,
+  coverTime,
   coverPath,
   renderMode,
   chunkMp4,
@@ -326,15 +327,28 @@ async function renderChunk({
         optimizeForSpeed: true,
       });
       const buf = Buffer.from(shot.data, "base64");
-      if (coverPath && f === coverFrame) {
-        fs.writeFileSync(coverPath, buf);
-      }
       await writePipe(ffmpeg.stdin, buf);
       if (onFrameDone) onFrameDone();
     }
 
     ffmpeg.stdin.end();
     await ffDone;
+
+    if (captureCleanCover && coverPath) {
+      await cdp.send("Runtime.evaluate", {
+        expression: `(() => {
+          document.body.classList.add('thumb-clean');
+          window.seek(${Number(coverTime || 0).toFixed(4)});
+          return true;
+        })()`,
+        returnByValue: true,
+      });
+      const cleanShot = await cdp.send("Page.captureScreenshot", {
+        format: "jpeg",
+        quality: 92,
+      });
+      fs.writeFileSync(coverPath, Buffer.from(cleanShot.data, "base64"));
+    }
   } finally {
     if (cdp) cdp.close();
     try {
@@ -374,7 +388,7 @@ async function main() {
   const coverPath = cli.cover ? path.resolve(String(cli.cover)) : "";
   const width = Math.max(320, Number(cli.width || 720));
   const height = Math.max(480, Number(cli.height || 1280));
-  const fps = Math.max(10, Number(cli.fps || 24));
+  const fps = Math.max(10, Number(cli.fps || 30));
   const outWidth = Math.max(320, Number(cli["out-width"] || width));
   const outHeight = Math.max(480, Number(cli["out-height"] || height));
   const outFps = Math.max(10, Number(cli["out-fps"] || fps));
@@ -394,7 +408,6 @@ async function main() {
   if (coverPath) fs.mkdirSync(path.dirname(coverPath), { recursive: true });
 
   const totalFrames = Math.max(fps, Math.round(duration * fps));
-  const coverFrame = Math.min(totalFrames - 1, Math.max(0, Math.round(coverTime * fps)));
   const reqWorkers = Math.max(1, Math.min(4, Number(cli.workers || 1)));
   const workers = totalFrames >= 60 ? reqWorkers : 1;
 
@@ -437,7 +450,8 @@ async function main() {
       outFps,
       startFrame: 0,
       endFrame: totalFrames,
-      coverFrame,
+      captureCleanCover: Boolean(coverPath),
+      coverTime,
       coverPath,
       renderMode,
       chunkMp4: outMp4,
@@ -467,7 +481,8 @@ async function main() {
             outFps,
             startFrame,
             endFrame,
-            coverFrame,
+            captureCleanCover: w === 0 && Boolean(coverPath),
+            coverTime,
             coverPath,
             renderMode,
             chunkMp4,

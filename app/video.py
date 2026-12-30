@@ -273,6 +273,42 @@ ANIMATION_STYLES = {
         "name": "HTML Motion Infografis Modern (Kartu Kaca & Grafik)",
         "description": "Infografis HTML5-to-MP4 modern dengan kartu glassmorphism, bar chart, radial gauge, timeline bernomor, dan kamera zoom in/out.",
     },
+    13: {
+        "name": "HTML Kartun 2D (Paket Template)",
+        "description": "Template animasi kartun 2D ekspresif dengan langit dinamis, zoom sorotan, dan subtitle karaoke kata-per-kata.",
+    },
+    14: {
+        "name": "HTML Chibi Anime (Paket Template)",
+        "description": "Template karakter chibi pastel cerah dengan efek bintang/hati dan kamera zoom sorotan.",
+    },
+    15: {
+        "name": "HTML Maskot Hewan (Paket Template)",
+        "description": "Template maskot kucing oranye lucu melompat & berkedip di taman cerah dengan zoom sorotan.",
+    },
+    16: {
+        "name": "HTML Robot Tech (Paket Template)",
+        "description": "Template robot futuristik & jaringan cyber biru neon dengan zoom sorotan teknologi.",
+    },
+    17: {
+        "name": "HTML Paper Cutout (Paket Template)",
+        "description": "Template lapisan kertas berlapis bayangan hangat (paper craft) dengan paralaks halus.",
+    },
+    18: {
+        "name": "HTML Pixel Art (Paket Template)",
+        "description": "Template game retro 8-bit piksel penuh warna dengan awan bergerak & sorotan kotak.",
+    },
+    19: {
+        "name": "HTML Clay Plastisin (Paket Template)",
+        "description": "Template gaya plastisin empuk menggemaskan dengan animasi kenyal & sorotan blob.",
+    },
+    20: {
+        "name": "HTML Komik Panel (Paket Template)",
+        "description": "Template panel komik halftone pop-art dengan efek suara dinamis & burst zoom.",
+    },
+    21: {
+        "name": "HTML Peta Perjalanan (Paket Template)",
+        "description": "Template peta rute perjalanan animasi dengan kendaraan bergerak & pin 5 tahap dinamis.",
+    },
 }
 
 
