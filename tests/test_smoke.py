@@ -1447,12 +1447,42 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         render_tail = sample_2d.split("function render(t){", 1)[1].split("function seek(", 1)[0]
         assert "drawHighlight(" not in render_tail and "drawCueTag(" not in render_tail
 
-        # 2c. Pastikan gaya Cerita 3D NALA (22) & Animasi Dinamis Mix (23) terdaftar lengkap
+        # 2c. Pastikan gaya Cerita 3D NALA (22), Animasi Dinamis Mix (23), & 9 gaya baru (24..32) terdaftar lengkap
+        from app.ai_scene_coder import STYLE_ART_DIRECTIONS
         from app.html_studio import resolve_html_render_profile
         from app.telegram_bot import STYLE_PRESETS
         assert 22 in STYLE_PRESETS and 23 in STYLE_PRESETS
         assert resolve_html_render_profile("html_nala_3d", "balanced")["render_mode"] == "3d"
         assert resolve_html_render_profile("html_dinamis", "balanced")["render_mode"] == "2d"
+        new_modes = (
+            (24, "html_rube"),
+            (25, "html_morph"),
+            (26, "html_fpv"),
+            (27, "html_popup"),
+            (28, "html_origami"),
+            (29, "html_dapur"),
+            (30, "html_siklus"),
+            (31, "html_platformer"),
+            (32, "html_tutorial"),
+        )
+        for sid, mname in new_modes:
+            assert sid in STYLE_PRESETS, f"Style {sid} missing from STYLE_PRESETS"
+            assert mname in STYLE_ART_DIRECTIONS, f"Mode {mname} missing from STYLE_ART_DIRECTIONS"
+            assert resolve_html_render_profile(mname, "balanced")["render_mode"] == "2d"
+        sample_pack = build_bespoke_2d_html("html_popup", plan, "window.drawCustomScene = function(){};")
+        for needle in (
+            "popupBook: function(",
+            "phoneUI: function(",
+            "rubeStage: function(",
+            "platformerStage: function(",
+            "origamiShape: function(",
+            "morphShape: function(",
+            "fpvStage: function(",
+            "kitchenStage: function(",
+            "weatherStage: function(",
+            "stepCard: function(",
+        ):
+            assert needle in sample_pack, f"Missing H2 helper: {needle}"
 
         tpl_html = tmp_dir / "tpl_check.html"
         build_html_animation(draft, words, 12.0, tpl_html, mode="tpl_clay", require_ai=False)

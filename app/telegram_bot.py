@@ -133,6 +133,15 @@ STYLE_PRESETS = {
     21: ("HTML Peta Perjalanan", "Peta rute perjalanan animasi dengan kendaraan & pin 5 tahap dinamis"),
     22: ("Cerita 3D NALA", "Cerita 3D hangat ala Pixar dengan karakter ekspresif, ruangan cozy, & kamera sinematik"),
     23: ("Animasi Dinamis Mix", "Animasi 2D multi-gaya super hidup per beat, partikel, paralaks, & maskot NALA"),
+    24: ("Rube Goldberg", "Reaksi berantai bola, domino, tuas, katrol, balon, dan bendera yang saling memicu"),
+    25: ("Morphing Luwes", "Satu bentuk pusat berubah mulus jadi matahari, roda gigi, koin, grafik, & rumah"),
+    26: ("Terbang FPV Drone", "Kamera drone perspektif menyusuri jalan, sungai, sawah, & desa yang terus bergerak"),
+    27: ("Buku Pop-Up", "Halaman buku membalik 3D dan dunia kertas memantul keluar di tiap tahap cerita"),
+    28: ("Origami Hidup", "Kertas dua-nada melipat sendiri menjadi perahu, burung, pesawat, & rumah"),
+    29: ("Dapur & UMKM", "Dapur animasi hidup dengan api menyala, bahan melompat, dan uap mengepul"),
+    30: ("Siklus Alam", "Infografis alam bergerak: penguapan, awan, hujan, sungai mengalir, & pelangi"),
+    31: ("Game Platformer", "NALA berlari & melompat di platform paralaks mengumpulkan koin & bintang"),
+    32: ("Tutorial Interaktif", "Mockup layar HP, tombol ditekan, efek ketik, dan kartu langkah demi langkah"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -798,6 +807,8 @@ class TelegramShortsAgent:
             "/htmldiorama", "/infografis", "/stickman", "/whiteboard",
             "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
             "/pixel", "/clay", "/komik", "/peta", "/cerita3d", "/dinamis",
+            "/rube", "/morph", "/fpv", "/popup", "/origami", "/dapur",
+            "/siklus", "/game", "/tutorial",
             "/3d", "/diorama", "/anime",
         ):
             style_map = {
@@ -816,6 +827,15 @@ class TelegramShortsAgent:
                 "/peta": 21,
                 "/cerita3d": 22,
                 "/dinamis": 23,
+                "/rube": 24,
+                "/morph": 25,
+                "/fpv": 26,
+                "/popup": 27,
+                "/origami": 28,
+                "/dapur": 29,
+                "/siklus": 30,
+                "/game": 31,
+                "/tutorial": 32,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -967,7 +987,7 @@ class TelegramShortsAgent:
             message_id=message_id,
         )
 
-    def show_html_studio_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+    def show_html_studio_menu(self, chat_id, message_id: Optional[int] = None, page: int = 1) -> None:
         cur = self.active_style
 
         def _sbtn(sid: int) -> dict:
@@ -975,31 +995,48 @@ class TelegramShortsAgent:
             prefix = "[Aktif] " if sid == cur else ""
             return {"text": f"{prefix}{label}", "callback_data": f"style_{sid}"}
 
-        rows = [
-            [_sbtn(11), _sbtn(7)],
-            [_sbtn(22), _sbtn(23)],
-            [_sbtn(8), _sbtn(12)],
-            [_sbtn(13), _sbtn(14)],
-            [_sbtn(15), _sbtn(16)],
-            [_sbtn(17), _sbtn(18)],
-            [_sbtn(19), _sbtn(20)],
-            [_sbtn(21), {"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
-            self._back_row(),
-        ]
         cur_label, cur_desc = STYLE_PRESETS[cur]
-        self._show_menu(
-            chat_id,
-            "<b>Studio Animasi HTML (15 Tema, Min 30 FPS)</b>\n\n"
-            f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
-            "Semua animasi dibuat jadi 1 file HTML mandiri dengan kamera zoom in/out, "
-            "label atas, subtitle karaoke bawah, dan thumbnail warna-warni gaya Shorts/TikTok.\n\n"
-            "<b>Perintah langsung:</b>\n"
-            "<code>/htmldiorama</code>, <code>/cerita3d</code>, <code>/dinamis</code>, <code>/whiteboard</code>\n"
-            "<code>/stickman</code>, <code>/infografis</code>, <code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>\n"
-            "<code>/robot</code>, <code>/papercut</code>, <code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>",
-            reply_markup={"inline_keyboard": rows},
-            message_id=message_id,
-        )
+        if page == 2:
+            rows = [
+                [_sbtn(24), _sbtn(25)],
+                [_sbtn(26), _sbtn(27)],
+                [_sbtn(28), _sbtn(29)],
+                [_sbtn(30), _sbtn(31)],
+                [_sbtn(32), {"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
+                [{"text": "<- Kembali ke Hal. 1", "callback_data": "menu_html"}],
+                self._back_row(),
+            ]
+            body = (
+                "<b>Studio Animasi HTML — Hal. 2/2 (Dinamis 2 &amp; Tutorial)</b>\n\n"
+                f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
+                "9 gaya gerak baru yang luwes &amp; interaktif (bukan slide kaku):\n"
+                "<code>/rube</code>, <code>/morph</code>, <code>/fpv</code>, <code>/popup</code>, <code>/origami</code>\n"
+                "<code>/dapur</code>, <code>/siklus</code>, <code>/game</code>, <code>/tutorial</code>"
+            )
+        else:
+            rows = [
+                [_sbtn(11), _sbtn(7)],
+                [_sbtn(22), _sbtn(23)],
+                [_sbtn(8), _sbtn(12)],
+                [_sbtn(13), _sbtn(14)],
+                [_sbtn(15), _sbtn(16)],
+                [_sbtn(17), _sbtn(18)],
+                [_sbtn(19), _sbtn(20)],
+                [_sbtn(21), {"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
+                [{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
+                self._back_row(),
+            ]
+            body = (
+                "<b>Studio Animasi HTML — Hal. 1/2 (24 Tema, Min 30 FPS)</b>\n\n"
+                f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
+                "Semua animasi dibuat jadi 1 file HTML mandiri dengan kamera lebar anti over-zoom, "
+                "30–40 scene padat, subtitle karaoke bawah, dan thumbnail warna-warni Shorts/TikTok.\n\n"
+                "<b>Perintah langsung:</b>\n"
+                "<code>/htmldiorama</code>, <code>/cerita3d</code>, <code>/dinamis</code>, <code>/whiteboard</code>\n"
+                "<code>/stickman</code>, <code>/infografis</code>, <code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>\n"
+                "<code>/robot</code>, <code>/papercut</code>, <code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>"
+            )
+        self._show_menu(chat_id, body, reply_markup={"inline_keyboard": rows}, message_id=message_id)
 
     def show_property_business_topics(self, chat_id, message_id: Optional[int] = None) -> None:
         import random
@@ -1278,7 +1315,9 @@ class TelegramShortsAgent:
         if action == "main_menu":
             self.send_dashboard(chat_id, message_id=message_id)
         elif action == "menu_html":
-            self.show_html_studio_menu(chat_id, message_id=message_id)
+            self.show_html_studio_menu(chat_id, message_id=message_id, page=1)
+        elif action == "menu_html_2":
+            self.show_html_studio_menu(chat_id, message_id=message_id, page=2)
         elif action == "menu_create":
             self.show_create_menu(chat_id, message_id=message_id)
         elif action == "menu_more":
@@ -1347,7 +1386,7 @@ class TelegramShortsAgent:
             if sid in STYLE_PRESETS:
                 self.state["style"] = sid
                 self._save_state()
-                self.show_html_studio_menu(chat_id, message_id=message_id)
+                self.show_html_studio_menu(chat_id, message_id=message_id, page=2 if sid >= 24 else 1)
         elif action.startswith("preset_"):
             self.state["preset"] = action.split("_", 1)[1]
             self._save_state()

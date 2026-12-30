@@ -170,6 +170,106 @@ STYLE_ART_DIRECTIONS: dict[str, dict] = {
             "atau dipandu maskot lucu `H2.nalaMascot2D(360, 620, 1.0, t)` dengan confetti meriah!"
         ),
     },
+    "html_rube": {
+        "name": "Reaksi Berantai Rube Goldberg",
+        "focus": "burst",
+        "bg": "#243054",
+        "direction": (
+            "Gaya papan kayu mekanik Rube Goldberg (#2b3a67 -> #182238 dengan papan krem #f4e3c2 bingkai #b98a52): "
+            "WAJIB panggil `H2.rubeStage((si + p) / Math.max(1, DATA.scenes.length), t)` agar bola menggelinding, domino "
+            "jatuh berurutan, tuas miring, katrol koin naik, balon membesar, dan bendera terangkat! Tambahkan partikel "
+            "`H2.particles2D('sparks', t, 18)` serta label/ikon tahap topik di sekitar papan agar setiap proses topik "
+            "terhubung hidup tanpa jeda kaku."
+        ),
+    },
+    "html_morph": {
+        "name": "Morphing Transformasi",
+        "focus": "burst",
+        "bg": "#dff6ff",
+        "direction": (
+            "Gaya transformasi bentuk mulus penuh warna cerah (`H2.skyGround('meadow'|'city'|'paper', t)` atau gradasi pastel): "
+            "WAJIB panggil `H2.morphShape((si * 0.8 + p) % 5, 360, 560, 1.08, t)` untuk mengubah pusat visual secara luwes "
+            "(matahari -> roda gigi -> koin -> grafik batang -> rumah) dengan halo orbit & partikel "
+            "`H2.particles2D('stars'|'confetti', t, 20)` plus karakter `H2.person2D` / `H2.coinStack2D` pendukung topik."
+        ),
+    },
+    "html_fpv": {
+        "name": "Terbang FPV Drone",
+        "focus": "dashed",
+        "bg": "#8fd8ff",
+        "direction": (
+            "Gaya penerbangan drone FPV menyusuri lanskap perspektif 2.5D: WAJIB panggil "
+            "`H2.fpvStage(t, ['road','river','village'][si % 3])` yang menggambar jalan/sungai perspektif bergerak maju, "
+            "garis putus-putus cepat, bukit paralaks, pohon & rumah melintas di sisi kiri-kanan! Tambahkan "
+            "`H2.shop2D`, `H2.car2D`, `H2.mountain2D`, atau penanda lokasi topik melayang mengikuti alur drone."
+        ),
+    },
+    "html_popup": {
+        "name": "Buku Pop-Up",
+        "focus": "soft",
+        "bg": "#3b2a5e",
+        "direction": (
+            "Gaya buku cerita pop-up 3D kertas hangat di atas meja malam ungu-emas (#3b2a5e -> #191233) dengan kilau "
+            "`H2.particles2D('stars', t, 22)`: WAJIB panggil `H2.popupBook(360, 790, H2.seg(p, 0, 0.40), t)` lalu "
+            "munculkan diorama kertas topik menggunakan skala pegas `H2.outBack(H2.seg(p, 0.18, 0.58))` (`house`, `tree`, "
+            "`H2.mountain2D`, `H2.shop2D`, `H2.flagID`, `H2.nalaMascot2D`, `H2.fruit2D`) yang memantul keluar dari lipatan buku!"
+        ),
+    },
+    "html_origami": {
+        "name": "Origami Hidup",
+        "focus": "soft",
+        "bg": "#fef6e7",
+        "direction": (
+            "Gaya kertas lipat origami dua-nada estetik di latar hangat `H2.skyGround('paper', t)`: WAJIB panggil "
+            "`H2.origamiShape(['boat','bird','plane','house'][si % 4], 360, 560, 1.25, H2.seg(p, 0, 0.55), col)` "
+            "sehingga kertas benar-benar melipat sendiri menjadi perahu/burung/pesawat/rumah lengkap lipatan bayangan dan "
+            "gerakan melayang/mengepak lembut, ditemani partikel `H2.particles2D('confetti'|'stars', t, 16)`."
+        ),
+    },
+    "html_dapur": {
+        "name": "Dapur & UMKM",
+        "focus": "burst",
+        "bg": "#fff3df",
+        "direction": (
+            "Gaya dapur kuliner & UMKM cerah hangat (`H2.skyGround('room', t)`): WAJIB panggil "
+            "`H2.kitchenStage(360, 660, 1.05, t)` (kompor menyala, api berkedip, panci/wajan, bahan melompat, uap "
+            "membumbung lembut!) dan padukan dengan `H2.shop2D`, `H2.coinStack2D`, `H2.person2D`, atau `H2.fruit2D` "
+            "agar cerita kuliner/bisnis UMKM terasa sangat hidup dan menggugah selera."
+        ),
+    },
+    "html_siklus": {
+        "name": "Siklus Alam",
+        "focus": "soft",
+        "bg": "#7dd3fc",
+        "direction": (
+            "Gaya infografis alam bergerak hidup (penguapan -> awan -> hujan -> sungai -> pelangi): WAJIB panggil "
+            "`H2.weatherStage(t, si % 5)` lengkap matahari bersinar, gelombang uap naik, awan melintas, tetes hujan, "
+            "aliran sungai berkilau, dan pelangi cerah, dipadukan dengan `H2.mountain2D`, `tree`, `H2.particles2D('bubbles', t, 16)`, "
+            "dan ikon proses topik."
+        ),
+    },
+    "html_platformer": {
+        "name": "Game Platformer NALA",
+        "focus": "burst",
+        "bg": "#8ee3ff",
+        "direction": (
+            "Gaya game platformer 2D penuh aksi: WAJIB panggil `H2.platformerStage(t, 120 + si * 15 + Math.floor(p * 15))` "
+            "yang otomatis menggambar langit paralaks, bukit bergerak, pijakan rumput melayang, koin/bintang berputar, "
+            "maskot `H2.nalaMascot2D` melompat lincah, bendera finish berkibar, dan HUD hati + skor!"
+        ),
+    },
+    "html_tutorial": {
+        "name": "Tutorial Interaktif",
+        "focus": "soft",
+        "bg": "#e8f6ff",
+        "direction": (
+            "Gaya tutorial modern bersih langkah demi langkah terinspirasi 'tutorial-animasi.zip': gunakan latar cerah "
+            "`H2.skyGround('paper'|'meadow', t)`, WAJIB tampilkan `H2.phoneUI(360, 610, title, items, si % items.length, p, t)` "
+            "atau `H2.stepCard(360, 440, si + 1, stepTitle, stepSub, p, accent)` dengan efek tombol ditekan, efek ketik, "
+            "animasi centang `pop`, serta pemandu `H2.nalaMascot2D` mini atau `H2.person2D` agar penjelasan teknis/layanan "
+            "mudah diikuti dan tidak kaku!"
+        ),
+    },
 }
 
 
@@ -2076,6 +2176,309 @@ const H2 = {
         ctx.restore();
       }
     }
+  },
+  seg: function(x, a, b){ return clamp((x - a) / Math.max(0.001, b - a), 0, 1); },
+  outBack: function(x){ const t = clamp(x, 0, 1), c = 1.70158; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); },
+  poly: function(pts, fill, stroke, lw){
+    if (!pts || !pts.length) return;
+    ctx.beginPath(); pts.forEach((pt, idx) => idx ? ctx.lineTo(pt[0], pt[1]) : ctx.moveTo(pt[0], pt[1])); ctx.closePath();
+    if (fill){ ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke){ ctx.strokeStyle = stroke; ctx.lineWidth = lw || 4; ctx.lineJoin = 'round'; ctx.stroke(); }
+  },
+  rubeStage: function(ph, t){
+    const p = clamp(ph || 0, 0, 1), tt = t || 0;
+    ctx.fillStyle = grad(0, H, '#2b3a67', '#182238'); ctx.fillRect(-100, -100, W + 200, H + 200);
+    for (let k = 0; k < 20; k++){
+      const sx = ((Math.sin(k * 91.7) * 43758.54) % 1 + 1) % 1;
+      const sy = ((Math.sin(k * 47.3) * 19341.21) % 1 + 1) % 1;
+      circ(sx * W, 190 + sy * 760, 2.5 + Math.sin(tt * 3 + k) * 1.2, 'rgba(255,255,255,0.42)');
+    }
+    rr(46, 220, 628, 720, 28, '#f4e3c2', '#b98a52', 10);
+    // 1. Ramp + rolling ball
+    line(96, 330, 326, 424, '#8a5a33', 20); line(96, 304, 96, 360, '#8a5a33', 14);
+    const bp = H2.seg(p, 0, 0.24), bx = lerp(118, 322, bp), by = lerp(298, 392, bp) - Math.abs(Math.sin(bp * 8)) * 7;
+    circ(bx, by, 30, '#ff5d5d', '#991b1b', 4);
+    ctx.save(); ctx.translate(bx, by); ctx.rotate(bp * 12); line(-22, 0, 22, 0, '#fff', 6); line(0, -22, 0, 22, '#fff', 6); ctx.restore();
+    // 2. Falling dominoes
+    const dCols = ['#ff8a3d', '#ffd93d', '#37c978', '#38bdf8', '#a78bfa', '#f472b6'];
+    for (let k = 0; k < 6; k++){
+      const dx = 368 + k * 42, fall = H2.seg(p, 0.20 + k * 0.036, 0.30 + k * 0.036) * 1.22;
+      ctx.save(); ctx.translate(dx, 520); ctx.rotate(fall);
+      rr(-12, -96, 24, 96, 7, dCols[k % dCols.length], '#1e293b', 3);
+      circ(0, -72, 4, '#fff'); circ(0, -28, 4, '#fff');
+      ctx.restore();
+    }
+    line(340, 528, 636, 528, '#6b4226', 10);
+    // 3. Tilting lever
+    const lp = H2.seg(p, 0.42, 0.62);
+    ctx.save(); ctx.translate(280, 675);
+    H2.poly([[-22, 54], [22, 54], [0, 0]], '#475569', '#1e293b', 3);
+    ctx.rotate(lerp(-0.28, 0.28, smooth(lp)));
+    rr(-150, -14, 300, 28, 12, '#0ea5e9', '#0369a1', 4);
+    circ(-118, -32, 22, '#f97316', '#9a3412', 3);
+    rr(92, -46, 52, 34, 8, '#ffd93d', '#b45309', 3);
+    ctx.restore();
+    // 4. Pulley + rising coin bucket
+    const kp = H2.seg(p, 0.58, 0.84), by2 = lerp(860, 665, smooth(kp));
+    circ(540, 608, 36, '#94a3b8', '#1e293b', 5); circ(540, 608, 12, '#334155');
+    ctx.save(); ctx.translate(540, 608); ctx.rotate(kp * 10); line(-28, 0, 28, 0, '#e2e8f0', 5); line(0, -28, 0, 28, '#e2e8f0', 5); ctx.restore();
+    line(506, 610, 506, by2, '#334155', 5); line(574, 610, 574, lerp(690, 845, smooth(kp)), '#334155', 5);
+    rr(474, by2, 64, 52, 10, '#f59e0b', '#78350f', 4); circ(506, by2 - 4, 15, '#fde047', '#b45309', 3);
+    // 5. Balloon + rising finish flag
+    const fp = H2.seg(p, 0.76, 1.0), fy = lerp(860, 742, H2.outBack(fp));
+    const balR = 26 + fp * 22 + Math.sin(tt * 5) * 3;
+    line(180, 910, 180, 790 - fp * 45, '#475569', 4);
+    ell(180, 755 - fp * 45, balR * 0.85, balR, '#ff5d7a', '#9f1239', 3);
+    line(360, 910, 360, 725, '#6b4226', 10);
+    H2.poly([[364, fy], [468, fy + 24 + Math.sin(tt * 8) * 6], [364, fy + 52]], '#16a34a', '#14532d', 3);
+    star(402, fy + 26, 13, '#fde047', tt * 2);
+  },
+  morphShape: function(phase, x, y, s, t){
+    const ph = ((phase || 0) % 5 + 5) % 5, idx = Math.floor(ph), u = smooth(ph - idx), tt = t || 0;
+    const cols = ['#ffd93d', '#38bdf8', '#f59e0b', '#22c55e', '#f472b6'];
+    const c = cols[idx % cols.length];
+    ctx.save(); ctx.translate(x, y); ctx.scale((s || 1) * (1 + Math.sin(tt * 3.5) * 0.045), (s || 1) * (1 - Math.sin(tt * 3.5) * 0.03));
+    shadow(0, 175, 118);
+    // Orbital glow rings
+    for (let k = 0; k < 6; k++){
+      const a = tt * 1.4 + k * TAU / 6;
+      circ(Math.cos(a) * 168, Math.sin(a) * 168, 10 + Math.sin(tt * 4 + k) * 3, cols[(k + idx) % cols.length], '#1e293b', 2);
+    }
+    const sc = 0.86 + 0.14 * Math.sin(u * Math.PI);
+    ctx.save(); ctx.scale(sc, sc);
+    circ(0, 0, 128, 'rgba(255,255,255,0.72)', c, 8);
+    if (idx === 0){
+      for (let i = 0; i < 12; i++){ const a = i * TAU / 12 + tt * 0.7; line(Math.cos(a) * 76, Math.sin(a) * 76, Math.cos(a) * 114, Math.sin(a) * 114, '#f59e0b', 10); }
+      circ(0, 0, 68, '#ffd93d', '#d97706', 6);
+    } else if (idx === 1){
+      ctx.save(); ctx.rotate(tt * 1.1);
+      for (let i = 0; i < 8; i++){ const a = i * TAU / 8; ctx.save(); ctx.rotate(a); rr(-16, -98, 32, 34, 6, '#38bdf8', '#0369a1', 4); ctx.restore(); }
+      circ(0, 0, 68, '#0ea5e9', '#0369a1', 6); circ(0, 0, 26, '#e0f2fe', '#0369a1', 4);
+      ctx.restore();
+    } else if (idx === 2){
+      circ(0, 0, 82, '#fbbf24', '#b45309', 7); circ(0, 0, 62, '#fde047', '#d97706', 4);
+      txt('Rp', 0, 6, 52, '#92400e', 'center', '900');
+    } else if (idx === 3){
+      const hs = [62, 108, 146, 94];
+      hs.forEach((bh, bi) => { const h2 = bh * (0.72 + 0.28 * Math.sin(tt * 3 + bi)); rr(-84 + bi * 44, 72 - h2, 34, h2, 8, cols[(bi + 1) % cols.length], '#1e293b', 4); });
+      line(-96, 74, 96, 74, '#1e293b', 6);
+    } else {
+      house(0, 68, 1.32, '#fff3d6', '#e4572e');
+    }
+    ctx.restore(); ctx.restore();
+  },
+  fpvStage: function(t, variant){
+    const tt = t || 0, v = String(variant || 'road').toLowerCase(), spd = tt * 2.2;
+    ctx.fillStyle = grad(0, 440, '#5ec7f7', '#dff6ff'); ctx.fillRect(-100, -100, W + 200, 560);
+    circ(560, 250, 52, '#ffd93d', '#f59e0b', 4);
+    for (let c = 0; c < 4; c++) cloud(((c * 240 + tt * 22) % 920) - 100, 240 + (c % 2) * 58, 0.72 + (c % 2) * 0.2, '#ffffff');
+    // Distant hills swaying gently with drone bank
+    const bank = Math.sin(tt * 1.1) * 26;
+    ell(140 + bank * 0.4, 465, 290, 95, '#6fc264'); ell(580 + bank * 0.4, 470, 290, 100, '#58ad50');
+    ctx.fillStyle = grad(440, H, '#87cf68', '#4fa044'); ctx.fillRect(-100, 440, W + 200, H - 340);
+    // Perspective road or river
+    const vx = 360 + bank;
+    const pathCol = v === 'river' ? '#12b4d4' : '#475569';
+    const edgeCol = v === 'river' ? '#a5f3fc' : '#e2e8f0';
+    H2.poly([[vx - 40, 440], [vx + 40, 440], [790, H + 40], [-70, H + 40]], edgeCol);
+    H2.poly([[vx - 28, 440], [vx + 28, 440], [720, H + 40], [0, H + 40]], pathCol);
+    // Scrolling perspective lane dashes / ripples
+    for (let k = 0; k < 10; k++){
+      const z = ((k / 10) + (spd * 0.14)) % 1, p = z * z;
+      const y = lerp(448, H + 10, p), h = lerp(10, 68, p), w = lerp(4, 24, p);
+      if (v === 'river'){
+        rr(lerp(vx, 360, p) - w * 3, y, w * 6, Math.max(4, h * 0.28), 6, 'rgba(255,255,255,0.58)');
+      } else {
+        rr(lerp(vx, 360, p) - w / 2, y, w, h, 4, '#facc15');
+      }
+      // Passing roadside trees & houses
+      const lx = lerp(vx - 68, -110, p), rx = lerp(vx + 68, W + 110, p), sc = lerp(0.18, 1.35, p);
+      if (v === 'village' && k % 2 === 0){
+        house(lx - 26 * sc, y, sc * 0.72, '#fff3d6', '#e4572e');
+        house(rx + 26 * sc, y, sc * 0.72, '#dbeafe', '#2563eb');
+      } else {
+        tree(lx, y, sc * 0.75, '#2f9e44'); tree(rx, y, sc * 0.75, '#37b24d');
+      }
+    }
+  },
+  popupBook: function(x, y, flipP, t){
+    const tt = t || 0, fp = clamp(flipP || 0, 0, 1);
+    ctx.fillStyle = grad(0, H, '#3b2a5e', '#191233'); ctx.fillRect(-100, -100, W + 200, H + 200);
+    H2.particles2D('stars', tt, 22);
+    ctx.save(); ctx.translate(x, y);
+    ell(0, 162, 305, 48, 'rgba(0,0,0,0.42)');
+    H2.poly([[-295, -55], [-8, -118], [-8, 162], [-295, 215]], '#fff7e6', '#d4b483', 4);
+    H2.poly([[295, -55], [8, -118], [8, 162], [295, 215]], '#ffefc9', '#d4b483', 4);
+    H2.poly([[-295, -55], [-8, -118], [-8, -94], [-295, -31]], '#e8d5ae');
+    H2.poly([[295, -55], [8, -118], [8, -94], [295, -31]], '#e8d5ae');
+    line(0, -118, 0, 162, '#c9a86a', 9);
+    for (let k = 0; k < 5; k++){
+      line(-245, -15 + k * 38, -50, -56 + k * 38, 'rgba(140,110,70,0.32)', 5);
+      line(50, -56 + k * 38, 245, -15 + k * 38, 'rgba(140,110,70,0.32)', 5);
+    }
+    if (fp > 0.01 && fp < 0.99){
+      const px = lerp(286, -286, smooth(fp)), lift = Math.sin(fp * Math.PI) * 185;
+      H2.poly([[0, -118], [px, -90 - lift], [px, 160 - lift * 0.6], [0, 162]], 'rgba(255,250,232,0.97)', '#d4b483', 3);
+    }
+    ctx.restore();
+  },
+  origamiShape: function(kind, x, y, s, foldP, col){
+    const k = String(kind || 'boat').toLowerCase(), fp = H2.outBack(clamp(foldP == null ? 1 : foldP, 0, 1));
+    const c1 = col || '#38bdf8', c2 = '#f8fafc', c3 = 'rgba(15,23,42,0.16)';
+    ctx.save(); ctx.translate(x, y); ctx.scale((s || 1) * (0.55 + 0.45 * fp), (s || 1) * fp);
+    shadow(0, 145, 110);
+    if (k === 'bird'){
+      H2.poly([[-120, -20], [10, -10], [-20, 75]], c1, '#1e293b', 4);
+      H2.poly([[0, -8], [135, -95], [55, 12]], c2, '#1e293b', 4);
+      H2.poly([[-110, -35], [15, -135], [30, -12]], c1, '#1e293b', 4);
+      H2.poly([[10, -10], [82, 42], [-20, 75]], c3);
+      H2.poly([[122, -88], [164, -76], [116, -62]], '#f59e0b', '#1e293b', 3);
+    } else if (k === 'plane'){
+      H2.poly([[-150, 20], [150, -70], [10, 48]], c2, '#1e293b', 4);
+      H2.poly([[-150, 20], [150, -70], [-20, -15]], c1, '#1e293b', 4);
+      H2.poly([[-20, -15], [150, -70], [10, 95]], '#cbd5e1', '#1e293b', 4);
+    } else if (k === 'house'){
+      H2.poly([[-110, 95], [-110, -15], [110, -15], [110, 95]], c2, '#1e293b', 4);
+      H2.poly([[-135, -15], [0, -128], [135, -15]], c1, '#1e293b', 4);
+      H2.poly([[0, -128], [135, -15], [0, -15]], c3);
+      rr(-26, 20, 52, 75, 6, '#f59e0b', '#1e293b', 3);
+    } else {
+      H2.poly([[-145, 22], [145, 22], [95, 92], [-95, 92]], c1, '#1e293b', 4);
+      H2.poly([[-82, 22], [0, -96], [82, 22]], c2, '#1e293b', 4);
+      H2.poly([[0, -96], [82, 22], [0, 22]], c3);
+      line(-95, 92, 95, 92, '#1e293b', 4);
+    }
+    ctx.restore();
+  },
+  kitchenStage: function(x, y, s, t){
+    const tt = t || 0;
+    ctx.save(); ctx.translate(x, y); ctx.scale(s || 1, s || 1);
+    shadow(0, 128, 175);
+    // Stove body
+    rr(-190, 42, 380, 96, 18, '#475569', '#1e293b', 5);
+    [-110, -40, 40, 110].forEach(kx => circ(kx, 92, 16, '#cbd5e1', '#1e293b', 3));
+    // Flames
+    for (let f = -3; f <= 3; f++){
+      const fl = 16 + Math.sin(tt * 14 + f * 1.4) * 7;
+      H2.poly([[f * 26 - 10, 42], [f * 26, 42 - fl - 12], [f * 26 + 10, 42]], f % 2 ? '#facc15' : '#f97316');
+    }
+    // Pot + handles
+    rr(-128, -96, 256, 126, 26, '#e4572e', '#7c2d12', 5);
+    rr(-162, -62, 38, 22, 10, '#7c2d12'); rr(124, -62, 38, 22, 10, '#7c2d12');
+    ell(0, -96, 126, 24, '#fef3c7', '#7c2d12', 5);
+    // Bouncing ingredients
+    const ings = ['#22c55e', '#facc15', '#ef4444', '#fb923c', '#a855f7'];
+    for (let i = 0; i < 6; i++){
+      const cyc = (tt * 1.4 + i * 0.22) % 1;
+      const ix = -82 + i * 33 + Math.sin(tt * 4 + i) * 8;
+      const iy = -104 - Math.sin(cyc * Math.PI) * 95;
+      circ(ix, iy, 15, ings[i % ings.length], '#1e293b', 3);
+    }
+    // Rising steam puffs
+    for (let s2 = 0; s2 < 5; s2++){
+      const cyc = (tt * 0.55 + s2 * 0.2) % 1;
+      const sx = -68 + s2 * 34 + Math.sin(tt * 2.5 + s2) * 18;
+      const sy = -140 - cyc * 195;
+      circ(sx, sy, 18 + cyc * 28, 'rgba(255,255,255,' + (0.62 * Math.sin(cyc * Math.PI)).toFixed(2) + ')');
+    }
+    ctx.restore();
+  },
+  weatherStage: function(t, phase){
+    const tt = t || 0, ph = phase || 0;
+    H2.skyGround('meadow', tt);
+    // Rainbow arc
+    const rCols = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#38bdf8', '#8b5cf6'];
+    ctx.save(); ctx.globalAlpha = ph >= 3 ? 0.72 : 0.34;
+    rCols.forEach((rc, i) => {
+      ctx.beginPath(); ctx.arc(360, 790, 290 - i * 16, Math.PI, TAU);
+      ctx.strokeStyle = rc; ctx.lineWidth = 14; ctx.stroke();
+    });
+    ctx.restore();
+    // River foreground
+    ctx.fillStyle = grad(820, H, '#0ea5c6', '#0369a1'); ctx.fillRect(0, 860, W, H - 860);
+    for (let w = 0; w < 6; w++){
+      const wx = ((w * 150 + tt * 55) % 900) - 90;
+      rr(wx, 895 + (w % 3) * 44, 92, 12, 6, 'rgba(224,247,255,0.62)');
+    }
+    // Evaporation wavy lines rising from river
+    for (let e = 0; e < 4; e++){
+      const ex = 110 + e * 68, cyc = (tt * 0.65 + e * 0.25) % 1;
+      const ey = lerp(850, 470, cyc);
+      ctx.save(); ctx.globalAlpha = Math.sin(cyc * Math.PI);
+      line(ex + Math.sin(tt * 6 + e) * 10, ey, ex - Math.sin(tt * 6 + e) * 10, ey - 48, '#38bdf8', 6);
+      H2.poly([[ex - 10, ey - 40], [ex, ey - 62], [ex + 10, ey - 40]], '#38bdf8');
+      ctx.restore();
+    }
+    // Rain cloud + animated droplets
+    const cx = 470 + Math.sin(tt * 0.9) * 26;
+    cloud(cx, 375, 1.45, ph >= 2 ? '#cbd5e1' : '#ffffff');
+    for (let r = 0; r < 12; r++){
+      const ry = 435 + ((tt * 340 + r * 58) % 410);
+      const rx = cx - 95 + (r % 6) * 38;
+      line(rx, ry, rx - 8, ry + 26, '#0ea5e9', 5);
+    }
+  },
+  platformerStage: function(t, score){
+    const tt = t || 0, scroll = tt * 190;
+    ctx.fillStyle = grad(0, H, '#8ee3ff', '#eaffea'); ctx.fillRect(-100, -100, W + 200, H + 200);
+    circ(590, 290, 52, '#ffd93d', '#f59e0b', 4);
+    for (let k = 0; k < 5; k++) cloud(((k * 230 - scroll * 0.25) % 1150 + 1150) % 1150 - 200, 285 + (k % 3) * 65, 0.72, '#ffffff');
+    for (let k = 0; k < 4; k++) ell(((k * 340 - scroll * 0.45) % 1360 + 1360) % 1360 - 260, 880, 240, 145, '#9ad67e');
+    rr(-100, 965, W + 200, 340, 0, '#8a5a33'); rr(-100, 945, W + 200, 44, 18, '#37c978');
+    const plats = [[120, 810], [360, 690], [585, 810], [220, 530], [510, 465]];
+    plats.forEach(pl => {
+      rr(pl[0] - 96, pl[1], 192, 34, 14, '#b97a45', '#78350f', 3);
+      rr(pl[0] - 96, pl[1] - 12, 192, 24, 12, '#37c978', '#15803d', 3);
+    });
+    for (let k = 0; k < 7; k++){
+      const cx = 90 + k * 90, cy = 720 - Math.abs(Math.sin(k * 1.2)) * 180 + Math.sin(tt * 4 + k) * 10;
+      if (k % 3 === 2) star(cx, cy, 24, '#ffd93d', tt * 2 + k);
+      else { circ(cx, cy, 20, '#fbbf24', '#b45309', 4); circ(cx, cy, 12, '#fde047'); }
+    }
+    const cyc = (tt * 0.42) % 1, jx = lerp(145, 565, cyc), jy = 725 - Math.sin(cyc * Math.PI) * 265;
+    H2.nalaMascot2D(jx, jy, 0.72, tt);
+    line(655, 810, 655, 585, '#8a5a33', 10);
+    H2.poly([[659, 588], [728, 616 + Math.sin(tt * 8) * 6], [659, 646]], '#ff6b6b', '#991b1b', 3);
+    for (let k = 0; k < 3; k++) heart(82 + k * 48, 222, 0.85, '#ff5b7f');
+    rr(465, 194, 195, 54, 27, 'rgba(255,255,255,0.92)', '#1e293b', 4);
+    circ(504, 221, 16, '#fbbf24', '#b45309', 3);
+    txt('x ' + (score == null ? 120 + Math.floor(tt * 8) : score), 582, 223, 28, '#78350f', 'center', '900');
+  },
+  phoneUI: function(x, y, title, items, activeIdx, p, t){
+    const tt = t || 0, arr = Array.isArray(items) && items.length ? items : ['Siapkan Data', 'Isi Formulir', 'Verifikasi', 'Selesai'];
+    const ai = Math.abs(activeIdx || 0) % arr.length;
+    ctx.save(); ctx.translate(x, y);
+    shadow(0, 320, 175);
+    rr(-178, -320, 356, 640, 44, '#1e293b', '#0f172a', 8);
+    rr(-158, -284, 316, 568, 28, '#eaf6ff', '#cbd5e1', 3);
+    rr(-158, -284, 316, 72, 22, '#0ea5a4');
+    txt(String(title || 'LANGKAH MUDAH').slice(0, 18), 0, -246, 25, '#ffffff', 'center', '900');
+    arr.slice(0, 4).forEach((lbl, i) => {
+      const by = -148 + i * 102, on = i === ai, done = i < ai;
+      const press = on ? Math.sin(clamp(p || 0, 0, 1) * Math.PI) * 6 : 0;
+      const popS = on ? 1.0 + Math.sin(tt * 5) * 0.02 : 1.0;
+      ctx.save(); ctx.translate(0, by + press); ctx.scale(popS, popS);
+      rr(-132, -38, 264, 76, 18, on ? '#22c55e' : (done ? '#dcfce7' : '#ffffff'), on ? '#15803d' : '#cbd5e1', 4);
+      txt(String(lbl).slice(0, 20), 0, 2, 24, on ? '#ffffff' : (done ? '#166534' : '#334155'), 'center', '800');
+      if (done){ circ(104, 0, 15, '#16a34a'); txt('OK', 104, 2, 12, '#fff', 'center', '900'); }
+      ctx.restore();
+    });
+    // Animated tap cursor ring on active item
+    const ty = -148 + ai * 102;
+    ctx.beginPath(); ctx.arc(96, ty + 8, 18 + Math.sin(tt * 8) * 6, 0, TAU);
+    ctx.strokeStyle = 'rgba(255,217,61,0.9)'; ctx.lineWidth = 5; ctx.stroke();
+    circ(96, ty + 8, 10, '#ffd93d', '#1e293b', 3);
+    ctx.restore();
+  },
+  stepCard: function(x, y, stepNo, title, sub, p, accent){
+    const sc = 0.84 + 0.16 * H2.outBack(clamp((p || 0) * 2.2, 0, 1));
+    ctx.save(); ctx.translate(x, y); ctx.scale(sc, sc);
+    rr(-275, -72, 550, 144, 28, '#ffffff', accent || '#0ea5a4', 6);
+    circ(-205, 0, 42, accent || '#0ea5a4', '#1e293b', 4);
+    txt(String(stepNo || 1), -205, 4, 38, '#ffffff', 'center', '900');
+    txt(String(title || 'LANGKAH').slice(0, 22), 34, -18, 30, '#0f172a', 'center', '900');
+    txt(String(sub || '').slice(0, 32), 34, 26, 22, '#475569', 'center', '700');
+    ctx.restore();
   }
 };
 """
@@ -2373,7 +2776,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "   - Topik **properti / kos / ruko / bisnis** -> WAJIB `H2.skyGround('city'|'meadow', t)` + `H2.shop2D` + `H2.person2D` + `H2.coinStack2D` + `H2.car2D`!\n"
         "3. Pastikan objek utama berada di `y = 260..920` agar tidak tertutup pil atas (`y=92`) maupun subtitle bawah (`y=1080..1210`).\n"
         "4. Karena video padat (**" + str(len(scenes)) + " beat**), buat **6–10 sub-adegan visual berbeda** yang bergantian & berevolusi dengan `si % subCount` / rentang `si` agar setiap beat hidup dan berubah tanpa membuat kode terpotong (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame). **PENTING**: jika memakai array berisi daftar posisi/titik/warna/sub-adegan per beat, WAJIB akses dengan `arr[si % arr.length]` atau cek `if (!arr[i])` agar tidak pernah `TypeError: Cannot read properties of undefined`!\n"
-        "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.skyGround(theme, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`.\n"
+        "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.skyGround(theme, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`. **WAJIB GERAK SEKUNDER TIAP DETIK**: pakai `H2.seg`, `H2.outBack`, bobbing `Math.sin(t*3)`, ayunan, dan partikel aktif agar animasi luwes tidak kaku!\n"
         "6. WAJIB DEFINISIKAN:\n"
         "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
         "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"

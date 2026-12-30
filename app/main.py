@@ -317,7 +317,7 @@ def cmd_auto(args):
             scale=1.0,
             preset=preset,
         )
-    elif style in (7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23):
+    elif style in (7, 8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32):
         from .html_studio import assemble_html_studio_short
         from .html_templates import TEMPLATE_STYLE_TO_MODE
         from .remotion_bridge import resolve_preset
@@ -329,6 +329,15 @@ def cmd_auto(args):
             12: "html_infografis",
             22: "html_nala_3d",
             23: "html_dinamis",
+            24: "html_rube",
+            25: "html_morph",
+            26: "html_fpv",
+            27: "html_popup",
+            28: "html_origami",
+            29: "html_dapur",
+            30: "html_siklus",
+            31: "html_platformer",
+            32: "html_tutorial",
             **TEMPLATE_STYLE_TO_MODE,
         }
         mode = mode_map[style]
