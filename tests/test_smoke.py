@@ -648,6 +648,118 @@ def test_free_gemini_pro_and_elevenlabs_stack():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_muse_autonomous_agent():
+    import json
+    import os
+    import shutil
+    from unittest.mock import patch
+    from app.ai import AIProviderError
+    import app.agent_brain as ab
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+
+    env_keys = ["VOICE_PROVIDER", "EDGE_TTS_VOICE", "ELEVENLABS_VOICE_ID", "VOICE_DIALOGUE"]
+    old_env = {k: os.environ.get(k) for k in env_keys}
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    old_cal = ab.CALENDAR_FILE.read_bytes() if ab.CALENDAR_FILE.exists() else None
+    pub_dir = ROOT / "data" / "output" / "_test_muse_pub"
+    try:
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+        tg.state["agent_memory"] = []
+        tg.state["agent_history"] = []
+        tg.state["agent_mode"] = True
+
+        # 1. Loop multi-langkah ReAct JSON: remember_preference -> update_studio_settings -> final_answer
+        replies = [
+            (json.dumps({
+                "thought": "Simpan preferensi dulu.",
+                "plan": ["Simpan memori", "Ganti gaya ke Stickman", "Balas"],
+                "action": "remember_preference",
+                "args": {"note": "Fokus edukasi sains & arsitektur ringan"},
+            }), "gemini-2.5-pro via gemini-pro"),
+            (json.dumps({
+                "thought": "Ubah gaya aktif ke 8 (Stickman).",
+                "action": "update_studio_settings",
+                "args": {"style": 8, "preset": "fast"},
+            }), "gemini-2.5-pro via gemini-pro"),
+            (json.dumps({
+                "thought": "Semua langkah selesai.",
+                "action": "final_answer",
+                "args": {},
+                "reply": "Siap! Preferensi disimpan dan gaya diubah ke Stickman.",
+                "quick_actions": [{"label": "🚀 Buat Video Stickman", "prompt": "Buatkan video stickman tentang gravitasi"}],
+            }), "gemini-2.5-pro via gemini-pro"),
+        ]
+        toolbox = ab.StudioToolbox(tg, 12345)
+        orch = ab.MuseAgentOrchestrator(toolbox)
+        with patch.object(ab, "chat_completion", side_effect=replies):
+            res = orch.run("Ingat niche saya sains & arsitektur, lalu ubah gaya ke Stickman kilat!")
+        assert len(res["steps"]) == 2
+        assert res["steps"][0]["action"] == "remember_preference"
+        assert res["steps"][1]["action"] == "update_studio_settings"
+        assert "arsitektur" in " ".join(tg.state["agent_memory"]).lower()
+        assert tg.active_style == 8
+        assert tg.preset == "fast"
+        assert len(tg.state["agent_history"]) == 2
+
+        # 2. Gerbang persetujuan manusia untuk publish_video(live=True)
+        pub_dir.mkdir(parents=True, exist_ok=True)
+        (pub_dir / "video-final.mp4").write_bytes(b"\x00" * 64)
+        (pub_dir / "metadata.json").write_text(json.dumps({"title": "Tes Gerbang LIVE"}), encoding="utf-8")
+        with patch.object(ab, "publish_video_package") as mock_pub:
+            pub_res = toolbox.execute("publish_video", {"video_id": "_test_muse_pub", "live": True})
+            assert pub_res["status"] == "awaiting_user_approval"
+            assert not mock_pub.called
+        assert any(
+            m == "sendMessage" and d and "vupl" in str(tg._cb_store)
+            for m, d in sent
+        )
+
+        # 3. Fallback planner deterministik saat AI cloud limit/offline
+        with patch.object(ab, "chat_completion", side_effect=AIProviderError("limit")), \
+             patch.object(ab, "fetch_google_trends_id", return_value=["Rumah Minimalis"]):
+            r1 = orch.run("ingat niche channel saya arsitektur rumah minimalis")
+            assert r1["steps"][0]["action"] == "remember_preference"
+            assert any("arsitektur rumah minimalis" in x.lower() for x in tg.state["agent_memory"])
+
+            r2 = orch.run("ganti suara ke edge biar hemat kuota")
+            assert r2["steps"][0]["action"] == "update_studio_settings"
+            assert tg.voice_engine == "edge"
+
+            r3 = orch.run("buatkan kalender konten 5 hari")
+            assert r3["steps"][0]["action"] == "create_content_calendar"
+            assert ab.CALENDAR_FILE.exists()
+            assert "Hari 5" in ab.CALENDAR_FILE.read_text(encoding="utf-8")
+
+        # 4. Perintah & callback Telegram baru
+        tg.handle_message(12345, "/memori")
+        tg.handle_callback(12345, "muse_memory")
+        tg.handle_callback(12345, "muse_toggle_mode")
+        assert tg.agent_mode is False
+        tg.handle_callback(12345, "muse_toggle_mode")
+        assert tg.agent_mode is True
+        tg.handle_message(12345, "/reset")
+        assert tg.state["agent_history"] == []
+        tg.handle_message(12345, "/agent")
+        assert any("MUSE AI AGENT" in str(d.get("text", "")) for m, d in sent if m == "sendMessage" and d)
+    finally:
+        shutil.rmtree(pub_dir, ignore_errors=True)
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+        if old_cal is None:
+            ab.CALENDAR_FILE.unlink(missing_ok=True)
+        else:
+            ab.CALENDAR_FILE.write_bytes(old_cal)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -662,4 +774,5 @@ if __name__ == "__main__":
     test_explainer_upgrade_features()
     test_director_engines_upgrade()
     test_free_gemini_pro_and_elevenlabs_stack()
+    test_muse_autonomous_agent()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

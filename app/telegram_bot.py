@@ -67,6 +67,10 @@ WORLD_TOPICS = [
 
 BOT_COMMANDS = [
     ("start", "Dashboard utama studio"),
+    ("agent", "Perintah bebas ke Muse AI Agent: /agent <tugas apa saja>"),
+    ("autopilot", "Misi otonom penuh (Riset → Video → Audit → Jadwal)"),
+    ("memori", "Lihat & kelola ingatan permanen AI Agent"),
+    ("reset", "Mulai sesi obrolan AI Agent baru (memori tetap aman)"),
     ("gaya", "Pilih gaya (3D / Diorama AI / Stickman / Whiteboard / Anime)"),
     ("3d", "Video 3D Cutaway & Diorama/Jalanan ($0 API): /3d <topik>"),
     ("diorama", "Video 3D Diorama AI (gaya Kalau Boleh Tau): /diorama <topik>"),
@@ -101,10 +105,10 @@ STYLE_PRESETS = {
 
 class _Args:
     def __init__(self, topic: str, style: int = 9, demo: bool = False, preset: Optional[str] = None,
-                 allow_image_fallback: bool = True):
+                 allow_image_fallback: bool = True, custom_instructions: str = ""):
         self.topic = topic
         self.style = style
-        self.custom_instructions = ""
+        self.custom_instructions = custom_instructions
         self.custom_script = ""
         self.demo = demo
         self.preset = preset
@@ -249,6 +253,10 @@ class TelegramShortsAgent:
         flag = (env("VOICE_DIALOGUE") or "true").strip().lower()
         return flag not in ("0", "false", "off", "no", "tidak")
 
+    @property
+    def agent_mode(self) -> bool:
+        return bool(self.state.get("agent_mode", True))
+
     # ------------------------------------------------------- owner security
     def owner_locked(self) -> bool:
         cid = (self.allowed_chat_id or "").strip()
@@ -391,7 +399,11 @@ class TelegramShortsAgent:
         return {
             "inline_keyboard": [
                 [
-                    {"text": "✂️ AI Viral Clipper (1 Video YT → 3 Shorts)", "callback_data": "clipper_hub"},
+                    {"text": "🤖 Misi Autopilot (Riset → Video → Jadwal)", "callback_data": "muse_autopilot"},
+                ],
+                [
+                    {"text": "🧠 Memori Agent", "callback_data": "muse_memory"},
+                    {"text": "✂️ AI Viral Clipper", "callback_data": "clipper_hub"},
                 ],
                 [
                     {"text": "⚡ Video Kilat 720p", "callback_data": "new_fast"},
@@ -666,14 +678,44 @@ class TelegramShortsAgent:
             self.show_preset(chat_id)
         elif cmd == "/suara":
             self.show_voice_menu(chat_id)
+        elif cmd == "/agent":
+            if not arg:
+                self.send_message(
+                    chat_id,
+                    "🤖 <b>MUSE AI AGENT</b>\n\n"
+                    "Kamu bisa langsung chat biasa tanpa perintah <code>/</code>! Contoh:\n"
+                    "• <i>Cari tren hari ini, bikin video 3D diorama, audit, lalu jadwalkan!</i>\n"
+                    "• <i>Ingat niche channel saya arsitektur rumah minimalis</i>\n"
+                    "• <i>Buatkan kalender konten 7 hari</i>\n"
+                    "• <i>Ganti suara ke Edge biar hemat kuota</i>\n"
+                    "• <i>Siapkan tombol upload LIVE untuk video terbaru</i>",
+                )
+                return
+            self.execute_agent_mission(chat_id, arg)
+        elif cmd == "/autopilot":
+            prompt = (
+                f"Jalankan misi autopilot penuh untuk niche '{arg}': "
+                if arg
+                else "Jalankan misi autopilot penuh: "
+            ) + "carikan 1 topik viral terbaik hari ini, buatkan 1 video dengan gaya terbaik, audit skornya, buat carousel dan caption, jadwalkan ke jam emas, dan siapkan tombol persetujuan upload LIVE!"
+            self.execute_agent_mission(chat_id, prompt)
+        elif cmd == "/memori":
+            self.show_memory_menu(chat_id)
+        elif cmd == "/reset":
+            self.state["agent_history"] = []
+            self._save_state()
+            self.send_message(chat_id, "🔄 Sesi obrolan Muse AI Agent di-reset. Memori jangka panjang tetap aman (/memori).")
         elif cmd.startswith("/"):
             self.send_message(chat_id, "Perintah tidak dikenal. Ketik /help untuk daftar perintah.")
         else:
             from .clipper import is_youtube_url
-            if is_youtube_url(text):
+            if is_youtube_url(text) and len(text.split()) <= 2:
                 self.execute_clipper_analysis(chat_id, text)
                 return
-            # Topik bebas → pilih gaya & mode render
+            if self.agent_mode:
+                self.execute_agent_mission(chat_id, text)
+                return
+            # Topik bebas (mode klasik) → pilih gaya & mode render
             self.send_message(
                 chat_id,
                 f"🎯 <b>Topik Diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih gaya video yang ingin dibuat:",
@@ -708,13 +750,16 @@ class TelegramShortsAgent:
             stack_line = f"🤖 AI: <b>{E(ai_tag)}</b> • 🎙️ Suara: <b>{E(v_tag)}</b>\n"
         except Exception:
             pass
+        agent_badge = "AKTIF ✅" if self.agent_mode else "Mode Klasik"
+        mem_count = len(self.state.get("agent_memory") or []) if isinstance(self.state.get("agent_memory"), list) else 0
         msg = (
             "🎌 <b>STUDIO SHORTS MOMO — COMMAND CENTER</b>\n\n"
+            f"🤖 Muse AI Agent: <b>{agent_badge}</b> (Memori: <b>{mem_count}</b>)\n"
             f"📦 Video siap: <b>{n_vids}</b> • ⚙️ Preset: <b>{self.preset.upper()}</b> • "
             f"🔒 {'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}\n"
             f"{stack_line}{busy}\n"
-            "Ketik <b>topik apa saja</b> atau pakai tombol di bawah. "
-            "Contoh: <code>/cepat Kenapa laut asin?</code>"
+            "💬 <b>Chat bebas seperti asisten pribadi!</b> Contoh:\n"
+            "<i>\"Cari tren hari ini, bikin video 3D diorama, audit, lalu jadwalkan!\"</i>"
         )
         self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
 
@@ -1046,6 +1091,27 @@ class TelegramShortsAgent:
                 self.execute_clipper_render(chat_id, vid, cidx, preset="fast", mode=mode)
         elif action == "clip_all":
             self.execute_clipper_batch_all(chat_id, payload)
+        elif action == "muse_autopilot":
+            self.execute_agent_mission(
+                chat_id,
+                "Jalankan misi autopilot penuh: carikan 1 topik viral terbaik hari ini, buatkan 1 video dengan gaya terbaik, "
+                "audit skornya, buat carousel dan caption, jadwalkan ke jam emas, lalu siapkan tombol persetujuan upload LIVE!",
+            )
+        elif action == "muse_memory":
+            self.show_memory_menu(chat_id)
+        elif action == "muse_clear_memory":
+            self.state["agent_memory"] = []
+            self._save_state()
+            self.send_message(chat_id, "🧹 Semua memori jangka panjang Muse AI Agent telah dihapus.")
+            self.show_memory_menu(chat_id)
+        elif action == "muse_toggle_mode":
+            self.state["agent_mode"] = not self.agent_mode
+            self._save_state()
+            status_lbl = "Muse AI Agent Otonom (AKTIF)" if self.agent_mode else "Mode Menu Klasik"
+            self.send_message(chat_id, f"✅ Mode chat bebas diubah ke <b>{E(status_lbl)}</b>.")
+            self.show_memory_menu(chat_id)
+        elif action == "agent_cmd":
+            self.execute_agent_mission(chat_id, payload)
         elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vseq"):
             vdir = self._resolve_vdir(payload)
             if not vdir:
@@ -1481,6 +1547,100 @@ class TelegramShortsAgent:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def show_memory_menu(self, chat_id: int | str) -> None:
+        mem = self.state.get("agent_memory") if isinstance(self.state.get("agent_memory"), list) else []
+        lines = [
+            "🧠 <b>MEMORI &amp; MODE MUSE AI AGENT</b>",
+            "",
+            f"Mode chat bebas: <b>{'🤖 Otonom (Muse AI Agent)' if self.agent_mode else '📋 Menu Klasik'}</b>",
+            f"Riwayat obrolan aktif: <b>{len(self.state.get('agent_history') or [])}</b> pesan",
+            "",
+            "📌 <b>Ingatan Jangka Panjang:</b>",
+        ]
+        if mem:
+            for i, item in enumerate(mem, 1):
+                lines.append(f"  {i}. {E(str(item))}")
+        else:
+            lines.append("  <i>Belum ada memori tersimpan.</i>")
+        lines += [
+            "",
+            "💡 Contoh: ketik <i>\"Ingat niche channel saya arsitektur rumah minimalis\"</i>",
+        ]
+        toggle_txt = "🔄 Ubah ke Mode Klasik" if self.agent_mode else "🤖 Aktifkan Muse AI Agent"
+        rows = [
+            [{"text": toggle_txt, "callback_data": "muse_toggle_mode"}],
+            [{"text": "🚀 Jalankan Misi Autopilot", "callback_data": "muse_autopilot"}],
+            [{"text": "🧹 Hapus Semua Memori", "callback_data": "muse_clear_memory"}],
+            self._back_row(),
+        ]
+        self.send_message(chat_id, "\n".join(lines), reply_markup={"inline_keyboard": rows})
+
+    def execute_agent_mission(self, chat_id: int | str, prompt_text: str) -> None:
+        """Jalankan Muse AI Agent secara otonom di background dengan live activity feed."""
+        prompt_text = (prompt_text or "").strip()
+        if not prompt_text:
+            return
+        from .agent_brain import MuseAgentOrchestrator, StudioToolbox
+
+        def _worker():
+            t0 = time.time()
+            feed: list[str] = ["🧠 Menganalisis permintaan..."]
+            mid = self.send_message(
+                chat_id,
+                "🤖 <b>MUSE AI AGENT BEKERJA...</b>\n"
+                f"🎯 <i>{E(prompt_text[:220])}</i>\n\n"
+                + "\n".join(E(x) for x in feed),
+            )
+
+            def _on_progress(step_text: str) -> None:
+                feed.append(str(step_text)[:120])
+                visible = feed[-6:]
+                body = "\n".join(
+                    (f"✅ {E(x)}" if i < len(visible) - 1 else f"🔄 {E(x)}")
+                    for i, x in enumerate(visible)
+                )
+                self.edit_message(
+                    chat_id,
+                    mid,
+                    f"🤖 <b>MUSE AI AGENT BEKERJA...</b> ({int(time.time() - t0)} dtk)\n"
+                    f"🎯 <i>{E(prompt_text[:200])}</i>\n\n{body}",
+                )
+
+            try:
+                toolbox = StudioToolbox(self, chat_id, on_progress=_on_progress)
+                orchestrator = MuseAgentOrchestrator(toolbox)
+                res = orchestrator.run(prompt_text)
+
+                steps = res.get("steps") or []
+                step_lines = ""
+                if steps:
+                    step_lines = "\n".join(
+                        f"• <code>{E(str(s.get('action')))}</code> → <b>{E(str(s.get('status')))}</b>"
+                        for s in steps[:6]
+                    ) + "\n\n"
+
+                reply_txt = E(str(res.get("reply") or "Selesai!"))
+                meta_line = f"<i>🤖 {E(str(res.get('used_ai', '-')))} • {res.get('elapsed_sec', 0)} dtk</i>"
+                full_msg = f"🤖 <b>MUSE AI AGENT</b>\n\n{step_lines}{reply_txt}\n\n{meta_line}"
+
+                rows = []
+                for qa in (res.get("quick_actions") or [])[:3]:
+                    lbl = str(qa.get("label") or "").strip()[:30]
+                    prm = str(qa.get("prompt") or "").strip()[:200]
+                    if lbl and prm:
+                        rows.append([self._btn(lbl, "agent_cmd", prm)])
+                rows.append(self._back_row())
+                self.edit_message(chat_id, mid, full_msg[:4000], reply_markup={"inline_keyboard": rows})
+            except Exception as exc:
+                self.edit_message(
+                    chat_id,
+                    mid,
+                    f"❌ <b>Muse AI Agent menemui kendala:</b>\n<code>{E(str(exc))[:1200]}</code>",
+                    reply_markup={"inline_keyboard": [self._back_row()]},
+                )
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def execute_generation_flow(self, chat_id: int | str, topic: str, preset: Optional[str] = None,
                                 style: Optional[int] = None):
         """Rakit video di background thread dengan bubble progres live."""
@@ -1622,9 +1782,11 @@ class TelegramShortsAgent:
                 for update in updates:
                     self.last_update_id = update["update_id"]
                     try:
-                        if "message" in update and "text" in update["message"]:
+                        if "message" in update:
                             m = update["message"]
-                            self.handle_message(m["chat"]["id"], m["text"])
+                            msg_text = m.get("text") or m.get("caption")
+                            if msg_text:
+                                self.handle_message(m["chat"]["id"], msg_text)
                         elif "callback_query" in update:
                             cb = update["callback_query"]
                             msg = cb.get("message") or {}

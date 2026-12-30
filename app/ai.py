@@ -441,6 +441,85 @@ def _format_provider_error_message(errors: list[str]) -> str:
     )
 
 
+def chat_completion(
+    messages: list[dict],
+    *,
+    json_mode: bool = False,
+    temperature: float = 0.4,
+    timeout_base: int = 60,
+) -> tuple[str, str]:
+    """Panggilan chat completion umum melewati cascade AI gratis (Gemini 2.5 Pro -> Flash -> Lite -> dll).
+
+    Mengembalikan (raw_text, label_model). Melempar AIProviderError jika semua provider gagal.
+    """
+    candidates = _collect_cloud_candidates()
+    errors: list[str] = []
+
+    for pname, base_url, model, api_key in candidates:
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        payload: dict = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+        }
+        if json_mode and "ollama" not in base_url and "deepseek-r1" not in model.lower():
+            payload["response_format"] = {"type": "json_object"}
+
+        try:
+            req_timeout = max(timeout_base, 90) if any(k in model.lower() for k in ("pro", "r1", "reasoner")) else timeout_base
+            print(f"[AI] Chat ke {pname} ({model})...")
+            resp = requests.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json=payload,
+                timeout=req_timeout,
+            )
+            if resp.status_code == 429:
+                errors.append(f"{pname} ({model}): HTTP 429 batas kuota gratis tercapai, pindah ke model cadangan...")
+                continue
+            if resp.status_code == 402:
+                errors.append(f"{pname} ({model}): HTTP 402 kredit/kuota provider habis.")
+                continue
+            if resp.status_code == 401:
+                errors.append(f"{pname} ({model}): HTTP 401 API key tidak valid.")
+                continue
+            if resp.status_code != 200:
+                errors.append(f"{pname} ({model}): HTTP {resp.status_code} ({resp.text[:120].strip()})")
+                continue
+
+            raw_content = resp.json()["choices"][0]["message"]["content"]
+            return raw_content, f"{model} via {pname}"
+        except Exception as exc:
+            errors.append(f"{pname} ({model}): {exc}")
+
+    if not candidates:
+        errors.append("Tidak ada API key cloud yang terisi untuk gemini/groq/openrouter/deepseek/huggingface.")
+
+    local_target = find_active_local_llm()
+    if local_target:
+        local_url, local_model = local_target
+        try:
+            resp = requests.post(
+                f"{local_url}/chat/completions",
+                headers={"Content-Type": "application/json"},
+                json={"model": local_model, "messages": messages, "temperature": temperature},
+                timeout=max(timeout_base, 90),
+            )
+            if resp.status_code == 200:
+                raw_content = resp.json()["choices"][0]["message"]["content"]
+                return raw_content, f"{local_model} via lokal"
+            errors.append(f"lokal ({local_model}): HTTP {resp.status_code}")
+        except Exception as exc:
+            errors.append(f"lokal ({local_model}): {exc}")
+    else:
+        errors.append("Model lokal (Ollama / LM Studio / Magpie) tidak sedang berjalan.")
+
+    raise AIProviderError(_format_provider_error_message(errors))
+
+
 def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2D Viral",
                     custom_instructions: str = "", strict: bool = True) -> dict:
     """Hasilkan naskah Shorts lengkap dan koreografi beat visual per scene.
