@@ -1043,6 +1043,54 @@ def test_3d_carousel_upgrade():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_telegram_video_size_cap():
+    import shutil
+    import subprocess
+    import app.telegram_bot as tb_mod
+
+    tmp_dir = ROOT / "data" / "output" / "_test_tg_compress"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_limit = tb_mod.MAX_UPLOAD_BYTES
+    try:
+        src_mp4 = tmp_dir / "big_sample.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-v", "error",
+                "-f", "lavfi", "-i", "testsrc=duration=4:size=720x1280:rate=24",
+                "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=4",
+                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "12",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                str(src_mp4),
+            ],
+            check=True,
+        )
+        orig_sz = src_mp4.stat().st_size
+        assert orig_sz > 100_000
+        # Paksa ambang kecil agar cabang kompresi otomatis teruji nyata pada 1 file utuh
+        cap = max(60_000, int(orig_sz * 0.65))
+        tb_mod.MAX_UPLOAD_BYTES = cap
+        tg = tb_mod.TelegramShortsAgent(token="dummy_token_test")
+        calls = []
+
+        def _fake_api(method, data=None, files=None, timeout=None):
+            uploaded_name = files["video"].name if files and "video" in files else None
+            calls.append((method, data, uploaded_name))
+            return {"message_id": 1}
+
+        tg.api_call = _fake_api
+        ok = tg.send_video(12345, src_mp4, caption="Tes kompres")
+        assert ok is True
+        vid_calls = [c for c in calls if c[0] == "sendVideo"]
+        assert len(vid_calls) == 1
+        sent_path = Path(vid_calls[0][2])
+        assert sent_path.name == "big_sample.tg.mp4"
+        assert sent_path.exists() and sent_path.stat().st_size <= cap
+        assert "Dikompres otomatis" in str((vid_calls[0][1] or {}).get("caption", ""))
+    finally:
+        tb_mod.MAX_UPLOAD_BYTES = old_limit
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1061,4 +1109,5 @@ if __name__ == "__main__":
     test_blender_cinema_and_human_voice()
     test_html_studio_and_clean_menus()
     test_3d_carousel_upgrade()
+    test_telegram_video_size_cap()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

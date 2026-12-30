@@ -23,7 +23,9 @@ import html
 import io
 import json
 import os
+import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -53,7 +55,7 @@ from .voice import (
 API_BASE = "https://api.telegram.org/bot"
 OUTPUT_DIR = ROOT / "data" / "output"
 STATE_FILE = ROOT / "data" / "telegram_state.json"
-MAX_UPLOAD_BYTES = 49 * 1024 * 1024  # batas Bot API sendVideo 50 MB
+MAX_UPLOAD_BYTES = 48 * 1024 * 1024  # batas aman di bawah 50 MB Bot API
 
 E = html.escape
 
@@ -164,6 +166,79 @@ def _human_size(path: Path) -> str:
         return f"{path.stat().st_size / 1_048_576:.1f} MB"
     except Exception:
         return "-"
+
+
+def _probe_video_duration(path: Path) -> float:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not Path(path).exists():
+        return 60.0
+    try:
+        res = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=1", str(path)],
+            capture_output=True, text=True, check=True, timeout=20,
+        )
+        dur = float(res.stdout.strip())
+        return dur if dur > 0.5 else 60.0
+    except Exception:
+        return 60.0
+
+
+def _compress_for_telegram(video_path: Path, max_bytes: int = MAX_UPLOAD_BYTES) -> Optional[Path]:
+    """Kompres otomatis menjadi 1 file MP4 utuh di bawah batas 50 MB Telegram Bot API."""
+    video_path = Path(video_path)
+    if not video_path.exists():
+        return None
+    tg_path = video_path.with_name(f"{video_path.stem}.tg.mp4")
+    try:
+        if tg_path.exists() and tg_path.stat().st_mtime >= video_path.stat().st_mtime and 1000 < tg_path.stat().st_size <= max_bytes:
+            return tg_path
+    except Exception:
+        pass
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+
+    dur = _probe_video_duration(video_path)
+    target_mb = min(42.0, max(0.3, (max_bytes / 1_048_576) * 0.85))
+    audio_kbps = 128 if target_mb >= 4.0 else 48
+    min_v = 600 if target_mb >= 5.0 else 80
+    v_kbps = max(min_v, min(6000, int((target_mb * 8192 / dur) - audio_kbps)))
+
+    def _run_encode(vf: Optional[str], vb: int, ab: int) -> bool:
+        cmd = [ffmpeg, "-y", "-v", "error", "-i", str(video_path)]
+        if vf:
+            cmd += ["-vf", vf]
+        cmd += [
+            "-c:v", "libx264",
+            "-preset", "veryfast",
+            "-b:v", f"{vb}k",
+            "-maxrate", f"{int(vb * 1.15)}k",
+            "-bufsize", f"{max(200, int(vb * 2))}k",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac",
+            "-b:a", f"{ab}k",
+            "-movflags", "+faststart",
+            str(tg_path),
+        ]
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=240)
+            return tg_path.exists() and tg_path.stat().st_size > 1000
+        except Exception as exc:
+            print(f"[Telegram Compress Error] {exc}")
+            return False
+
+    # Pass 1: pertahankan resolusi asli
+    if _run_encode(None, v_kbps, audio_kbps) and tg_path.stat().st_size <= max_bytes:
+        return tg_path
+
+    # Pass 2: turunkan tinggi ke 1280p agar tetap 1 file utuh tajam & ringan
+    vb2 = max(min_v // 2 if min_v < 200 else 400, int(v_kbps * 0.72))
+    ab2 = 96 if target_mb >= 4.0 else 32
+    if _run_encode("scale=-2:1280", vb2, ab2) and tg_path.stat().st_size <= max_bytes:
+        return tg_path
+    return None
 
 
 class TelegramShortsAgent:
@@ -371,18 +446,33 @@ class TelegramShortsAgent:
 
     def send_video(self, chat_id: int | str, video_path: Path, caption: str = "",
                    reply_markup: Optional[Dict] = None) -> bool:
-        """Kirim file video MP4 final ke chat Telegram (timeout 180 detik)."""
+        """Kirim file video MP4 final ke chat Telegram (kompres otomatis jika >48 MB)."""
         video_path = Path(video_path)
         if not video_path.exists():
             return False
+        send_path = video_path
+        final_caption = caption
         if video_path.stat().st_size > MAX_UPLOAD_BYTES:
-            self.send_message(chat_id, f"⚠️ Video {_human_size(video_path)} melebihi batas 50 MB Bot API.\n"
-                                       f"Ambil langsung di PC: <code>{E(str(video_path))}</code>")
-            return False
-        with open(video_path, "rb") as vf:
+            orig_size = _human_size(video_path)
+            self.send_message(
+                chat_id,
+                f"Mengompres video ({orig_size}) agar muat batas 50 MB Telegram (tetap 1 video utuh)...",
+            )
+            compressed = _compress_for_telegram(video_path, MAX_UPLOAD_BYTES)
+            if not compressed:
+                self.send_message(
+                    chat_id,
+                    f"Video {orig_size} melebihi batas 50 MB Bot API dan kompresi otomatis gagal.\n"
+                    f"File asli tersimpan di: <code>{E(str(video_path))}</code>",
+                )
+                return False
+            send_path = compressed
+            new_size = _human_size(compressed)
+            final_caption = f"{caption}\n<i>Dikompres otomatis: {orig_size} -&gt; {new_size}</i>".strip()
+        with open(send_path, "rb") as vf:
             data = {
                 "chat_id": chat_id,
-                "caption": caption[:1020],
+                "caption": final_caption[:1020],
                 "parse_mode": "HTML",
                 "supports_streaming": True,
             }

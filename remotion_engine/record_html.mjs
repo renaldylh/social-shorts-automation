@@ -184,7 +184,9 @@ function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outM
   args.push(
     "-c:v", "libx264",
     "-preset", "veryfast",
-    "-crf", "19",
+    "-crf", "23",
+    "-maxrate", "6M",
+    "-bufsize", "12M",
     "-pix_fmt", "yuv420p",
     "-colorspace", "bt709",
     "-color_primaries", "bt709",
