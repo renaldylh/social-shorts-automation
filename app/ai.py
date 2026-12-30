@@ -640,6 +640,7 @@ def ai_code_completion(
     errors: list[str] = []
     gemini_key = env("GEMINI_API_KEY").strip()
     if gemini_key:
+        thinking_models = {"gemini-3.1-pro-preview", "gemini-3.5-flash", "gemini-3-flash-preview"}
         native_models = [
             ("gemini-pro-latest", 55),
             ("gemini-3.1-pro-preview", 55),
@@ -652,19 +653,32 @@ def ai_code_completion(
         for model, req_timeout in native_models:
             try:
                 print(f"[AI Code] Meminta kode animasi ke gemini-native/{model}...")
+                gen_cfg: dict = {
+                    "temperature": temperature,
+                    "maxOutputTokens": max_output_tokens,
+                }
+                if model in thinking_models:
+                    gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+                payload = {
+                    "systemInstruction": {"parts": [{"text": system_prompt}]},
+                    "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                    "generationConfig": gen_cfg,
+                }
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
                 resp = requests.post(
-                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}",
+                    url,
                     headers={"Content-Type": "application/json"},
-                    json={
-                        "systemInstruction": {"parts": [{"text": system_prompt}]},
-                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                        "generationConfig": {
-                            "temperature": temperature,
-                            "maxOutputTokens": max_output_tokens,
-                        },
-                    },
+                    json=payload,
                     timeout=req_timeout,
                 )
+                if resp.status_code == 400 and "thinkingConfig" in gen_cfg and "thinking" in (resp.text or "").lower():
+                    gen_cfg.pop("thinkingConfig", None)
+                    resp = requests.post(
+                        url,
+                        headers={"Content-Type": "application/json"},
+                        json=payload,
+                        timeout=req_timeout,
+                    )
                 if resp.status_code in (429, 404, 500, 503):
                     errors.append(f"gemini-native/{model}: HTTP {resp.status_code}")
                     continue

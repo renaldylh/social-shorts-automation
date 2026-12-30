@@ -9,6 +9,34 @@ from typing import Optional
 import requests
 
 CURATED_VIRAL_KNOWLEDGE = [
+    # Kategori: Properti, Tata Ruang & Lahan Unik (Prioritas Utama)
+    {"title": "Rumah di tanah tusuk sate: Mitos sial atau justru cuan buat usaha?", "category": "properti", "type": "property"},
+    {"title": "Punya tanah bentuk L 10x16 meter: Begini tata letak warung kopi plus 6 kamar kos!", "category": "properti", "type": "property"},
+    {"title": "Lahan sempit lebar 4 meter disulap jadi rumah terang plus toko di depan!", "category": "properti", "type": "property"},
+    {"title": "Tanah hook di pojok perempatan: Untung besar buat ruko atau rawan bising?", "category": "properti", "type": "property"},
+    {"title": "Kenapa rumah menghadap barat panas sore hari dan gimana trik arsitek mengatasinya?", "category": "properti", "type": "property"},
+    {"title": "Tanah ngantong sempit di depan lebar di belakang: Rahasia desain kos tenang yang selalu penuh!", "category": "properti", "type": "property"},
+    {"title": "Salah tata ruang! Kenapa kamar mandi dan dapur di depan tanpa void bikin rumah pengap?", "category": "properti", "type": "property"},
+    {"title": "Rahasia kos-kosan dekat kampus selalu penuh: Bukan kamar mewah, tapi void taman dan parkir motor!", "category": "properti", "type": "property"},
+    {"title": "Punya lahan memanjang 5x20 meter: Trik taman tengah biar rumah sejuk tanpa AC siang hari", "category": "properti", "type": "property"},
+    {"title": "Ruko 2 lantai vs rumah kontrakan: Mana yang balik modal lebih cepat?", "category": "properti", "type": "property"},
+    {"title": "Lahan miring di lereng bukit jangan diuruk mahal! Begini konsep rumah split-level hemat biaya", "category": "properti", "type": "property"},
+    {"title": "Teras rumah di pinggir jalan ramai: Lebih untung disewakan ke minimarket atau buka usaha sendiri?", "category": "properti", "type": "property"},
+
+    # Kategori: Konsep Bisnis, Lokasi & Arus Kas (Prioritas Utama)
+    {"title": "Kenapa Indomaret dan Alfamart selalu buka bersebelahan? Rahasia teori lokasi bisnis!", "category": "bisnis", "type": "business"},
+    {"title": "Modal lahan tusuk sate yang ditakuti orang, malah jadi kedai kopi paling ramai!", "category": "bisnis", "type": "business"},
+    {"title": "Konsep 1 lahan 3 arus kas: Gabungan kos-kosan, laundry kiloan, dan warung makan!", "category": "bisnis", "type": "business"},
+    {"title": "Kenapa parkir gratis dan akses masuk lega lebih menentukan ramainya toko daripada diskon?", "category": "bisnis", "type": "business"},
+    {"title": "Rahasia bisnis warteg dan rumah makan Padang bertahan puluhan tahun tanpa iklan mahal", "category": "bisnis", "type": "business"},
+    {"title": "Kenapa meja kasir minimarket selalu dipenuhi camilan murah? Trik menaikkan omzet impulsif!", "category": "bisnis", "type": "business"},
+    {"title": "Gerobak kopi keliling vs sewa ruko mahal: Hitungan modal dan perputaran uangnya!", "category": "bisnis", "type": "business"},
+    {"title": "Kenapa SPBU selalu dikelilingi minimarket, kopi, dan ATM? Ekosistem bisnis saling menguntungkan!", "category": "bisnis", "type": "business"},
+    {"title": "Konsep food court mini di tanah kosong pinggir jalan: Untung bagi hasil tanpa masak sendiri!", "category": "bisnis", "type": "business"},
+    {"title": "Kenapa toko roti di mal selalu meniup aroma panggangan ke pintu masuk?", "category": "bisnis", "type": "business"},
+    {"title": "Strategi apotek, klinik dokter, dan minimarket berjejer yang saling mendongkrak pembeli", "category": "bisnis", "type": "business"},
+    {"title": "Bisnis cuci motor plus warkop di jalur pulang kerja: Modal kecil arus kas harian!", "category": "bisnis", "type": "business"},
+
     # Kategori: Tips & Trik Sehari-hari (Lifehacks)
     {"title": "Trik rahasia bikin baju kusut langsung rapi tanpa setrika!", "category": "tips", "type": "lifehack"},
     {"title": "Cara ampuh usir semut selamanya dari rumah pakai bahan dapur!", "category": "tips", "type": "lifehack"},
@@ -96,6 +124,12 @@ def get_curated_knowledge_bank(category: Optional[str] = None) -> list[dict]:
 
 
 def get_random_viral_idea(category: Optional[str] = None) -> dict:
-    """Ambil satu ide topik acak siap pakai."""
-    pool = get_curated_knowledge_bank(category)
-    return random.choice(pool) if pool else CURATED_VIRAL_KNOWLEDGE[0]
+    """Ambil satu ide topik acak siap pakai (65% properti & bisnis saat acak umum)."""
+    if category and category != "all":
+        pool = get_curated_knowledge_bank(category)
+        return random.choice(pool) if pool else CURATED_VIRAL_KNOWLEDGE[0]
+    pb_pool = [it for it in CURATED_VIRAL_KNOWLEDGE if it["category"] in ("properti", "bisnis")]
+    other_pool = [it for it in CURATED_VIRAL_KNOWLEDGE if it["category"] not in ("properti", "bisnis")]
+    if pb_pool and (not other_pool or random.random() < 0.65):
+        return random.choice(pb_pool)
+    return random.choice(other_pool or CURATED_VIRAL_KNOWLEDGE)

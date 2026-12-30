@@ -394,10 +394,8 @@ def build_template_pack_html(mode: str, plan: dict, out_html_path: Path) -> Path
  const cam=camAt(si,p);
  ctx.save();ctx.translate(cam.tx,cam.ty);ctx.scale(cam.z,cam.z);
  drawStyle(curT,stageSi,p);
- if(!_clean)drawHighlight(curT,si,p,cam);
  ctx.restore();
  if(!_clean){
-  drawCueTag(curT,si,p,cam);
   drawLabel(scene,si,p);
   drawSub(scene,p,curT);
   rr(0,0,W*(curT/TOTAL),8,0,'#ffd23f');

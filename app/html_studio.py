@@ -1914,11 +1914,9 @@ function applyTime(t){
     liftRoofs.forEach(function(lr){ lr.g.position.y=lr.baseY + liftAmt*2.05; lr.g.rotation.x=-0.18*liftAmt; });
     if (typeof setBatteryWarning === "function") setBatteryWarning(liftAmt * 0.85);
     var fc=sc.focus;
-    arrowG.visible=!!fc; ringMesh.visible=!!fc;
+    arrowG.visible=!!fc; ringMesh.visible=false;
     if (fc){
       arrowG.position.set(fc[0],fc[1]+Math.sin(t*2.8)*0.28,fc[2]);
-      ringMesh.position.set(fc[0],0.38,fc[2]);
-      ringMesh.scale.setScalar(fc[3]*(1+0.09*Math.sin(t*3.5)));
     }
     var showPath = (sc.action==="path_flow" || sc.action==="highlight_front" || (t>DURATION*0.25 && t<DURATION*0.58));
     pathDots.forEach(function(d,i){

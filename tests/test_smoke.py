@@ -106,7 +106,12 @@ def test_ai_config_and_slugify():
 
 def test_radar_and_quiz():
     ideas = get_curated_knowledge_bank()
-    assert len(ideas) >= 10
+    assert len(ideas) >= 30
+    prop_ideas = get_curated_knowledge_bank("properti")
+    biz_ideas = get_curated_knowledge_bank("bisnis")
+    assert len(prop_ideas) >= 10
+    assert len(biz_ideas) >= 10
+    assert any("tusuk sate" in x["title"].lower() for x in prop_ideas)
     random_idea = get_random_viral_idea()
     assert "title" in random_idea
 
@@ -1352,30 +1357,42 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         words = extract_word_timestamps(None, script_text=script, total_seconds=12.0)
         plan = plan_html_scenes(draft, words, 12.0, mode="html_diorama", skip_llm=True)
 
-        # 2. Self-healing retry loop + validasi Headless Chromium nyata
+        # 2. Self-healing retry loop + validasi Headless Chromium nyata (tolak gelap/2-mesh -> sukses diorama Tusuk Sate cerah!)
         calls = []
 
         def _fake_ai(sys_p, usr_p, **kwargs):
             calls.append(usr_p)
             if len(calls) == 1:
-                return ("window.buildWorld = function(H){" + " /* broken missing updateWorld */" * 5 + "};", "mock/bad")
+                dark_2mesh = (
+                    "window.buildWorld = function(H, DATA){\n"
+                    "  H._envBuilt = true;\n"
+                    "  H.scene.background = new H.THREE.Color(0x050510);\n"
+                    "  H.sphere(H.world, 1, 0, 1, 0, 0x00aa55);\n"
+                    "  H.box(H.world, 0.4, 0.4, 0.4, 0, 2.2, 0, 0x94a3b8);\n"
+                    "};\n"
+                    "window.updateWorld = function(t, si, p, sc, H, DATA){\n"
+                    "  H.trackCam(0, 1, 0, si * 25, 22, 14, 48);\n"
+                    "};\n"
+                )
+                return dark_2mesh, "mock/dark_lazy"
             assert "PERBAIKI ERROR" in usr_p, "Attempt 2 wajib menerima umpan balik error!"
             n = len(plan["scenes"])
-            meta = ", ".join(f"{{ label: 'BEAT {i + 1}', cue: 'MOBIL' }}" for i in range(n))
+            meta = ", ".join(f"{{ label: 'BEAT {i + 1}', cue: 'TUSUK SATE' }}" for i in range(n))
             valid_js = (
-                "window.THUMB_META = { line1: 'MOBIL SPORT', line2: 'TETAP STABIL', hook: 'Rahasia downforce di aspal', stat: '300 KM/J' };\n"
+                "window.THUMB_META = { line1: 'TUSUK SATE', line2: 'JADI CUAN', hook: 'Ubah rumah jadi kedai kopi', stat: '3X RAMAI' };\n"
                 f"window.SCENE_META = [{meta}];\n"
-                "var _car = null;\n"
+                "var _S = {};\n"
                 "window.buildWorld = function(H, DATA){\n"
-                "  H.setSky(0x87ceeb, 20, 200);\n"
-                "  H.plane(H.world, 18, 220, 0, 0, 0, 0x334155);\n"
-                "  H.box(H.world, 0.5, 0.08, 220, 0, 0.04, 0, 0xffffff);\n"
-                "  _car = H.car(H.world, 0xdc2626, false);\n"
+                "  H.tJunction(H.world);\n"
+                "  _S.shop = H.shop(H.world, 0, 0, 1.5, { name: 'KEDAI KOPI' });\n"
+                "  _S.p1 = H.person(H.world, -3.5, 0, 5.2, { shirt: 0x2563eb, pose: 'wave' });\n"
+                "  _S.p2 = H.person(H.world, 3.6, 0, 5.2, { shirt: 0xe11d48, hijab: 0xf472b6, pose: 'cheer' });\n"
+                "  _S.flag = H.flag(H.world, 5.8, 0, 1.5, { scale: 0.72 });\n"
+                "  _S.coins = H.coinStack(H.world, 0, 3.8, 1.5, 6);\n"
                 "};\n"
                 "window.updateWorld = function(t, si, p, sc, H, DATA){\n"
-                "  var z = t * 8;\n"
-                "  if (_car) { _car.group.position.z = z; _car.wheels.forEach(function(w){ w.rotation.x = t * 12; }); }\n"
-                "  H.trackCam(0, 1, z, si * 25, 16, 10 + (si % 2) * 8, 50);\n"
+                "  if (_S.p1) _S.p1.pose(t, si % 2 === 0 ? 'wave' : 'talk');\n"
+                "  H.trackCam(0, 1.6, 2.5, -28 + si * 18, 26, 16 + (si % 2) * 7, 46);\n"
                 "};\n"
             )
             return valid_js, "mock/fixed"
@@ -1386,6 +1403,24 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         assert len(calls) == 2, f"Expected 2 attempts (self-heal), got {len(calls)}"
         assert res_path.exists() and res_plan.get("bespoke_ai") is True
         assert res_plan.get("ai_coder_model") == "mock/fixed"
+        html_3d = res_path.read_text(encoding="utf-8")
+        assert (
+            "_liftSkyColor" in html_3d
+            and "tJunction: function(" in html_3d
+            and "fruit: function(" in html_3d
+            and "archipelago: function(" in html_3d
+        )
+
+        # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack
+        from app.ai_scene_coder import build_bespoke_2d_html
+        sample_2d = build_bespoke_2d_html("html_whiteboard", plan, "window.drawCustomScene = function(){};")
+        render_tail = sample_2d.split("function render(t){", 1)[1].split("function seek(", 1)[0]
+        assert "drawHighlight(" not in render_tail and "drawCueTag(" not in render_tail
+
+        tpl_html = tmp_dir / "tpl_check.html"
+        build_html_animation(draft, words, 12.0, tpl_html, mode="tpl_clay", require_ai=False)
+        tpl_tail = tpl_html.read_text(encoding="utf-8").split("function render(t){", 1)[1].split("function seek(", 1)[0]
+        assert "drawHighlight(" not in tpl_tail and "drawCueTag(" not in tpl_tail
 
         # 3. Strict NO silent fallback ke template lokal statis
         fail_html = tmp_dir / "fail.html"
@@ -1407,9 +1442,17 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         assert "17.000" in combined and "INDONESIA" in combined, f"Bad copy: {id_copy}"
         assert not combined.strip().endswith("LEBIH"), f"Dangling headline: {id_copy}"
 
-        # 5. Routing topik standalone langsung ke create_video
+        # 5. Routing topik standalone langsung ke create_video + menu /properti /bisnis (home tetap 2x2)
         tg = TelegramShortsAgent(token="dummy_token_test")
-        tg.api_call = lambda method, data=None, files=None, timeout=None: {"message_id": 1}
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+        kb = tg.get_main_keyboard()
+        assert len(kb["inline_keyboard"]) == 2
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
+        tg.handle_message(12345, "/properti")
+        tg.handle_message(12345, "/bisnis")
+        tg.handle_callback(12345, "prop_biz_topics")
+        assert any("Properti" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
         orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
         act, _args, _note = orch._fallback_plan_action("Bagaimana mobil sport melaju stabil di jalan raya?")
         assert act == "create_video", f"Expected create_video, got {act}"

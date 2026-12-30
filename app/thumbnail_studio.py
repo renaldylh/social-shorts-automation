@@ -493,7 +493,6 @@ def _build_thumbnail_html(img_uri: str, copy_data: dict, theme: dict, idx: int) 
   <div class="bot-scrim"></div>
   <div class="hero-wrap">
     {hero_img_html}
-    <div class="hero-ring"></div>
   </div>
   {arrow_svg}
   <div class="spark" style="top:465px; right:52px; transform:rotate(14deg);">*</div>

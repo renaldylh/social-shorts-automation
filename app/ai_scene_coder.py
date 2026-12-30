@@ -62,11 +62,11 @@ STYLE_ART_DIRECTIONS: dict[str, dict] = {
     "html_infografis": {
         "name": "Motion Infografis",
         "focus": "brackets",
-        "bg": "#0f172a",
+        "bg": "#f0f7ff",
         "direction": (
-            "Gaya infografis dark studio mewah (#0b1120 -> #111f38) dengan aksen neon cyan #38bdf8, emas #facc15, "
-            "oranye #f97316, kartu kaca transparan, grafik batang/garis/gauge bergerak, DAN ilustrasi diagram spesifik topik "
-            "(mis. siluet mobil + vektor gaya, penampang atmosfer, peta pulau, dll.)."
+            "Gaya infografis studio CERAH & bersih (#e0f2fe -> #f8fafc) dengan aksen warna segar (biru #0284c7, "
+            "oranye #ea580c, hijau #16a34a, kuning #facc15), kartu putih berbayang lembut, grafik batang/garis/gauge bergerak, "
+            "DAN ilustrasi objek nyata spesifik topik (H2.archipelago2D, H2.flagID, H2.person2D, H2.mountain2D, H2.fruit2D, H2.car2D)!"
         ),
     },
     "tpl_kartun": {
@@ -101,11 +101,11 @@ STYLE_ART_DIRECTIONS: dict[str, dict] = {
     "tpl_robot": {
         "name": "Robot Tech",
         "focus": "tech",
-        "bg": "#0d1b3e",
+        "bg": "#dff2ff",
         "direction": (
-            "Gaya futuristik cyber blueprint biru tua (#0d1b3e -> #173a6b), garis grid neon tipis (#6ec8ff), "
-            "elemen hologram/HUD teknis, dan skema bergerak objek topik (mis. mobil sport cyber + aliran aerodinamika cyan, "
-            "spektrum panjang gelombang cahaya, sonar bawah laut, dll.)."
+            "Gaya blueprint masa depan CERAH siang hari (#cfe8ff -> #eef7ff), garis grid biru lembut (#7dd3fc), "
+            "elemen HUD cyan/oranye bersih di atas langit terang, dan ilustrasi teknis bergerak objek topik "
+            "(mis. mobil sport aerodinamis, peta kepulauan, mesin, atau anatomi buah/gunung nyata!)."
         ),
     },
     "tpl_papercut": {
@@ -162,6 +162,19 @@ STYLE_ART_DIRECTIONS: dict[str, dict] = {
 }
 
 
+def _sanitize_meta_quote_newlines(code: str) -> str:
+    """Rapikan newline tak sengaja di dalam string pendek SCENE_META / THUMB_META dari LLM."""
+    def _fix_block(m: re.Match) -> str:
+        blk = m.group(0)
+        blk = re.sub(r"'([^'\n;{}]{1,28})\r?\n\s*([^'\n;{}]{1,28})'", r"'\1\2'", blk)
+        blk = re.sub(r'"([^"\n;{}]{1,28})\r?\n\s*([^"\n;{}]{1,28})"', r'"\1\2"', blk)
+        return blk
+
+    out = re.sub(r"window\.SCENE_META\s*=\s*\[[\s\S]*?\];", _fix_block, code)
+    out = re.sub(r"window\.THUMB_META\s*=\s*\{[\s\S]*?\};", _fix_block, out)
+    return out
+
+
 def _validate_js_safety(code: str, render_mode: str) -> None:
     if not code or len(code.strip()) < 120:
         raise ValueError("Kode JavaScript dari AI terlalu pendek atau kosong.")
@@ -185,7 +198,7 @@ _BESPOKE_3D_CSS = r"""
     font-family: ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", "Segoe UI", system-ui, sans-serif;
   }
   .stage {
-    position: relative; overflow: hidden; background: #87ceeb;
+    position: relative; overflow: hidden; background: #aee2ff;
     width: min(100vw, calc(100dvh * 9 / 16));
     height: min(100dvh, calc(100vw * 16 / 9));
     container-type: inline-size;
@@ -283,12 +296,12 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 stage.insertBefore(renderer.domElement, stage.firstChild);
 
 var scene = new THREE.Scene();
-scene.background = new THREE.Color(0x87ceeb);
-scene.fog = new THREE.Fog(0x87ceeb, 55, 160);
+scene.background = new THREE.Color(0xaee2ff);
+scene.fog = new THREE.Fog(0xaee2ff, 48, 150);
 var camera = new THREE.PerspectiveCamera(42, 9 / 16, 0.1, 400);
 
-var hemi = new THREE.HemisphereLight(0xe0f2fe, 0x52657a, 0.95); scene.add(hemi);
-var sun = new THREE.DirectionalLight(0xfff5dc, 2.2);
+var hemi = new THREE.HemisphereLight(0xdff4ff, 0x7ab356, 1.05); scene.add(hemi);
+var sun = new THREE.DirectionalLight(0xfff4d8, 2.35);
 sun.position.set(22, 34, 18); sun.castShadow = true;
 var smSize = FAST_REC ? 512 : 768;
 sun.shadow.mapSize.set(smSize, smSize);
@@ -297,8 +310,13 @@ sun.shadow.camera.top = 35; sun.shadow.camera.bottom = -35;
 sun.shadow.camera.near = 2; sun.shadow.camera.far = 110;
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
 scene.add(sun); scene.add(sun.target);
-var fill = new THREE.DirectionalLight(0xbae6fd, 0.58); fill.position.set(-18, 16, -14); scene.add(fill);
+var fill = new THREE.DirectionalLight(0xbde4ff, 0.65); fill.position.set(-18, 16, -14); scene.add(fill);
 var world = new THREE.Group(); scene.add(world);
+var _autoUpdaters = [];
+var _seed = 1337;
+function _srnd(){ _seed = (_seed * 1664525 + 1013904223) >>> 0; return _seed / 4294967296; }
+function _topicText(){ return String((DATA && DATA.topic) || "") + " " + String((DATA && DATA.title) || ""); }
+function _isSpaceTopic(){ return /\b(antariksa|luar angkasa|lubang hitam|black hole|galaksi|tata surya|kosmos|astronot|meteor|planet)\b/i.test(_topicText()); }
 
 function _col(c){
   if (typeof c === "number") return c;
@@ -307,7 +325,12 @@ function _col(c){
     if (/^[0-9a-fA-F]{6}$/.test(s)) return parseInt(s, 16);
     if (/^[0-9a-fA-F]{3}$/.test(s)) return parseInt(s[0]+s[0]+s[1]+s[1]+s[2]+s[2], 16);
   }
-  return 0x38bdf8;
+  return 0xaee2ff;
+}
+function _parent(p){
+  if (p && !p.isObject3D && p.group && typeof p.group.add === "function") return p.group;
+  if (p && typeof p.add === "function") return p;
+  return world;
 }
 function _place(parent, mesh, x, y, z, o){
   o = o || {};
@@ -318,20 +341,64 @@ function _place(parent, mesh, x, y, z, o){
   if (o.sx != null || o.sy != null || o.sz != null) mesh.scale.set(o.sx == null ? 1 : o.sx, o.sy == null ? 1 : o.sy, o.sz == null ? 1 : o.sz);
   mesh.castShadow = o.cast !== false;
   mesh.receiveShadow = o.recv !== false;
-  (parent || world).add(mesh);
+  _parent(parent).add(mesh);
   return mesh;
+}
+function _liftSkyColor(hex){
+  var c = new THREE.Color(_col(hex));
+  var lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  if (_isSpaceTopic()){
+    if (lum < 0.08) return new THREE.Color(0x16264d);
+    return c;
+  }
+  if (lum < 0.45){
+    var bright = new THREE.Color(0xaee2ff);
+    c.lerp(bright, 0.78);
+    if (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.58) return bright;
+  }
+  return c;
 }
 
 var H = {
   THREE: THREE, scene: scene, camera: camera, renderer: renderer,
-  sun: sun, hemi: hemi, fill: fill, world: world,
+  sun: sun, hemi: hemi, fill: fill, world: world, _envBuilt: false,
   clamp: clamp, clamp01: clamp01, lerp: lerp, smooth: smooth,
   easeOutBack: easeOutBack, easeOutCubic: easeOutCubic, easeInOut: easeInOut,
+  isSpaceTopic: _isSpaceTopic,
   setSky: function(hex, near, far){
-    var col = _col(hex);
-    scene.background = new THREE.Color(col);
-    scene.fog = new THREE.Fog(col, near == null ? 55 : near, far == null ? 160 : far);
-    stage.style.background = "#" + ("000000" + col.toString(16)).slice(-6);
+    var col = _liftSkyColor(hex);
+    scene.background = col.clone();
+    scene.fog = new THREE.Fog(col.clone(), near == null ? 48 : Math.max(24, near), far == null ? 150 : Math.max(95, far));
+    stage.style.background = "#" + col.getHexString();
+  },
+  speckleTex: function(base, dots, rep){
+    var cv = document.createElement("canvas"); cv.width = cv.height = 256;
+    var ctx = cv.getContext("2d"); ctx.fillStyle = base || "#79b657"; ctx.fillRect(0, 0, 256, 256);
+    var ds = (Array.isArray(dots) && dots.length) ? dots : ["#5da24a", "#93c96e", "#6cab52"];
+    for (var i = 0; i < 2000; i++){
+      ctx.fillStyle = ds[i % ds.length];
+      ctx.globalAlpha = 0.16 + _srnd() * 0.28;
+      ctx.fillRect(_srnd() * 256, _srnd() * 256, 2 + _srnd() * 3, 2 + _srnd() * 3);
+    }
+    var tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rep || 8, rep || 8);
+    tex.colorSpace = THREE.SRGBColorSpace; return tex;
+  },
+  stripesTex: function(c1, c2, rep){
+    var cv = document.createElement("canvas"); cv.width = 256; cv.height = 64;
+    var ctx = cv.getContext("2d");
+    for (var i = 0; i < 8; i++){ ctx.fillStyle = i % 2 ? (c1 || "#0e9594") : (c2 || "#ffffff"); ctx.fillRect(i * 32, 0, 32, 64); }
+    var tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rep || 1, 1);
+    tex.colorSpace = THREE.SRGBColorSpace; return tex;
+  },
+  checkerTex: function(c1, c2, rep){
+    var cv = document.createElement("canvas"); cv.width = cv.height = 128;
+    var ctx = cv.getContext("2d");
+    for (var y = 0; y < 4; y++) for (var x = 0; x < 4; x++){ ctx.fillStyle = (x + y) % 2 ? (c1 || "#0e9594") : (c2 || "#fff6e3"); ctx.fillRect(x * 32, y * 32, 32, 32); }
+    var tex = new THREE.CanvasTexture(cv);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rep || 4, rep || 4);
+    tex.colorSpace = THREE.SRGBColorSpace; return tex;
   },
   mat: function(color, o){
     o = o || {};
@@ -342,15 +409,20 @@ var H = {
       flatShading: !!o.flatShading,
       side: o.doubleSide ? THREE.DoubleSide : THREE.FrontSide
     };
+    if (o.map) cfg.map = o.map;
     if (o.emissive != null) { cfg.emissive = _col(o.emissive); cfg.emissiveIntensity = o.emissiveIntensity == null ? 0.55 : o.emissiveIntensity; }
     if (o.transparent || (o.opacity != null && o.opacity < 0.99)) { cfg.transparent = true; cfg.opacity = o.opacity == null ? 0.75 : o.opacity; }
     return new THREE.MeshStandardMaterial(cfg);
   },
   group: function(p, x, y, z){
     var g = new THREE.Group(); g.position.set(x || 0, y || 0, z || 0);
-    (p || world).add(g); return g;
+    _parent(p).add(g); g.group = g; return g;
   },
-  box: function(p, w, h, d, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.BoxGeometry(w, h, d), o.mat || H.mat(c, o)), x, y, z, o); },
+  box: function(p, w, h, d, x, y, z, c, o){
+    o = o || {};
+    var bw = Math.max(0.04, Math.abs(w || 1)), bh = Math.max(0.04, Math.abs(h || 1)), bd = Math.max(0.04, Math.abs(d || 1));
+    return _place(p, new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), o.mat || H.mat(c, o)), x, y, z, o);
+  },
   cyl: function(p, rt, rb, h, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, o.seg || 16), o.mat || H.mat(c, o)), x, y, z, o); },
   sphere: function(p, r, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.SphereGeometry(r, o.seg || 20, o.segY || 14), o.mat || H.mat(c, o)), x, y, z, o); },
   cone: function(p, r, h, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.ConeGeometry(r, h, o.seg || 16), o.mat || H.mat(c, o)), x, y, z, o); },
@@ -361,7 +433,23 @@ var H = {
     m.rotation.x = -Math.PI / 2;
     m.position.set(x || 0, y || 0, z || 0);
     m.castShadow = false; m.receiveShadow = true;
-    (p || world).add(m); return m;
+    _parent(p).add(m); return m;
+  },
+  lathe: function(p, pts2d, x, y, z, c, o){
+    o = o || {};
+    var v2 = (pts2d || [[0.01,0],[0.6,0.4],[0.01,1]]).map(function(q){ return Array.isArray(q) ? new THREE.Vector2(Math.max(0.002, q[0]), q[1]) : q; });
+    var geo = new THREE.LatheGeometry(v2, o.seg || 20);
+    return _place(p, new THREE.Mesh(geo, o.mat || H.mat(c, o)), x, y, z, o);
+  },
+  extrude: function(p, pts2d, depth, x, y, z, c, o){
+    o = o || {};
+    var arr = pts2d || [[-0.5,-0.5],[0.5,-0.5],[0.5,0.5],[-0.5,0.5]];
+    var sh = new THREE.Shape();
+    arr.forEach(function(q, i){ var px = Array.isArray(q) ? q[0] : q.x, py = Array.isArray(q) ? q[1] : q.y; if (i === 0) sh.moveTo(px, py); else sh.lineTo(px, py); });
+    sh.closePath();
+    var bevel = o.bevel !== false;
+    var geo = new THREE.ExtrudeGeometry(sh, { depth: depth == null ? 0.35 : depth, bevelEnabled: bevel, bevelThickness: bevel ? 0.06 : 0, bevelSize: bevel ? 0.05 : 0, bevelSegments: 2 });
+    return _place(p, new THREE.Mesh(geo, o.mat || H.mat(c, o)), x, y, z, o);
   },
   tube: function(p, pts, r, c, o){
     o = o || {};
@@ -371,7 +459,7 @@ var H = {
     var m = new THREE.Mesh(geo, o.mat || H.mat(c, o));
     m.castShadow = o.cast !== false; m.receiveShadow = o.recv !== false;
     m.curve = curve;
-    (p || world).add(m); return m;
+    _parent(p).add(m); return m;
   },
   sign: function(p, txt, w, h, x, y, z, bg, fg){
     var g = H.group(p, x, y, z);
@@ -432,15 +520,414 @@ var H = {
   },
   cloud: function(p, x, y, z, s){
     var g = H.group(p, x, y, z); g.scale.setScalar(s || 1);
-    H.sphere(g, 1.3, 0, 0, 0, 0xffffff, { sy: 0.56, cast: false, roughness: 0.95 });
-    H.sphere(g, 0.95, -1.1, -0.1, 0.1, 0xffffff, { sy: 0.52, cast: false, roughness: 0.95 });
-    H.sphere(g, 1.0, 1.15, -0.08, -0.1, 0xffffff, { sy: 0.52, cast: false, roughness: 0.95 });
+    H.sphere(g, 1.3, 0, 0, 0, 0xffffff, { sy: 0.56, cast: false, recv: false, roughness: 0.95 });
+    H.sphere(g, 0.95, -1.1, -0.1, 0.1, 0xffffff, { sy: 0.52, cast: false, recv: false, roughness: 0.95 });
+    H.sphere(g, 1.0, 1.15, -0.08, -0.1, 0xffffff, { sy: 0.52, cast: false, recv: false, roughness: 0.95 });
     return g;
+  },
+  env: function(theme, o){
+    o = o || {};
+    var th = String(theme || "meadow").toLowerCase();
+    H._envBuilt = true;
+    var g = H.group(world, 0, 0, 0);
+    var skyHex = th === "ocean" || th === "archipelago" ? 0x7dd3fc : (th === "room" ? 0xfff3d6 : (th === "mountain" ? 0x99d9ff : 0xaee2ff));
+    H.setSky(o.sky || skyHex, 52, 165);
+    var sunBall = new THREE.Mesh(new THREE.SphereGeometry(2.6, 18, 14), new THREE.MeshBasicMaterial({ color: 0xffdf7e, fog: false }));
+    sunBall.position.set(-24, 24, -40);
+    g.add(sunBall);
+    var clouds = [];
+    for (var ci = 0; ci < 6; ci++){
+      var cx = -30 + ci * 12 + (_srnd() - 0.5) * 4;
+      var cy = 14 + (ci % 3) * 2.8;
+      var cz = -28 + (ci % 2) * 14;
+      var cg = H.cloud(g, cx, cy, cz, 1.2 + (ci % 3) * 0.45);
+      clouds.push({ g: cg, x0: cx, spd: 0.55 + (ci % 3) * 0.25 });
+    }
+    var water = null;
+    if (th === "ocean" || th === "archipelago"){
+      var wTex = H.speckleTex("#18b2d6", ["#0ea5c6", "#38d9f0", "#7ee8fa"], 14);
+      var wMat = new THREE.MeshStandardMaterial({ map: wTex, roughness: 0.28, metalness: 0.12 });
+      water = H.plane(g, 140, 140, 0, 0, 0, 0x22b8cf, { mat: wMat });
+      for (var ri = 0; ri < 14; ri++){
+        var rx = -24 + (ri % 5) * 12, rz = -22 + Math.floor(ri / 5) * 16;
+        H.box(g, 2.8, 0.04, 0.22, rx, 0.03, rz, 0xe0f7ff, { cast: false, recv: false, transparent: true, opacity: 0.65 });
+      }
+      var waveObj = [];
+      g.children.forEach(function(ch){ if (ch.isMesh && ch.geometry && ch.geometry.type === "BoxGeometry") waveObj.push({ m: ch, x0: ch.position.x }); });
+      var updOcean = function(t){
+        clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; });
+        waveObj.forEach(function(w, idx){ w.m.position.x = w.x0 + Math.sin(t * 1.6 + idx) * 0.9; });
+        wTex.offset.x = (t * 0.03) % 1; wTex.offset.y = (t * 0.015) % 1;
+      };
+      _autoUpdaters.push(updOcean);
+      return { group: g, clouds: clouds, water: water, update: updOcean };
+    }
+    if (th === "room"){
+      var fTex = H.checkerTex("#f2dfbc", "#e4c99b", 10);
+      H.plane(g, 80, 80, 0, 0, 0, 0xe8d8ae, { mat: new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.78 }) });
+      H.box(g, 42, 16, 0.6, 0, 8, -14, 0xfff8eb, { cast: false, roughness: 0.92 });
+      H.box(g, 42, 0.6, 0.75, 0, 0.3, -13.7, 0xc8a27a, { cast: false });
+      H.box(g, 6.2, 5.2, 0.16, 0, 7.5, -13.65, 0x87ceeb, { cast: false, emissive: 0xbae6fd, emissiveIntensity: 0.35 });
+      H.box(g, 6.6, 0.25, 0.35, 0, 4.9, -13.55, 0xffffff, { cast: false });
+      H.box(g, 6.6, 0.25, 0.35, 0, 10.1, -13.55, 0xffffff, { cast: false });
+      H.box(g, 0.22, 5.2, 0.3, 0, 7.5, -13.55, 0xffffff, { cast: false });
+      var updRoom = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
+      _autoUpdaters.push(updRoom);
+      return { group: g, clouds: clouds, water: null, update: updRoom };
+    }
+    var gTex = H.speckleTex(th === "city" ? "#88c468" : "#79b657", ["#5da24a", "#93c96e", "#6cab52"], 16);
+    H.plane(g, 140, 140, 0, 0, 0, 0x79b657, { mat: new THREE.MeshStandardMaterial({ map: gTex, roughness: 0.95 }) });
+    if (th === "city"){
+      var aTex = H.speckleTex("#434b57", ["#374151", "#525c6b", "#64748b"], 10);
+      H.plane(g, 12, 140, 0, 0.03, 0, 0x3d4450, { mat: new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.92 }) });
+      H.box(g, 2.2, 0.16, 140, -7.1, 0.08, 0, 0xe2e8f0, { cast: false });
+      H.box(g, 2.2, 0.16, 140, 7.1, 0.08, 0, 0xe2e8f0, { cast: false });
+      for (var zi = -60; zi <= 60; zi += 6){
+        H.box(g, 0.32, 0.03, 2.8, 0, 0.05, zi, 0xffffff, { cast: false });
+      }
+    }
+    [[-34, -36, 14, 0x6aa84f], [0, -46, 18, 0x5d9c52], [32, -34, 15, 0x74b35e], [-40, -4, 13, 0x649e50], [42, -6, 13, 0x6aa84f]].forEach(function(h){
+      H.sphere(g, h[2], h[0], -h[2] * 0.68, h[1], h[3], { flatShading: true, seg: 10, segY: 8, sy: 0.62, cast: false });
+    });
+    var updLand = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
+    _autoUpdaters.push(updLand);
+    return { group: g, clouds: clouds, water: null, update: updLand };
+  },
+  person: function(p, x, y, z, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(o.scale || 1);
+    var skin = o.skin || 0xffd5b0, shirt = o.shirt || 0x2563eb, pants = o.pants || 0x334155, hair = o.hair || 0x3b2618;
+    var leftLeg = H.group(g, -0.22, 0.92, 0);
+    H.cyl(leftLeg, 0.14, 0.12, 0.78, 0, -0.39, 0, pants, { seg: 10 });
+    H.box(leftLeg, 0.24, 0.16, 0.42, 0, -0.84, 0.08, 0x1e293b);
+    var rightLeg = H.group(g, 0.22, 0.92, 0);
+    H.cyl(rightLeg, 0.14, 0.12, 0.78, 0, -0.39, 0, pants, { seg: 10 });
+    H.box(rightLeg, 0.24, 0.16, 0.42, 0, -0.84, 0.08, 0x1e293b);
+    H.sphere(g, 0.35, 0, 0.92, 0, pants, { sy: 0.55, seg: 12, segY: 8 });
+    var body = H.group(g, 0, 0.95, 0);
+    H.cyl(body, 0.42, 0.36, 1.04, 0, 0.46, 0, shirt, { seg: 14 });
+    H.sphere(body, 0.40, 0, 0.94, 0, shirt, { sy: 0.42, seg: 14, segY: 8 });
+    H.cyl(body, 0.14, 0.16, 0.22, 0, 1.08, 0, skin, { seg: 10 });
+    var leftArm = H.group(body, -0.46, 0.88, 0);
+    H.cyl(leftArm, 0.12, 0.10, 0.68, 0, -0.32, 0, shirt, { seg: 10 });
+    H.sphere(leftArm, 0.13, 0, -0.70, 0, skin, { seg: 10, segY: 8 });
+    var rightArm = H.group(body, 0.46, 0.88, 0);
+    H.cyl(rightArm, 0.12, 0.10, 0.68, 0, -0.32, 0, shirt, { seg: 10 });
+    H.sphere(rightArm, 0.13, 0, -0.70, 0, skin, { seg: 10, segY: 8 });
+    var head = H.group(body, 0, 1.48, 0);
+    H.sphere(head, 0.44, 0, 0, 0, skin, { seg: 18, segY: 14 });
+    if (o.hijab){
+      H.sphere(head, 0.48, 0, 0.04, -0.05, o.hijab, { seg: 16, segY: 12 });
+      H.sphere(head, 0.39, 0, 0, 0.10, skin, { seg: 14, segY: 10 });
+    } else {
+      H.sphere(head, 0.45, 0, 0.11, -0.04, hair, { sy: 0.82, seg: 16, segY: 10 });
+      if (o.female){
+        H.sphere(head, 0.22, 0, -0.05, -0.42, hair, { sy: 1.25, seg: 12, segY: 10 });
+      }
+    }
+    if (o.hat){
+      H.cyl(head, 0.56, 0.56, 0.08, 0, 0.32, 0, o.hat, { seg: 16 });
+      H.cyl(head, 0.34, 0.38, 0.32, 0, 0.48, 0, o.hat, { seg: 16 });
+    }
+    H.sphere(head, 0.08, -0.15, 0.04, 0.39, 0xffffff, { seg: 10, segY: 8, cast: false });
+    H.sphere(head, 0.08, 0.15, 0.04, 0.39, 0xffffff, { seg: 10, segY: 8, cast: false });
+    H.sphere(head, 0.042, -0.15, 0.04, 0.445, 0x1e293b, { seg: 8, segY: 6, cast: false });
+    H.sphere(head, 0.042, 0.15, 0.04, 0.445, 0x1e293b, { seg: 8, segY: 6, cast: false });
+    var smile = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.024, 8, 12, Math.PI), H.mat(0xd94848, { roughness: 0.4 }));
+    smile.position.set(0, -0.10, 0.40); smile.rotation.z = Math.PI; smile.castShadow = false;
+    head.add(smile);
+    var hasCustomPose = false;
+    var applyPose = function(t, mode, speed){
+      var sp = speed || 1;
+      var m = String(mode || "wave").toLowerCase();
+      body.position.y = 0.95 + Math.sin(t * 3 * sp) * 0.025;
+      leftLeg.rotation.x = 0; rightLeg.rotation.x = 0;
+      leftArm.rotation.set(0, 0, 0.12); rightArm.rotation.set(0, 0, -0.12);
+      head.rotation.set(Math.sin(t * 2 * sp) * 0.05, Math.sin(t * 1.4 * sp) * 0.12, 0);
+      if (m === "walk"){
+        var sw = Math.sin(t * 6.5 * sp);
+        leftLeg.rotation.x = sw * 0.55; rightLeg.rotation.x = -sw * 0.55;
+        leftArm.rotation.x = -sw * 0.45; rightArm.rotation.x = sw * 0.45;
+      } else if (m === "wave"){
+        rightArm.rotation.z = -2.45 + Math.sin(t * 7 * sp) * 0.35;
+        leftArm.rotation.z = 0.25 + Math.sin(t * 2.5 * sp) * 0.08;
+      } else if (m === "cheer"){
+        leftArm.rotation.z = 2.55 + Math.sin(t * 6 * sp) * 0.22;
+        rightArm.rotation.z = -2.55 - Math.sin(t * 6 * sp) * 0.22;
+        body.position.y = 0.95 + Math.abs(Math.sin(t * 5 * sp)) * 0.16;
+      } else if (m === "point"){
+        rightArm.rotation.x = -1.35 + Math.sin(t * 3 * sp) * 0.1;
+        rightArm.rotation.z = -0.18;
+      } else if (m === "talk"){
+        leftArm.rotation.x = -0.55 + Math.sin(t * 5 * sp) * 0.28;
+        rightArm.rotation.x = -0.65 - Math.sin(t * 4.5 * sp) * 0.32;
+        head.rotation.x = Math.sin(t * 4.2 * sp) * 0.09;
+      } else if (m === "think"){
+        rightArm.rotation.x = -1.85; rightArm.rotation.z = 0.35;
+        head.rotation.z = 0.12;
+      }
+    };
+    _autoUpdaters.push(function(t){ if (!hasCustomPose) applyPose(t, o.pose || "wave", 1); });
+    return {
+      group: g, body: body, head: head, leftArm: leftArm, rightArm: rightArm, leftLeg: leftLeg, rightLeg: rightLeg,
+      pose: function(t, mode, speed){ hasCustomPose = true; applyPose(t, mode, speed); }
+    };
+  },
+  flag: function(p, x, y, z, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(o.scale || 1);
+    var poleH = o.height || 5.8;
+    var fw = o.width || 3.4, fh = o.flagHeight || 2.1;
+    var topCol = o.topColor == null ? 0xef4444 : o.topColor;
+    var botCol = o.botColor == null ? 0xffffff : o.botColor;
+    H.cyl(g, 0.45, 0.58, 0.36, 0, 0.18, 0, 0x94a3b8, { seg: 16 });
+    H.cyl(g, 0.07, 0.10, poleH, 0, poleH / 2 + 0.18, 0, 0xe2e8f0, { metalness: 0.55, roughness: 0.28, seg: 12 });
+    H.sphere(g, 0.18, 0, poleH + 0.24, 0, 0xfacc15, { metalness: 0.65, roughness: 0.25 });
+    var segs = 8, segW = fw / segs, slices = [];
+    var clothY = poleH - fh / 2 + 0.05;
+    for (var i = 0; i < segs; i++){
+      var sg = H.group(g, 0.1 + i * segW + segW / 2, clothY, 0);
+      H.box(sg, segW + 0.02, fh / 2, 0.06, 0, fh / 4, 0, topCol, { roughness: 0.72, cast: false });
+      H.box(sg, segW + 0.02, fh / 2, 0.06, 0, -fh / 4, 0, botCol, { roughness: 0.72, cast: false });
+      slices.push(sg);
+    }
+    var updFlag = function(t){
+      for (var i = 0; i < slices.length; i++){
+        var frac = (i + 1) / slices.length;
+        slices[i].position.z = Math.sin(t * 4.4 - i * 0.65) * 0.28 * frac;
+        slices[i].rotation.y = Math.cos(t * 4.4 - i * 0.65) * 0.22 * frac;
+      }
+    };
+    _autoUpdaters.push(updFlag);
+    return { group: g, slices: slices, update: updFlag };
+  },
+  island: function(p, x, y, z, s, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s || 1);
+    H.cyl(g, 3.6, 3.9, 0.10, 0, 0.03, 0, 0xe0f7ff, { seg: 22, cast: false, transparent: true, opacity: 0.85 });
+    H.cyl(g, 2.9, 3.45, 0.45, 0, 0.22, 0, 0xf3d59c, { seg: 18, roughness: 0.92 });
+    var gt = H.speckleTex("#5eb854", ["#4a9c42", "#7cd46d", "#3d8538"], 4);
+    H.sphere(g, 2.2, -0.3, 0.35, 0, 0x5eb854, { sy: 0.42, seg: 14, segY: 8, flatShading: true, mat: H.mat(0x5eb854, { map: gt, flatShading: true, roughness: 0.9 }) });
+    H.sphere(g, 1.45, 1.15, 0.28, 0.45, 0x4da846, { sy: 0.45, seg: 12, segY: 7, flatShading: true });
+    H.tree(g, -0.8, 0.85, -0.3, 0.72, 0x2f9e44);
+    H.tree(g, 0.85, 0.72, 0.55, 0.58, 0x40c057);
+    if (o.withFlag) H.flag(g, 0, 0.9, -0.1, { scale: 0.58 });
+    return g;
+  },
+  mountain: function(p, x, y, z, s, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s || 1);
+    var rock = o.volcano ? 0x5c5750 : 0x5a9e52;
+    H.cone(g, 3.8, 6.2, 0, 3.1, 0, rock, { seg: 9, flatShading: true, roughness: 0.92 });
+    H.cone(g, 2.6, 4.1, -2.5, 2.05, 0.9, 0x4e8f48, { seg: 8, flatShading: true, roughness: 0.94 });
+    H.cone(g, 2.3, 3.6, 2.6, 1.8, -0.6, 0x62a858, { seg: 8, flatShading: true, roughness: 0.94 });
+    if (o.volcano){
+      H.cyl(g, 1.15, 1.55, 0.9, 0, 5.75, 0, 0x47423c, { seg: 9, flatShading: true });
+      H.cyl(g, 0.85, 0.85, 0.25, 0, 6.18, 0, 0xf97316, { emissive: 0xea580c, emissiveIntensity: 0.95, seg: 10 });
+      var puffs = [];
+      for (var pi = 0; pi < 5; pi++){
+        var pf = H.sphere(g, 0.65, 0, 6.8, 0, 0xe2e8f0, { seg: 10, segY: 8, cast: false, transparent: true, opacity: 0.85 });
+        puffs.push({ m: pf, ph: pi / 5 });
+      }
+      _autoUpdaters.push(function(t){
+        puffs.forEach(function(pf){
+          var cyc = (t * 0.28 + pf.ph) % 1;
+          pf.m.position.set(Math.sin(cyc * 5 + pf.ph * 8) * 0.65, 6.5 + cyc * 4.4, Math.cos(cyc * 4) * 0.4);
+          var sc = 0.55 + cyc * 1.45;
+          pf.m.scale.setScalar(sc);
+          pf.m.material.opacity = 0.82 * Math.sin(cyc * Math.PI);
+        });
+      });
+    } else {
+      H.cone(g, 1.45, 2.1, 0, 5.2, 0, 0xf8fafc, { seg: 9, flatShading: true, roughness: 0.8 });
+    }
+    H.tree(g, -2.0, 0.0, 2.8, 0.72, 0x2f9e44);
+    H.tree(g, 1.8, 0.0, 2.9, 0.66, 0x37b24d);
+    return g;
+  },
+  fruit: function(p, kind, x, y, z, s){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s || 1);
+    var k = String(kind || "apple").toLowerCase();
+    if (k === "apple" || k === "apel"){
+      var pts = [[0.01,0.08],[0.38,0.0],[0.78,0.22],[0.96,0.68],[0.92,1.18],[0.64,1.54],[0.24,1.58],[0.01,1.38]];
+      H.lathe(g, pts, 0, 0, 0, 0xe03131, { seg: 22, roughness: 0.28, metalness: 0.06 });
+      H.tube(g, [[0,1.36,0],[0.04,1.68,0],[0.16,1.92,0]], 0.055, 0x6b4226);
+      H.extrude(g, [[0,0],[0.22,0.18],[0.58,0.14],[0.72,0.0],[0.48,-0.16],[0.16,-0.10]], 0.04, 0.06, 1.66, 0, 0x37b24d, { rz: 0.35, bevel: false });
+    } else if (k === "orange" || k === "jeruk"){
+      H.sphere(g, 0.88, 0, 0.88, 0, 0xff922b, { sy: 0.94, seg: 22, segY: 16, roughness: 0.52 });
+      H.cyl(g, 0.12, 0.18, 0.10, 0, 1.72, 0, 0x3b873e, { seg: 10 });
+      H.tube(g, [[0,1.72,0],[0.05,1.92,0]], 0.045, 0x5c3a21);
+      H.extrude(g, [[0,0],[0.26,0.16],[0.62,0.08],[0.30,-0.14]], 0.04, 0.05, 1.82, 0, 0x2f9e44, { rz: 0.28, bevel: false });
+    } else if (k === "banana" || k === "pisang"){
+      H.tube(g, [[-0.85,0.35,0],[-0.35,0.85,0],[0.35,0.92,0],[0.88,0.45,0]], 0.24, 0xffd43b, { segs: 28, radSegs: 12, roughness: 0.42 });
+      H.sphere(g, 0.14, -0.88, 0.32, 0, 0x5c3a21, { seg: 8, segY: 6 });
+      H.sphere(g, 0.12, 0.90, 0.42, 0, 0x5c3a21, { seg: 8, segY: 6 });
+    } else if (k === "strawberry" || k === "stroberi"){
+      var sPts = [[0.01,0.02],[0.18,0.15],[0.52,0.62],[0.78,1.12],[0.68,1.52],[0.01,1.62]];
+      H.lathe(g, sPts, 0, 0, 0, 0xe63946, { seg: 20, roughness: 0.42 });
+      for (var ai = 0; ai < 6; ai++){
+        var ang = ai / 6 * Math.PI * 2;
+        H.extrude(g, [[0,0],[0.18,0.08],[0.45,0],[0.18,-0.08]], 0.03, 0, 1.56, 0, 0x2f9e44, { ry: ang, rz: -0.25, bevel: false });
+      }
+      H.cyl(g, 0.04, 0.06, 0.28, 0, 1.72, 0, 0x2b8a3e, { seg: 8 });
+    } else if (k === "watermelon" || k === "semangka"){
+      H.sphere(g, 1.05, 0, 0.95, 0, 0x2b8a3e, { sx: 1.15, sy: 0.95, seg: 22, segY: 16, roughness: 0.38 });
+      for (var wi = 0; wi < 4; wi++){
+        H.torus(g, 0.98, 0.055, 0, 0.95, 0, 0x8ce99a, { ry: wi * Math.PI / 4, sx: 1.15, sy: 0.95, cast: false });
+      }
+      H.tube(g, [[0,1.90,0],[0.12,2.14,0.06],[0.26,2.08,0.12]], 0.04, 0x5c3a21);
+    } else {
+      var mPts = [[0.01,0.06],[0.42,0.22],[0.72,0.72],[0.66,1.28],[0.38,1.62],[0.01,1.68]];
+      H.lathe(g, mPts, 0, 0, 0, 0xfcc419, { seg: 20, roughness: 0.36 });
+      H.tube(g, [[0,1.64,0],[0.08,1.88,0]], 0.045, 0x5c3a21);
+      H.extrude(g, [[0,0],[0.24,0.15],[0.60,0.06],[0.28,-0.12]], 0.04, 0.05, 1.76, 0, 0x2f9e44, { rz: 0.22, bevel: false });
+    }
+    return g;
+  },
+  building: function(p, x, y, z, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.rotation.y = o.ry || 0;
+    var w = o.w || 4.0, d = o.d || 3.4, h = o.h || 2.8;
+    var wall = o.wall || 0xfff3d6, roof = o.roof || 0xc8553d;
+    H.box(g, w, h, d, 0, h / 2, 0, wall, { roughness: 0.86 });
+    H.box(g, w + 0.24, 0.24, d + 0.24, 0, 0.12, 0, 0xffffff);
+    var roofGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.78, o.roofH || 1.7, 4);
+    var rMesh = new THREE.Mesh(roofGeo, H.mat(roof, { roughness: 0.82, flatShading: true }));
+    rMesh.rotation.y = Math.PI / 4; rMesh.position.y = h + (o.roofH || 1.7) / 2;
+    rMesh.castShadow = true; rMesh.receiveShadow = true; g.add(rMesh);
+    H.box(g, 0.92, 1.7, 0.12, -w * 0.22, 0.85, d / 2 + 0.03, 0x0e9594);
+    H.box(g, 1.05, 0.95, 0.12, w * 0.22, 1.5, d / 2 + 0.03, 0x93c5fd, { emissive: 0x60a5fa, emissiveIntensity: 0.15, cast: false });
+    if (o.signText) H.sign(g, o.signText, Math.min(2.8, w * 0.8), 0.56, 0, h - 0.18, d / 2 + 0.14, o.signBg || "#0e9594", "#ffffff");
+    return g;
+  },
+  boat: function(p, x, y, z, color){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    H.box(g, 1.5, 0.52, 3.6, 0, 0.34, 0, color || 0xef4444, { roughness: 0.45 });
+    H.cone(g, 0.92, 1.25, 0, 0.34, 2.35, color || 0xef4444, { rx: Math.PI / 2, seg: 4 });
+    H.box(g, 1.12, 0.82, 1.55, 0, 0.92, -0.35, 0xffffff, { roughness: 0.55 });
+    H.box(g, 1.16, 0.36, 0.72, 0, 1.05, 0.15, 0x7dd3fc, { cast: false });
+    H.flag(g, 0, 1.32, -0.9, { scale: 0.30, height: 2.2 });
+    var bx = g.position.x, by = g.position.y;
+    _autoUpdaters.push(function(t){ g.rotation.z = Math.sin(t * 2.4 + bx) * 0.06; g.position.y = by + Math.sin(t * 2.0 + bx) * 0.08; });
+    return g;
+  },
+  heart3D: function(p, x, y, z, s, color){
+    var pts = [[0,-0.9],[-0.65,-0.32],[-0.95,0.28],[-0.62,0.82],[-0.18,0.82],[0,0.46],[0.18,0.82],[0.62,0.82],[0.95,0.28],[0.65,-0.32]];
+    var m = H.extrude(p, pts, 0.36, x || 0, y || 0, z || 0, color || 0xef4444, { sx: s || 1, sy: s || 1, sz: s || 1, roughness: 0.32 });
+    return m;
+  },
+  lotOutline: function(p, w, d, x, z, color){
+    var lw = w || 9.2, ld = d || 8.5, lx = x || 0, lz = z || 0, col = color || 0xffd93b;
+    var g = H.group(p, lx, 0, lz);
+    var m = H.mat(col, { emissive: col, emissiveIntensity: 0.65, roughness: 0.35 });
+    H.box(g, lw, 0.12, 0.24, 0, 0.08, -ld / 2, col, { mat: m, cast: false });
+    H.box(g, lw, 0.12, 0.24, 0, 0.08, ld / 2, col, { mat: m, cast: false });
+    H.box(g, 0.24, 0.12, ld, -lw / 2, 0.08, 0, col, { mat: m, cast: false });
+    H.box(g, 0.24, 0.12, ld, lw / 2, 0.08, 0, col, { mat: m, cast: false });
+    [[-lw/2,-ld/2],[lw/2,-ld/2],[-lw/2,ld/2],[lw/2,ld/2]].forEach(function(cp){
+      H.cyl(g, 0.18, 0.22, 0.9, cp[0], 0.45, cp[1], 0xe4572e, { seg: 8 });
+      H.sphere(g, 0.20, cp[0], 0.96, cp[1], col, { mat: m, cast: false });
+    });
+    return g;
+  },
+  tJunction: function(p, o){
+    o = o || {};
+    if (!H._envBuilt) H.env("meadow");
+    var g = H.group(p || world, 0, 0, 0);
+    var aTex = H.speckleTex("#434b57", ["#374151", "#525c6b", "#64748b"], 10);
+    var roadMat = new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.92 });
+    H.plane(g, 80, 7.5, 0, 0.03, 10.5, 0x3d4450, { mat: roadMat });
+    H.plane(g, 7.5, 42, 0, 0.032, 31.5, 0x3d4450, { mat: roadMat });
+    H.box(g, 80, 0.16, 1.35, 0, 0.08, 6.1, 0xe2e8f0, { cast: false });
+    H.box(g, 36.2, 0.16, 1.35, -21.9, 0.08, 14.9, 0xe2e8f0, { cast: false });
+    H.box(g, 36.2, 0.16, 1.35, 21.9, 0.08, 14.9, 0xe2e8f0, { cast: false });
+    H.box(g, 1.35, 0.16, 38, -4.42, 0.08, 33.9, 0xe2e8f0, { cast: false });
+    H.box(g, 1.35, 0.16, 38, 4.42, 0.08, 33.9, 0xe2e8f0, { cast: false });
+    for (var mx = -36; mx <= 36; mx += 5.2){
+      H.box(g, 2.2, 0.03, 0.24, mx, 0.055, 10.5, 0xffffff, { cast: false });
+    }
+    for (var mz = 16; mz <= 48; mz += 5.2){
+      H.box(g, 0.24, 0.03, 2.2, 0, 0.055, mz, 0xffffff, { cast: false });
+    }
+    H.box(g, 9.4, 0.08, 8.6, 0, 0.04, 1.5, 0xe8d8ae, { cast: false, roughness: 0.95 });
+    H.lotOutline(g, 9.2, 8.5, 0, 1.5, 0xffd93b);
+    H.building(g, -11.5, 0, 1.5, { w: 6.2, d: 5.2, h: 3.1, wall: 0xfff3b0, roof: 0xc8553d });
+    H.building(g, 11.5, 0, 1.5, { w: 6.2, d: 5.2, h: 3.1, wall: 0xdbeafe, roof: 0x2a9d8f });
+    H.tree(g, -16.8, 0, 2.0, 1.15, 0x3b9e44);
+    H.tree(g, 16.8, 0, 2.0, 1.15, 0x40c057);
+    H.tree(g, -11.5, 0, -6.5, 1.25, 0x2f9e44);
+    H.tree(g, 11.5, 0, -6.5, 1.2, 0x51cf66);
+    return { group: g, lotPos: { x: 0, y: 0, z: 1.5 } };
+  },
+  shop: function(p, x, y, z, o){
+    o = o || {};
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.rotation.y = o.ry || 0;
+    var w = o.w || 5.2, d = o.d || 4.0, h = o.h || 3.1;
+    var wall = o.wall || 0xfff3d6, stripe = o.stripe || "#e4572e", shopName = o.name || "KEDAI KOPI";
+    var tileMat = new THREE.MeshStandardMaterial({ map: H.checkerTex("#0e9594", "#fff6e3", 4), roughness: 0.72 });
+    H.box(g, w + 1.4, 0.16, d + 2.2, 0, 0.08, 0.65, 0xffffff, { mat: tileMat, cast: false });
+    H.box(g, w, h, d, 0, h / 2 + 0.16, -0.3, wall, { roughness: 0.8 });
+    H.box(g, w + 0.3, 0.35, d + 0.3, 0, h + 0.3, -0.3, stripe, { roughness: 0.65 });
+    H.box(g, w * 0.66, 1.35, 0.12, -0.3, 1.65, d / 2 - 0.25, 0xbae6fd, { emissive: 0x7dd3fc, emissiveIntensity: 0.2, cast: false });
+    H.box(g, w * 0.68, 0.92, 0.68, -0.3, 0.62, d / 2 + 0.1, 0x9c6644);
+    H.box(g, 0.95, 2.0, 0.12, w * 0.36, 1.16, d / 2 - 0.25, 0x0e9594);
+    [0xffb703, 0xff5b7f, 0x40c057, 0x38bdf8].forEach(function(jc, idx){
+      H.cyl(g, 0.12, 0.12, 0.30, -1.3 + idx * 0.55, 1.24, d / 2 + 0.15, jc, { seg: 10, cast: false });
+    });
+    var awnMat = new THREE.MeshStandardMaterial({ map: H.stripesTex(stripe, "#ffffff", 2), roughness: 0.82, side: THREE.DoubleSide });
+    H.box(g, w + 0.5, 0.10, 1.65, 0, h - 0.28, d / 2 + 0.45, 0xffffff, { mat: awnMat, rx: 0.32 });
+    H.sign(g, shopName, Math.min(4.4, w * 0.88), 0.78, 0, h + 0.78, d / 2 - 0.02, o.signBg || "#0b6e6d", "#ffffff");
+    [-1.45, 1.45].forEach(function(tx){
+      H.cyl(g, 0.44, 0.44, 0.08, tx, 0.76, d / 2 + 1.15, 0xffffff, { seg: 14 });
+      H.cyl(g, 0.06, 0.08, 0.72, tx, 0.40, d / 2 + 1.15, 0x6d4c41, { seg: 8 });
+      H.cyl(g, 0.22, 0.22, 0.08, tx - 0.62, 0.46, d / 2 + 1.15, 0xffd166, { seg: 10 });
+      H.cyl(g, 0.22, 0.22, 0.08, tx + 0.62, 0.46, d / 2 + 1.15, 0xe4572e, { seg: 10 });
+    });
+    return g;
+  },
+  coinStack: function(p, x, y, z, count){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    var n = Math.max(2, count || 5);
+    var goldM = H.mat(0xfacc15, { metalness: 0.65, roughness: 0.25, emissive: 0xf59e0b, emissiveIntensity: 0.18 });
+    for (var i = 0; i < n; i++){
+      H.cyl(g, 0.46, 0.46, 0.14, (i % 2) * 0.05, 0.1 + i * 0.17, 0, 0xfacc15, { mat: goldM, seg: 18 });
+    }
+    var arr = H.group(g, 0.78, n * 0.17 + 0.25, 0);
+    H.cyl(arr, 0.10, 0.10, 0.95, 0, 0.48, 0, 0x16a34a, { seg: 10 });
+    H.cone(arr, 0.28, 0.56, 0, 1.12, 0, 0x22c55e, { seg: 10 });
+    var baseY = arr.position.y, phase = (x || 0) * 0.5;
+    _autoUpdaters.push(function(t){ arr.position.y = baseY + Math.sin(t * 3.5 + phase) * 0.22; });
+    return g;
+  },
+  archipelago: function(p, o){
+    o = o || {};
+    if (!H._envBuilt) H.env("archipelago");
+    var g = H.group(p || world, 0, 0, 0);
+    H.island(g, 0, 0, 1.5, 1.25, { withFlag: false });
+    var flag = H.flag(g, 0, 0.85, 0.8, { scale: 1.05 });
+    var p1 = H.person(g, -1.9, 0.42, 3.3, { shirt: 0xef4444, pants: 0x1e293b, scale: 0.92, pose: "wave" });
+    var p2 = H.person(g, 1.9, 0.42, 3.3, { shirt: 0xffffff, pants: 0x2563eb, female: true, hijab: 0xef4444, scale: 0.9, pose: "cheer" });
+    H.island(g, -11.5, 0, -2.5, 1.05);
+    H.island(g, 11.5, 0, -2.0, 1.1);
+    H.island(g, -14.5, 0, 7.5, 0.85);
+    H.island(g, 14.0, 0, 7.0, 0.9);
+    H.island(g, 0, 0, -12.5, 1.35);
+    var volcano = H.mountain(g, 0, 0.4, -12.5, 1.15, { volcano: true });
+    var b1 = H.boat(g, -6.2, 0, 6.8, 0xef4444);
+    var b2 = H.boat(g, 6.5, 0, 7.4, 0x2563eb);
+    return { group: g, flag: flag, volcano: volcano, boats: [b1, b2], people: [p1, p2] };
   },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
     var azr = (azDeg || 0) * Math.PI / 180;
-    var elr = clamp(elDeg == null ? 18 : elDeg, -35, 82) * Math.PI / 180;
-    var d = Math.max(2.5, dist == null ? 16 : dist);
+    var elr = clamp(elDeg == null ? 26 : elDeg, 16, 58) * Math.PI / 180;
+    var d = clamp(dist == null ? 18 : dist, 10.5, 42);
     if (fov && Math.abs(camera.fov - fov) > 0.1) { camera.fov = fov; camera.updateProjectionMatrix(); }
     camera.position.set(
       tx + d * Math.sin(azr) * Math.cos(elr),
@@ -547,6 +1034,9 @@ function applyTime(t){
   t = Math.max(0, Math.min(DURATION, t));
   var si = sceneIndexAt(t), sc = DATA.scenes[si];
   var p = clamp01((t - sc.start) / Math.max(0.4, sc.dur));
+  for (var ai = 0; ai < _autoUpdaters.length; ai++){
+    try { _autoUpdaters[ai](t); } catch(_e){}
+  }
   if (typeof window.updateWorld === "function"){
     window.updateWorld(t, si, p, sc, H, DATA);
   }
@@ -567,6 +1057,27 @@ document.getElementById("playBtn").addEventListener("click", function(){ playing
 document.getElementById("seek").addEventListener("input", function(e){ window.seek(parseFloat(e.target.value) || 0); });
 if (IS_RECORD) document.body.classList.add("record");
 if (typeof window.buildWorld === "function"){ window.buildWorld(H, DATA); }
+(function ensureBrightDioramaBackdrop(){
+  if (H._envBuilt || _isSpaceTopic()) return;
+  var hasWideBase = false;
+  try {
+    var box = new THREE.Box3();
+    world.traverse(function(obj){
+      if (obj && obj.isMesh && obj.geometry){
+        obj.updateWorldMatrix(true, false);
+        box.setFromObject(obj);
+        var sz = new THREE.Vector3(); box.getSize(sz);
+        if (sz.x >= 24 && sz.z >= 24) hasWideBase = true;
+      }
+    });
+  } catch(_e){}
+  if (!hasWideBase){
+    var txt = _topicText().toLowerCase();
+    var autoTheme = /pulau|laut|samudra|pantai|kapal|indonesia|ikan/.test(txt) ? "ocean"
+      : (/mobil|jalan|kota|gedung|bus|motor/.test(txt) ? "city" : "meadow");
+    H.env(autoTheme);
+  }
+})();
 resize(); applyTime(0);
 window.__animReady = true; window.__dioramaReady = true;
 var last = performance.now();
@@ -742,6 +1253,270 @@ const H2 = {
     });
     circ(74,-2,7,'#fef08a'); rr(-80,-8,8,14,3,'#ef4444');
     ctx.restore();
+  },
+  skyGround: function(theme, t){
+    const th = String(theme || 'meadow').toLowerCase();
+    const tt = t || 0;
+    if (th === 'paper'){
+      ctx.fillStyle = grad(0, H, '#fefdf7', '#f5f1e3'); ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = 'rgba(148,163,184,0.22)';
+      for (let gx = 36; gx < W; gx += 42){ for (let gy = 36; gy < H; gy += 42){ ctx.fillRect(gx, gy, 3, 3); } }
+      return;
+    }
+    if (th === 'room'){
+      ctx.fillStyle = grad(0, 820, '#fff7e6', '#fdeccb'); ctx.fillRect(0, 0, W, 820);
+      ctx.fillStyle = grad(820, H, '#e5c89b', '#caa16f'); ctx.fillRect(0, 820, W, H - 820);
+      rr(210, 230, 300, 250, 14, '#9bdcff', '#ffffff', 14);
+      line(360, 230, 360, 480, '#ffffff', 10); line(210, 355, 510, 355, '#ffffff', 10);
+      cloud(290 + Math.sin(tt * 0.4) * 16, 300, 0.55, '#ffffff');
+      rr(0, 810, W, 24, 0, '#c09362');
+      return;
+    }
+    const skyTop = th === 'ocean' ? '#63ccf8' : (th === 'mountain' ? '#79ccff' : '#8ad8ff');
+    const skyBot = th === 'ocean' ? '#dff6ff' : '#eef9ff';
+    ctx.fillStyle = grad(0, 820, skyTop, skyBot); ctx.fillRect(0, 0, W, 820);
+    circ(590, 240, 56, '#ffd43b', '#f59e0b', 5);
+    for (let i = 0; i < 8; i++){
+      const a = i / 8 * TAU + tt * 0.35;
+      line(590 + Math.cos(a) * 70, 240 + Math.sin(a) * 70, 590 + Math.cos(a) * 92, 240 + Math.sin(a) * 92, '#facc15', 6);
+    }
+    cloud(((160 + tt * 18) % 860) - 70, 280, 1.05, '#ffffff');
+    cloud(((520 + tt * 12) % 860) - 70, 390, 0.78, '#f8fafc');
+    if (th === 'ocean'){
+      ctx.fillStyle = grad(760, H, '#12b4d4', '#0b7ea8'); ctx.fillRect(0, 760, W, H - 760);
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+      for (let wi = 0; wi < 8; wi++){
+        const wy = 805 + wi * 56, wx = ((wi * 120 + tt * 26) % 780) - 60;
+        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 42, wy - 12, wx + 84, wy); ctx.stroke();
+      }
+      return;
+    }
+    if (th === 'city'){
+      ctx.fillStyle = '#86c86b'; ctx.fillRect(0, 740, W, 80);
+      ctx.fillStyle = '#475569'; ctx.fillRect(0, 790, W, H - 790);
+      ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 780, W, 16);
+      for (let di = -1; di < 6; di++){
+        const dx = ((di * 150 - (tt * 140) % 150) + 900) % 900 - 100;
+        rr(dx, 940, 82, 16, 6, '#facc15');
+      }
+      return;
+    }
+    ell(140, 880, 360, 165, '#86ce72');
+    ell(590, 900, 340, 160, '#6ebc5b');
+    ctx.fillStyle = grad(840, H, '#7bc466', '#56a34a'); ctx.fillRect(0, 840, W, H - 840);
+  },
+  person2D: function(x, y, s, o){
+    o = o || {}; s = s || 1;
+    const t = o.t || 0, mode = String(o.pose || 'wave').toLowerCase();
+    const skin = o.skin || '#ffd6b0', shirt = o.shirt || '#2563eb', pants = o.pants || '#334155', hair = o.hair || '#3b2618';
+    const bob = Math.sin(t * 3.8) * 5;
+    ctx.save(); ctx.translate(x, y); ctx.scale((o.flip ? -1 : 1) * s, s);
+    shadow(0, 148, 52);
+    const sw = mode === 'walk' ? Math.sin(t * 6.5) * 20 : 0;
+    line(-16, 72 + bob, -22 + sw, 140, pants, 18);
+    line(16, 72 + bob, 22 - sw, 140, pants, 18);
+    ell(-24 + sw, 143, 18, 9, '#1e293b');
+    ell(24 - sw, 143, 18, 9, '#1e293b');
+    rr(-36, -12 + bob, 72, 92, 22, shirt, '#1e293b', 4);
+    const la = mode === 'cheer' ? -1.1 : (mode === 'talk' ? -0.3 + Math.sin(t * 5) * 0.25 : 0.2);
+    const ra = mode === 'wave' ? -2.2 + Math.sin(t * 7) * 0.3 : (mode === 'cheer' ? 1.1 : (mode === 'point' ? -1.3 : -0.25));
+    ctx.save(); ctx.translate(-34, 4 + bob); ctx.rotate(la);
+    line(0, 0, -24, 56, shirt, 16); circ(-26, 62, 11, skin, '#1e293b', 3); ctx.restore();
+    ctx.save(); ctx.translate(34, 4 + bob); ctx.rotate(ra);
+    line(0, 0, 26, 56, shirt, 16); circ(28, 62, 11, skin, '#1e293b', 3); ctx.restore();
+    rr(-10, -28 + bob, 20, 22, 6, skin);
+    if (o.hijab){
+      const hCol = typeof o.hijab === 'string' ? o.hijab : '#e11d48';
+      rr(-42, -46 + bob, 84, 42, 18, hCol, '#1e293b', 4);
+      circ(0, -66 + bob, 50, hCol, '#1e293b', 4);
+      circ(0, -68 + bob, 38, skin, '#1e293b', 3.5);
+    } else {
+      circ(0, -68 + bob, 44, skin, '#1e293b', 4);
+      ctx.beginPath(); ctx.arc(0, -78 + bob, 45, Math.PI, TAU); ctx.fillStyle = hair; ctx.fill();
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 4; ctx.stroke();
+    }
+    const blink = Math.sin(t * 1.9) > 0.96;
+    if (blink){
+      line(-21, -68 + bob, -9, -68 + bob, '#1e293b', 4);
+      line(9, -68 + bob, 21, -68 + bob, '#1e293b', 4);
+    } else {
+      circ(-15, -68 + bob, 6, '#1e293b'); circ(15, -68 + bob, 6, '#1e293b');
+      circ(-13, -70 + bob, 2, '#ffffff'); circ(17, -70 + bob, 2, '#ffffff');
+    }
+    ell(-24, -54 + bob, 8, 5, 'rgba(244,63,94,0.38)'); ell(24, -54 + bob, 8, 5, 'rgba(244,63,94,0.38)');
+    ctx.beginPath(); ctx.arc(0, -56 + bob, 13, 0.15, Math.PI - 0.15);
+    ctx.strokeStyle = '#b91c1c'; ctx.lineWidth = 4.5; ctx.lineCap = 'round'; ctx.stroke();
+    ctx.restore();
+  },
+  flagID: function(x, y, s, t){
+    s = s || 1; const tt = t || 0;
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    shadow(0, 10, 32);
+    rr(-18, -8, 36, 18, 6, '#94a3b8', '#1e293b', 3);
+    rr(-6, -240, 12, 236, 5, '#e2e8f0', '#1e293b', 3);
+    circ(0, -244, 11, '#facc15', '#1e293b', 3);
+    const w = 132, h = 84, topY = -230;
+    for (let i = 0; i < 2; i++){
+      ctx.beginPath();
+      const y0 = topY + i * (h / 2);
+      ctx.moveTo(6, y0);
+      for (let sx = 0; sx <= w; sx += 12){
+        const wy = Math.sin(tt * 5.2 - sx * 0.055) * 9 * (sx / w);
+        ctx.lineTo(6 + sx, y0 + wy);
+      }
+      for (let sx = w; sx >= 0; sx -= 12){
+        const wy = Math.sin(tt * 5.2 - sx * 0.055) * 9 * (sx / w);
+        ctx.lineTo(6 + sx, y0 + h / 2 + wy);
+      }
+      ctx.closePath();
+      ctx.fillStyle = i === 0 ? '#ef4444' : '#ffffff';
+      ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 3.5; ctx.stroke();
+    }
+    ctx.restore();
+  },
+  archipelago2D: function(x, y, s, t){
+    s = s || 1; const tt = t || 0;
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    rr(-275, -140, 550, 280, 34, grad(-140, 140, '#1cc5dc', '#0ea5c6'), '#0c4a6e', 6);
+    ctx.strokeStyle = 'rgba(255,255,255,0.42)'; ctx.lineWidth = 4;
+    for (let wi = 0; wi < 6; wi++){
+      const wy = -96 + wi * 38, wx = -230 + ((wi * 95 + tt * 22) % 390);
+      ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 24, wy - 7, wx + 48, wy); ctx.stroke();
+    }
+    const islands = [
+      [[-240,-58],[-195,-92],[-148,-32],[-112,26],[-138,44],[-192,-2],[-236,-34]], // Sumatera
+      [[-118,54],[-42,48],[18,58],[58,64],[52,82],[-16,78],[-114,72]],           // Jawa
+      [[-108,-68],[-42,-96],[12,-66],[6,10],[-54,18],[-112,-14]],                // Kalimantan
+      [[38,-56],[72,-64],[78,-26],[52,-12],[82,10],[54,28],[32,-6]],             // Sulawesi
+      [[138,-36],[198,-54],[252,-18],[242,36],[184,32],[136,-4]],                // Papua
+      [[78,66],[102,64],[106,80],[78,82]],                                       // Bali/NT
+      [[114,66],[142,64],[144,78],[114,80]]
+    ];
+    islands.forEach((pts, idx) => {
+      ctx.beginPath();
+      pts.forEach((pt, i) => { const px = pt[0], py = pt[1] + Math.sin(tt * 2 + idx) * 1.6; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.closePath();
+      ctx.lineWidth = 10; ctx.strokeStyle = '#f3d59c'; ctx.lineJoin = 'round'; ctx.stroke();
+      ctx.fillStyle = idx % 2 ? '#40c057' : '#2f9e44'; ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = '#1b5e20'; ctx.stroke();
+    });
+    ctx.restore();
+  },
+  mountain2D: function(x, y, s, o){
+    o = o || {}; s = s || 1;
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    ctx.beginPath(); ctx.moveTo(-220, 120); ctx.lineTo(-92, -62); ctx.lineTo(42, 120); ctx.closePath();
+    ctx.fillStyle = '#4e9b47'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-110, 120); ctx.lineTo(0, -148); ctx.lineTo(128, 120); ctx.closePath();
+    ctx.fillStyle = o.volcano ? '#6c665f' : '#3d8b40'; ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -148); ctx.lineTo(128, 120); ctx.lineTo(12, 120); ctx.closePath();
+    ctx.fillStyle = 'rgba(0,0,0,0.16)'; ctx.fill();
+    if (o.volcano){
+      ell(0, -142, 26, 10, '#f97316');
+      const tt = o.t || 0;
+      for (let i = 0; i < 3; i++){
+        const cyc = (tt * 0.4 + i / 3) % 1;
+        circ(Math.sin(cyc * 4 + i) * 18, -162 - cyc * 68, 16 + cyc * 24, 'rgba(226,232,240,' + (0.85 * Math.sin(cyc * Math.PI)).toFixed(2) + ')');
+      }
+    } else {
+      ctx.beginPath(); ctx.moveTo(0, -148); ctx.lineTo(-42, -60); ctx.lineTo(-16, -72); ctx.lineTo(2, -52); ctx.lineTo(22, -74); ctx.lineTo(46, -58); ctx.closePath();
+      ctx.fillStyle = '#f8fafc'; ctx.fill(); ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 3; ctx.stroke();
+    }
+    tree(-140, 122, 0.55, '#2f9e44'); tree(140, 122, 0.62, '#37b24d');
+    ctx.restore();
+  },
+  fruit2D: function(kind, x, y, s){
+    s = s || 1; const k = String(kind || 'apple').toLowerCase();
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    shadow(0, 86, 52);
+    if (k === 'orange' || k === 'jeruk'){
+      circ(0, 10, 68, '#ff922b', '#1e293b', 5);
+      ell(-24, -18, 16, 10, 'rgba(255,255,255,0.45)');
+      line(0, -56, 6, -86, '#6b4226', 8);
+      ctx.beginPath(); ctx.ellipse(26, -74, 24, 11, -0.4, 0, TAU); ctx.fillStyle = '#2f9e44'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 3; ctx.stroke();
+    } else if (k === 'banana' || k === 'pisang'){
+      ctx.beginPath(); ctx.arc(0, -34, 92, 0.55, Math.PI - 0.55);
+      ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 42; ctx.lineCap = 'round'; ctx.stroke();
+      ctx.strokeStyle = '#ffd43b'; ctx.lineWidth = 32; ctx.stroke();
+    } else if (k === 'watermelon' || k === 'semangka'){
+      ctx.beginPath(); ctx.arc(0, 8, 78, 0, Math.PI); ctx.closePath(); ctx.fillStyle = '#2b8a3e'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 8, 62, 0, Math.PI); ctx.closePath(); ctx.fillStyle = '#ff5b7f'; ctx.fill();
+      [[-24,32],[0,42],[26,30],[-10,20],[14,22]].forEach(b => ell(b[0], b[1], 4, 7, '#1e293b'));
+    } else {
+      ctx.beginPath(); ctx.moveTo(0, -48);
+      ctx.bezierCurveTo(-54, -74, -82, 0, -48, 56);
+      ctx.bezierCurveTo(-24, 82, 0, 68, 0, 68);
+      ctx.bezierCurveTo(0, 68, 24, 82, 48, 56);
+      ctx.bezierCurveTo(82, 0, 54, -74, 0, -48);
+      ctx.closePath(); ctx.fillStyle = k === 'mango' || k === 'mangga' ? '#fcc419' : '#e03131';
+      ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 5; ctx.stroke();
+      ell(-26, -12, 12, 22, 'rgba(255,255,255,0.42)');
+      line(0, -48, 10, -84, '#6b4226', 8);
+      ctx.beginPath(); ctx.ellipse(30, -70, 26, 12, -0.45, 0, TAU); ctx.fillStyle = '#37b24d'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 3; ctx.stroke();
+    }
+    ctx.restore();
+  },
+  tJunction2D: function(t){
+    const tt = t || 0;
+    ctx.fillStyle = grad(0, 340, '#8ad8ff', '#dff6ff'); ctx.fillRect(0, 0, W, 340);
+    circ(610, 210, 44, '#ffd43b', '#f59e0b', 4);
+    cloud(((140 + tt * 18) % 820) - 60, 220, 0.72, '#ffffff');
+    ctx.fillStyle = '#7ec868'; ctx.fillRect(0, 320, W, H - 320);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(0, 680, W, 175);
+    ctx.fillRect(265, 825, 190, H - 825);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(0, 700, W, 135);
+    ctx.fillRect(285, 825, 150, H - 825);
+    for (let dx = -1; dx < 7; dx++){
+      const mx = ((dx * 130 + (tt * 110) % 130) + 910) % 910 - 90;
+      rr(mx, 760, 68, 14, 5, '#ffffff');
+    }
+    for (let dy = 0; dy < 5; dy++){
+      const my = 860 + ((dy * 95 - (tt * 100) % 95) + 475) % 475;
+      rr(353, my, 14, 50, 5, '#facc15');
+    }
+    house(105, 585, 0.92, '#fff3b0', '#c8553d');
+    house(615, 585, 0.92, '#dbeafe', '#2a9d8f');
+    rr(210, 440, 300, 230, 14, '#e8d8ae', '#f59e0b', 8);
+    ctx.setLineDash([14, 10]); ctx.strokeStyle = '#ffd93b'; ctx.lineWidth = 6;
+    ctx.strokeRect(216, 446, 288, 218); ctx.setLineDash([]);
+    tree(42, 460, 0.56, '#2f9e44'); tree(678, 460, 0.56, '#40c057');
+  },
+  shop2D: function(x, y, s, o){
+    o = o || {}; s = s || 1;
+    const stripe = o.stripe || '#e4572e', nm = String(o.name || 'KEDAI CUAN').slice(0, 14);
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    shadow(0, 92, 130);
+    rr(-120, -45, 240, 130, 10, o.wall || '#fff3d6', '#1e293b', 5);
+    rr(-130, -68, 260, 34, 8, '#0b6e6d', '#1e293b', 4);
+    txt(nm, 0, -50, 22, '#ffffff', 'center', '900');
+    rr(-96, 2, 126, 62, 6, '#bae6fd', '#1e293b', 4);
+    rr(-102, 52, 138, 34, 6, '#9c6644', '#1e293b', 4);
+    rr(48, 8, 52, 76, 6, '#0e9594', '#1e293b', 4);
+    for (let i = 0; i < 6; i++){
+      const ax = -126 + i * 42;
+      ctx.beginPath(); ctx.moveTo(ax, -32); ctx.lineTo(ax + 42, -32); ctx.lineTo(ax + 38, 4); ctx.lineTo(ax - 4, 4); ctx.closePath();
+      ctx.fillStyle = i % 2 === 0 ? stripe : '#ffffff'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 3; ctx.stroke();
+    }
+    rr(-86, 86, 70, 10, 4, '#6d4c41'); circ(-51, 106, 12, '#ffd166', '#1e293b', 3);
+    ctx.restore();
+  },
+  coinStack2D: function(x, y, s, count){
+    s = s || 1; const n = Math.max(2, count || 5);
+    ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+    shadow(0, 22, 48);
+    for (let i = 0; i < n; i++){
+      ell((i % 2) * 4, -i * 15, 38, 14, '#facc15', '#b45309', 4);
+      rr(-38 + (i % 2) * 4, -i * 15, 76, 10, 3, '#eab308');
+      ell((i % 2) * 4, -i * 15 - 4, 34, 11, '#fde047');
+    }
+    const topY = -n * 15 - 12;
+    ctx.beginPath();
+    ctx.moveTo(52, 10); ctx.lineTo(52, topY + 18); ctx.lineTo(36, topY + 18);
+    ctx.lineTo(62, topY - 22); ctx.lineTo(88, topY + 18); ctx.lineTo(72, topY + 18); ctx.lineTo(72, 10);
+    ctx.closePath(); ctx.fillStyle = '#16a34a'; ctx.fill(); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 4; ctx.stroke();
+    ctx.restore();
   }
 };
 """
@@ -891,10 +1666,8 @@ function render(t){
   const cam = camAt(si, p);
   ctx.save(); ctx.translate(cam.tx, cam.ty); ctx.scale(cam.z, cam.z);
   if (typeof window.drawCustomScene === 'function'){ window.drawCustomScene(ctx, curT, si, p, H2, DATA); }
-  if (!_clean) drawHighlight(curT, si, p, cam);
   ctx.restore();
   if (!_clean){
-    drawCueTag(curT, si, p, cam);
     drawLabel(scene, si, p);
     drawSub(scene, p, curT);
     rr(0, 0, W * (curT / TOTAL), 8, 0, '#ffd23f');
@@ -948,45 +1721,49 @@ def _build_3d_prompt(plan: dict) -> tuple[str, str]:
         for i, s in enumerate(scenes)
     )
     sys_p = (
-        "Kamu adalah senior Three.js technical director & animator 3D vertikal 9:16. "
-        "Keluarkan HANYA kode JavaScript murni (ES5/ES6 kompatibel browser, tanpa markdown lain, tanpa import, tanpa fetch/eval)."
+        "Kamu adalah senior Three.js diorama director & animator 3D vertikal 9:16 bergaya CERAH, PENUH WARNA, "
+        "dan LITERAL seperti animasi edukasi viral. Keluarkan HANYA kode JavaScript murni (tanpa markdown lain, tanpa import/fetch/eval)."
     )
     usr_p = (
         f"TOPIK VIDEO: {topic}\n"
         f"JUDUL: {plan.get('title')}\n"
         f"DURASI TOTAL: {plan.get('duration')} detik\n"
         f"DAFTAR {len(scenes)} BEAT NARASI:\n{brief}\n\n"
-        "TUGAS: Tulis skrip Three.js LENGKAP yang membangun dunia 3D NYATA, HIDUP, dan 100% SESUAI TOPIK.\n"
-        "ATURAN WAJIB:\n"
-        "1. DILARANG membuat meja/piringan bundar (turntable) atau rumah/gunung/bohlam acak yang tidak nyambung dengan topik!\n"
-        "2. Bangun lingkungan & objek 3D ASLI sesuai topik:\n"
-        "   - Jika topik mobil/kendaraan/jalan -> bangun jalan raya panjang (aspal gelap, garis marka putih bergerak/berderet, trotoar, pohon, lampu jalan, gedung tepi jalan), mobil sport 3D (`H.car`) dengan roda berputar (`wheels[i].rotation.x += ...`) melaju sepanjang jalan, lalu mobil lain.\n"
-        "   - Jika topik langit biru/atmosfer/cuaca -> bangun langit biru gradien/bola langit, matahari bersinar, permukaan bumi melengkung/kota kecil di bawah, lapisan atmosfer transparan, berkas cahaya matahari berbagai warna (merah/kuning/biru), serta partikel udara yang menyebarkan cahaya biru.\n"
-        "   - Jika topik Indonesia/pulau/gunung/laut -> bangun lautan biru luas bergelombang, gugusan banyak pulau tropis hijau berbeda ukuran, lempeng tektonik & gunung api bawah laut yang muncul saat beat relevan, serta kapal kecil.\n"
-        "   - Untuk topik lain (mata, otak, mesin, pesawat, luar angkasa, makanan, sejarah, dll.) -> bangun dunia & mekanisme 3D otentik topik tersebut!\n"
-        "3. KAMERA WAJIB MENGIKUTI OBJEK BERGERAK (Tracking / Chase Camera) dengan `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)` dan BERGANTI sudut + zoom dramatis (close-up `dist=8..13` vs wide/drone `dist=20..30`) antar beat `si`! JANGAN taruh pohon/tiang/gedung di antara kamera dan objek utama (taruh pohon di `|x| >= 24`, utamakan sudut chase/3-4 depan `azDeg` `-35..35` atau `145..215`, dan jaga agar objek utama selalu jelas terlihat utuh di tengah layar!).\n"
-        "4. Setiap beat `si` (`0.." + str(max(0, len(scenes) - 1)) + "`) harus menyorot/memunculkan elemen visual yang sesuai kalimat beat itu.\n"
-        "5. Tambahkan objek 3D langsung ke `H.world` (minimal 4 grup/mesh) menggunakan API helper `H` berikut:\n"
-        "   - `H.setSky(hex, near, far)`\n"
-        "   - `H.mat(color, {roughness, metalness, emissive, emissiveIntensity, transparent, opacity, flatShading, doubleSide})`\n"
-        "   - `H.group(parent, x, y, z)`\n"
-        "   - `H.box(parent, w, h, d, x, y, z, color, opts)`\n"
-        "   - `H.cyl(parent, rt, rb, h, x, y, z, color, opts)`\n"
-        "   - `H.sphere(parent, r, x, y, z, color, opts)` (opsi `sx, sy, sz`)\n"
-        "   - `H.cone(parent, r, h, x, y, z, color, opts)`\n"
-        "   - `H.torus(parent, r, tube, x, y, z, color, opts)`\n"
-        "   - `H.plane(parent, w, d, x, y, z, color, opts)` (datar XZ)\n"
-        "   - `H.tube(parent, [[x,y,z],...], radius, color, opts)` (mengembalikan mesh dengan `.curve`)\n"
-        "   - `H.sign(parent, text, w, h, x, y, z, bgHex, fgHex)`\n"
-        "   - `H.car(parent, color, isBus)` -> `{ group, body, wheels:[w0,w1,w2,w3] }`\n"
-        "   - `H.tree(parent, x, y, z, scale, leafColor)`, `H.cloud(parent, x, y, z, scale)`\n"
-        "   - `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`\n"
-        "   - Math: `H.clamp(v,a,b)`, `H.clamp01(x)`, `H.lerp(a,b,x)`, `H.smooth(a,b,t)`, `H.easeOutCubic(x)`, `H.easeOutBack(x)`, `H.easeInOut(x)`\n"
-        "6. Kode WAJIB mendefinisikan:\n"
-        "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };` (teks Bahasa Indonesia utuh, JANGAN terpotong di tengah frasa!)\n"
-        "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA OBJEK' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
-        "   - `window.buildWorld = function(H, DATA) { ... };`\n"
-        "   - `window.updateWorld = function(t, si, p, sc, H, DATA) { ... };` (deterministik murni dari `t, si, p`! Jangan gunakan `Math.random()` di dalam `updateWorld` atau `performance.now()`!)\n"
+        "5 ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
+        "1. **WAJIB CERAH & HIDUP SEPERTI DIORAMA SIANG HARI**:\n"
+        "   - Awali `buildWorld(H, DATA)` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room')`! "
+        "Ini otomatis memberi langit biru cerah `#aee2ff`, matahari hangat, awan putih bergerak, bukit hijau, dan tanah/laut bertekstur.\n"
+        "   - DILARANG KERAS memakai latar hitam/gelap (`0x0a0c16`, `0x050510`, `0x111111`) kecuali topik benar-benar luar angkasa/lubang hitam!\n"
+        "2. **VISUAL LITERAL 100% MIRIP BENTUK NYATA (DILARANG BOLA/KUBUS ABSTRAK!)**:\n"
+        "   - Topik **manusia / psikologi / sosial / perasaan / dihargai / kerja** -> WAJIB tampilkan **2-4 karakter manusia utuh** dengan `H.person(H.world, x, 0, z, {shirt, pants, hijab, female, hat, pose, scale})` yang melambai (`wave`), berbicara (`talk`), bersorak (`cheer`), berjalan (`walk`), menunjuk (`point`), plus `H.heart3D` / bangunan `H.building` / meja taman!\n"
+        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! Ini otomatis membuat laut biru cerah, pulau utama + Bendera Merah Putih berkibar + 2 warga ramah, 4 pulau pengapit rapi, pulau gunung berapi berasap di cakrawala belakang, dan 2 kapal berlayar. **DILARANG** menumpuk `H.mountain`/`H.island` tambahan di sekitar `(0,0,0)` yang menutupi orang/bendera! Animasikan `arch.boats` dan `arch.people` di `updateWorld`, serta bidik `H.trackCam(0, 1.8, 1.0, azDeg, elDeg, dist, 45)` dengan `azDeg` `-42..42`, `elDeg` `22..38`, `dist` `14..26`!\n"
+        "   - Topik **buah / makanan / tumbuhan** -> WAJIB bentuk asli buahnya dengan `H.fruit(H.world, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, s)` (lengkap tangkai & daun!) atau `H.lathe` / `H.extrude`!\n"
+        "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(H.world, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
+        "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(H.world, color, isBus)` yang melaju dengan roda berputar, `H.building`, pohon di `|x| >= 18` agar TIDAK menghalangi kamera!\n"
+        "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Jalan pertigaan otomatis menusuk tepat ke kaveling di `(0, 0, 1.5)` lengkap rumah tetangga kiri-kanan & batas lahan. Tampilkan mobil `H.car` melaju di jalan pertigaan, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop(H.world, 0, 0, 1.5, {name:'KEDAI KOPI'})`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
+        "   - Topik **properti (lahan sempit, bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB gunakan `H.env('city')`, `H.lotOutline`, `H.shop`, `H.building`, `H.person` (pemilik & pelanggan), `H.car`, dan `H.coinStack`!\n"
+        "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
+        "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
+        "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
+        "4. **KAMERA DINAMIS & ZOOM DRAMATIS**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)` tiap frame, berganti sudut 3/4 depan (`azDeg` `-35..35`), samping, dan zoom close-up (`dist=11..14`) vs wide (`dist=20..30`) pada elevasi `18..48` derajat mengikuti objek utama tanpa terhalang pohon/gunung!\n"
+        "5. **PERUBAHAN VISUAL TIAP BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**: Munculkan/animasikan elemen tepat saat dibahas di kalimat beat itu (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
+        "API HELPER `H` TERSEDIA:\n"
+        "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!)\n"
+        "- `H.tJunction(p)` -> `{group, lotPos:{x:0,y:0,z:1.5}}` | `H.lotOutline(p, w, d, x, z, color)` | `H.shop(p, x, y, z, {w, d, h, wall, stripe, name, signBg})` | `H.coinStack(p, x, y, z, count)`\n"
+        "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})` -> `{group, body, head, leftArm, rightArm, leftLeg, rightLeg, pose(t, 'walk'|'wave'|'talk'|'cheer'|'point'|'think')}`\n"
+        "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})` (default Merah Putih Indonesia, auto-waving!)\n"
+        "- `H.archipelago(p)` -> `{group, flag, volcano, boats:[b1,b2], people:[p1,p2]}` | `H.island(p, x, y, z, scale, {withFlag})` | `H.mountain(p, x, y, z, scale, {volcano})` | `H.boat(p, x, y, z, color)`\n"
+        "- `H.fruit(p, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, scale)` | `H.heart3D(p, x, y, z, scale, color)`\n"
+        "- `H.building(p, x, y, z, {w, d, h, wall, roof, ry, signText, signBg})` | `H.car(p, color, isBus)` -> `{group, body, wheels}`\n"
+        "- `H.tree(p, x, y, z, s, leafCol)` | `H.cloud(p, x, y, z, s)` | `H.sign(p, txt, w, h, x, y, z, bg, fg)`\n"
+        "- Geometri: `H.box`, `H.cyl`, `H.sphere`, `H.cone`, `H.torus`, `H.plane`, `H.tube(p, pts, r, c, o)`, `H.lathe(p, [[r,y],...], x, y, z, c, o)`, `H.extrude(p, [[x,y],...], depth, x, y, z, c, o)`\n"
+        "- Tekstur & warna: `H.setSky(hex, near, far)`, `H.mat(color, opts)`, `H.speckleTex(base, dots, rep)`, `H.stripesTex(c1, c2, rep)`, `H.checkerTex(c1, c2, rep)`, `H.group(p, x, y, z)`\n"
+        "- Math & kamera: `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`, `H.clamp`, `H.clamp01`, `H.lerp`, `H.smooth`, `H.easeOutCubic`, `H.easeOutBack`, `H.easeInOut`\n\n"
+        "WAJIB DEFINISIKAN:\n"
+        "- `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
+        "- `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA OBJEK' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
+        "- `window.buildWorld = function(H, DATA) { ... };` (simpan referensi objek 3D ke variabel luar seperti `var _S = {};`, JANGAN ke `sc.userData`!)\n"
+        "- `window.updateWorld = function(t, si, p, sc, H, DATA) { ... };` (`sc` adalah objek JSON beat `{start, dur, text}`, BUKAN `H.world`! Jangan tulis newline di dalam string tanda kutip `'...'`, dan WAJIB selalu panggil `H.trackCam(...)` di akhir tanpa early `return`!)\n"
     )
     return sys_p, usr_p
 
@@ -1001,7 +1778,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
     )
     sys_p = (
         f"Kamu adalah illustrator & animator HTML5 Canvas2D vertikal 9:16 (720x1280) ahli gaya {art['name']}. "
-        "Keluarkan HANYA kode JavaScript murni kompatibel browser (tanpa markdown lain, tanpa import, tanpa fetch/eval)."
+        "Keluarkan HANYA kode JavaScript murni kompatibel browser (tanpa markdown lain, tanpa import/fetch/eval)."
     )
     usr_p = (
         f"GAYA VISUAL WAJIB: {art['name']}\n"
@@ -1010,18 +1787,24 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         f"JUDUL: {plan.get('title')}\n"
         f"DURASI TOTAL: {plan.get('duration')} detik\n"
         f"DAFTAR {len(scenes)} BEAT NARASI:\n{brief}\n\n"
-        "ATURAN WAJIB:\n"
-        "1. Gambar 100% OBJEK & DUNIA NYATA sesuai topik dalam gaya visual di atas — JANGAN gambar karakter/adegan generik yang tidak nyambung dengan topik!\n"
-        "   - Jika topik mobil/jalan -> gambar mobil (gaya Clay/Pixel/Kartun/Komik/Whiteboard/dst.) melaju di jalan raya dengan roda berputar, garis jalan & pohon/bangunan bergerak lewat!\n"
-        "   - Jika topik langit biru -> gambar langit, matahari, partikel atmosfer, dan hamburan sinar biru!\n"
-        "   - Jika topik Indonesia/pulau -> gambar lautan, gugusan banyak pulau, lempeng bumi/gunung api!\n"
-        "2. Gambar latar penuh dari `y=0` sampai `y=1280` (tanpa celah kosong di bawah jalan!), dan pastikan objek utama berada di `y = 320..880` agar TIDAK tertutup label pil atas (`y=92`) dan subtitle karaoke bawah (`y=1080..1210`)!\n"
-        "3. Animasi harus HIDUP & BERBEDA setiap beat `si = 0.." + str(max(0, len(scenes) - 1)) + "` mengikuti kalimat narasi (gunakan `t`, `si`, `p` secara deterministik, tanpa `Math.random()` per frame).\n"
-        "4. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr(x,y,w,h,r,fill,stroke,lw)`, `circ(x,y,r,fill,stroke,lw)`, `ell(x,y,rx,ry,fill,stroke,lw)`, `line(x1,y1,x2,y2,col,lw)`, `txt(s,x,y,size,col,align,weight,font)`, `grad(y1,y2,c1,c2)`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.blob(x,y,r,col,t,wobble)`, `H2.paper(fn,dx,dy,shCol)`, `H2.pixelRect(x,y,w,h,col,grid)`, `H2.pixelSprite(x,y,sc,rows,pal)`, `H2.comicPanel(x,y,w,h,bg1,bg2,tilt)`, `H2.burst(x,y,r,label,bg,fg)`, `H2.markerPen(x,y,col,u)`, `H2.stickman(x,y,s,pose,t,speaking,accent)`, `H2.car2D(x,y,s,col,wheelAng)`.\n"
-        "5. Kode WAJIB mendefinisikan:\n"
+        "ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
+        "1. **WAJIB LATAR CERAH PENUH 720x1280** dengan `H2.skyGround('meadow'|'ocean'|'city'|'mountain'|'paper'|'room', t)` — DILARANG latar hitam/gelap atau halaman putih kosong!\n"
+        "2. **VISUAL LITERAL NYATA, DILARANG SLIDE KOTAK TULISAN DI TENGAH LAYAR**:\n"
+        "   - JANGAN pernah menggambar kotak teks judul besar seperti `'INDONESIA?'` di tengah kanvas! Gunakan objek fisik bergerak:\n"
+        "   - Topik **Indonesia / kepulauan** -> WAJIB `H2.archipelago2D(360, 560, 0.95, t)` + **Bendera Merah Putih** `H2.flagID(x, y, s, t)` + `H2.mountain2D` + `H2.person2D`!\n"
+        "   - Topik **manusia / perasaan / psikologi** -> WAJIB 2-3 `H2.person2D(x, y, s, {shirt, hijab, pose, t})` yang berekspresi & berinteraksi + `heart(...)`!\n"
+        "   - Topik **buah / makanan** -> WAJIB `H2.fruit2D('apple'|'orange'|'banana'|'watermelon'|'mango', x, y, s)` besar & segar!\n"
+        "   - Topik **gunung / alam** -> WAJIB `H2.mountain2D(x, y, s, {volcano, t})`!\n"
+        "   - Topik **mobil / jalan** -> WAJIB `H2.skyGround('city', t)` + `H2.car2D(x, y, s, col, wheelAng)` + pohon & efek aliran udara!\n"
+        "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB `H2.tJunction2D(t)` + bandingkan `house(360, 560, ...)` vs `H2.shop2D(360, 555, 0.95, {name:'KEDAI KOPI'})` + `H2.person2D` + `H2.coinStack2D`!\n"
+        "   - Topik **properti / kos / ruko / bisnis** -> WAJIB `H2.skyGround('city'|'meadow', t)` + `H2.shop2D` + `H2.person2D` + `H2.coinStack2D` + `H2.car2D`!\n"
+        "3. Pastikan objek utama berada di `y = 260..920` agar tidak tertutup pil atas (`y=92`) maupun subtitle bawah (`y=1080..1210`).\n"
+        "4. Animasi harus HIDUP & BERBEDA tiap beat `si = 0.." + str(max(0, len(scenes) - 1)) + "` (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame).\n"
+        "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.skyGround(theme, t)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`.\n"
+        "6. WAJIB DEFINISIKAN:\n"
         "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
         "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
-        "   - `window.SCENE_CAM = [ { x:360, y:680, r:135, z0:1.06, z1:1.38, cue:'1-2 KATA', icon:'sun|cloud|drop|eye|bolt|clock|heart|chip|check|pin|chart|wave|star' }, ... ];` (arahkan `(x, y)` TEPAT ke posisi objek utama yang sedang dibahas — JANGAN asal `y:560` jika mobil ada di `y:740`! Selang-seling zoom in `1.04->1.42` dan zoom out `1.42->1.06`!)\n"
+        "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:1.04, z1:1.34, cue:'', icon:'' }, ... ];` (selang-seling zoom in `1.04->1.34` dan zoom out `1.34->1.04`, TANPA lingkaran kuning!)\n"
         "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"
     )
     return sys_p, usr_p
@@ -1084,6 +1867,7 @@ def generate_validated_bespoke_html(
             )
         try:
             js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.32 if attempt > 1 else 0.42)
+            js_code = _sanitize_meta_quote_newlines(js_code)
             last_code = js_code
             _validate_js_safety(js_code, render_mode)
             html_src = build_bespoke_3d_html(plan, js_code) if render_mode == "3d" else build_bespoke_2d_html(mode, plan, js_code)

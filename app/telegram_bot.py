@@ -101,6 +101,7 @@ BOT_COMMANDS = [
     ("memori", "Kelola memori AI Agent"),
     ("reset", "Reset riwayat obrolan AI Agent"),
     ("dunia", "Pilih tema negara dan cerita dunia"),
+    ("properti", "Ide viral properti, rumah tusuk sate, kos, dan konsep bisnis"),
     ("video", "Arsip video dan aksi upload"),
     ("analisa", "Audit skor viral video terbaru"),
     ("upload", "Hub upload multi-platform"),
@@ -810,6 +811,8 @@ class TelegramShortsAgent:
             self.execute_generation_flow(chat_id, arg, preset=preset)
         elif cmd == "/dunia":
             self.show_world(chat_id)
+        elif cmd in ("/properti", "/bisnis"):
+            self.show_property_business_topics(chat_id)
         elif cmd == "/video":
             self.show_library(chat_id)
         elif cmd == "/analisa":
@@ -959,6 +962,29 @@ class TelegramShortsAgent:
             reply_markup={"inline_keyboard": rows},
         )
 
+    def show_property_business_topics(self, chat_id) -> None:
+        import random
+        prop_all = get_curated_knowledge_bank("properti")
+        biz_all = get_curated_knowledge_bank("bisnis")
+        tusuk = [it for it in prop_all if "tusuk sate" in it["title"].lower()]
+        rest_prop = [it for it in prop_all if "tusuk sate" not in it["title"].lower()]
+        chosen_prop = (tusuk[:1] + random.sample(rest_prop, min(3, len(rest_prop))))[:4]
+        chosen_biz = random.sample(biz_all, min(4, len(biz_all)))
+        msg = "<b>Ide Properti &amp; Konsep Bisnis</b>\n\n<b>Properti &amp; Tata Ruang:</b>\n"
+        buttons = []
+        for it in chosen_prop:
+            t = it["title"]
+            msg += f"- {E(t)}\n"
+            buttons.append([self._btn(f"[Properti] {t[:34]}", "gen_pick", t)])
+        msg += "\n<b>Konsep Bisnis &amp; Cuan:</b>\n"
+        for it in chosen_biz:
+            t = it["title"]
+            msg += f"- {E(t)}\n"
+            buttons.append([self._btn(f"[Bisnis] {t[:36]}", "gen_pick", t)])
+        buttons.append([{"text": "Acak Ide Properti & Bisnis Lain", "callback_data": "prop_biz_topics"}])
+        buttons.append(self._back_row())
+        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": buttons})
+
     def show_create_menu(self, chat_id) -> None:
         self.send_message(
             chat_id,
@@ -967,10 +993,11 @@ class TelegramShortsAgent:
             "Pilih cara memulai:",
             reply_markup={"inline_keyboard": [
                 [{"text": "Ketik Topik Sendiri", "callback_data": "ask_topic"},
-                 {"text": "1 Video Acak", "callback_data": "auto_random"}],
-                [{"text": "Ide Trending", "callback_data": "radar_topics"},
-                 {"text": "Cerita Dunia", "callback_data": "world"}],
-                [{"text": "Ganti Gaya Animasi", "callback_data": "menu_html"}],
+                 {"text": "Properti & Bisnis", "callback_data": "prop_biz_topics"}],
+                [{"text": "1 Video Acak", "callback_data": "auto_random"},
+                 {"text": "Ide Trending", "callback_data": "radar_topics"}],
+                [{"text": "Cerita Dunia", "callback_data": "world"},
+                 {"text": "Ganti Gaya Animasi", "callback_data": "menu_html"}],
                 self._back_row(),
             ]},
         )
@@ -1009,12 +1036,13 @@ class TelegramShortsAgent:
             chat_id,
             "<b>Ide &amp; Kalender</b>\n\nCari topik viral, susun kalender konten 7 hari, atau jadwalkan tayang otomatis:",
             reply_markup={"inline_keyboard": [
-                [{"text": "Radar Trend", "callback_data": "radar_topics"},
-                 {"text": "Fakta Wikipedia", "callback_data": "wiki_topics"}],
-                [{"text": "Jadwal Tayang", "callback_data": "schedule"},
-                 {"text": "Kalender 7 Hari", "callback_data": "agent_calendar"}],
-                [{"text": "Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
-                 {"text": "Strategi Cuan", "callback_data": "cuan_guide"}],
+                [{"text": "Properti & Bisnis", "callback_data": "prop_biz_topics"},
+                 {"text": "Radar Trend", "callback_data": "radar_topics"}],
+                [{"text": "Fakta Wikipedia", "callback_data": "wiki_topics"},
+                 {"text": "Jadwal Tayang", "callback_data": "schedule"}],
+                [{"text": "Kalender 7 Hari", "callback_data": "agent_calendar"},
+                 {"text": "Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"}],
+                [{"text": "Strategi Cuan", "callback_data": "cuan_guide"}],
                 self._back_row(),
             ]},
         )
@@ -1230,6 +1258,8 @@ class TelegramShortsAgent:
             self.send_message(chat_id, "Ketik: <code>/buat topik kamu</code>\nAtau pilih dari /dunia.")
         elif action == "world":
             self.show_world(chat_id)
+        elif action == "prop_biz_topics":
+            self.show_property_business_topics(chat_id)
         elif action == "lib":
             self.show_library(chat_id)
         elif action == "audit_latest":
@@ -1333,7 +1363,11 @@ class TelegramShortsAgent:
             idea = get_random_viral_idea()
             self.execute_generation_flow(chat_id, idea.get("title", "Kenapa kucing takut air?"), preset=self.preset)
         elif action == "radar_topics":
-            ideas = get_curated_knowledge_bank()[:4]
+            import random
+            all_bank = get_curated_knowledge_bank()
+            pb = [it for it in all_bank if it.get("category") in ("properti", "bisnis")]
+            others = [it for it in all_bank if it.get("category") not in ("properti", "bisnis")]
+            ideas = random.sample(pb, min(3, len(pb))) + random.sample(others, min(2, len(others)))
             trends = fetch_google_trends_id(limit=3)
             msg = "📡 <b>REKOMENDASI TOPIK VIRAL HARI INI:</b>\n\n🔥 <b>Google Trends Indonesia:</b>\n"
             for t in trends:

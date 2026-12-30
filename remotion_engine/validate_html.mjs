@@ -228,6 +228,8 @@ async function main() {
         expression: `(() => {
           window.seek(${ts.toFixed(3)});
           const out = { mode: ${JSON.stringify(renderMode)} };
+          const topicStr = String((typeof DATA !== 'undefined' && DATA && (DATA.topic + ' ' + DATA.title)) || '');
+          out.isSpace = /\\b(antariksa|luar angkasa|lubang hitam|black hole|galaksi|tata surya|kosmos|astronot|meteor|planet)\\b/i.test(topicStr);
           if (out.mode === '3d' && window.__H && window.__H.camera && window.__H.scene) {
             const p = window.__H.camera.position;
             const d = window.__H.camera.getWorldDirection(new window.__H.THREE.Vector3());
@@ -239,20 +241,53 @@ async function main() {
             out.worldChildren = window.__H.world ? window.__H.world.children.length : 0;
             out.worldMeshes = meshCount;
             out.cam = [p.x, p.y, p.z, d.x, d.y, d.z];
+            const bg = window.__H.scene.background;
+            if (bg && typeof bg.r === 'number') {
+              out.bgLum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
+            }
+            try {
+              window.__H.renderer.render(window.__H.scene, window.__H.camera);
+              const sCv = document.createElement('canvas');
+              sCv.width = 10; sCv.height = 10;
+              const sCtx = sCv.getContext('2d');
+              sCtx.drawImage(window.__H.renderer.domElement, 0, 0, 10, 10);
+              const img = sCtx.getImageData(0, 0, 10, 10).data;
+              let dark = 0;
+              const buckets = new Set();
+              const pts = [];
+              for (let k = 0; k < img.length; k += 4) {
+                const r = img[k], g = img[k + 1], b = img[k + 2];
+                if (r + g + b < 95) dark++;
+                buckets.add(Math.floor(r / 32) + ',' + Math.floor(g / 32) + ',' + Math.floor(b / 32));
+                pts.push(r + ',' + g + ',' + b);
+              }
+              out.darkRatio = dark / 100;
+              out.buckets = buckets.size;
+              out.grid = pts;
+            } catch (_e) {
+              out.darkRatio = 0;
+              out.buckets = 5;
+            }
           } else {
             const cv = document.getElementById('cv');
             if (cv) {
               const cctx = cv.getContext('2d');
               const pts = [];
-              for (let gy = 0; gy < 5; gy++) {
-                for (let gx = 0; gx < 5; gx++) {
-                  const px = Math.floor((gx + 0.5) * cv.width / 5);
-                  const py = Math.floor((gy + 0.5) * cv.height / 5);
+              let dark = 0;
+              const buckets = new Set();
+              for (let gy = 0; gy < 7; gy++) {
+                for (let gx = 0; gx < 7; gx++) {
+                  const px = Math.floor(cv.width * (0.12 + (gx / 6) * 0.76));
+                  const py = Math.floor(cv.height * (0.20 + (gy / 6) * 0.54));
                   const d = cctx.getImageData(px, py, 1, 1).data;
+                  if (d[0] + d[1] + d[2] < 95) dark++;
+                  buckets.add(Math.floor(d[0] / 32) + ',' + Math.floor(d[1] / 32) + ',' + Math.floor(d[2] / 32));
                   pts.push(d[0] + ',' + d[1] + ',' + d[2]);
                 }
               }
               out.grid = pts;
+              out.darkRatio = dark / 49;
+              out.buckets = buckets.size;
             }
           }
           return out;
@@ -264,17 +299,30 @@ async function main() {
         return failOut(evalRes.exceptionDetails.exception?.description || evalRes.exceptionDetails.text);
       }
       const val = evalRes?.result?.value || {};
-      if (renderMode === "3d") camSamples.push(val);
-      else gridSamples.push(val.grid || []);
+      camSamples.push(val);
+      gridSamples.push(val.grid || []);
     }
 
     if (renderMode === "3d") {
       const first = camSamples[0] || {};
+      const mid = camSamples[1] || first;
       if ((first.children || 0) < 4) {
         return failOut("Scene 3D kosong: H.scene.children.length < 4.");
       }
-      if ((first.worldMeshes || first.worldChildren || 0) < 2) {
-        return failOut("Dunia 3D kosong: tambahkan objek 3D topik ke H.world (minimal 2 mesh).");
+      const meshTotal = first.worldMeshes || 0;
+      if (meshTotal < 12) {
+        return failOut(`Dunia 3D terlalu sederhana/abstrak (hanya ${meshTotal} mesh, wajib >= 12 mesh). Gunakan H.env(...) serta objek/karakter nyata multi-bagian seperti H.person, H.flag, H.island, H.mountain, H.fruit, H.building, H.car!`);
+      }
+      if (!first.isSpace) {
+        const bgLum = typeof first.bgLum === "number" ? first.bgLum : 1;
+        const darkR = Math.max(first.darkRatio || 0, mid.darkRatio || 0);
+        if (bgLum < 0.35 || darkR > 0.48) {
+          return failOut(`Latar 3D terlalu gelap/hitam (bgLum=${bgLum.toFixed(2)}, darkRatio=${darkR.toFixed(2)})! Wajib gunakan langit cerah (#aee2ff / #7dd3fc) dan H.env(...) berwarna cerah.`);
+        }
+      }
+      const maxBuckets = Math.max(first.buckets || 0, mid.buckets || 0);
+      if (maxBuckets < 4) {
+        return failOut(`Visual 3D terlalu monoton (${maxBuckets} kelompok warna, wajib >= 4). Tambahkan variasi warna objek nyata & lingkungan diorama!`);
       }
       let maxCamDelta = 0;
       for (let i = 0; i < camSamples.length; i++) {
@@ -290,11 +338,16 @@ async function main() {
         return failOut(`Kamera 3D tidak bergerak/zoom antar adegan (maxCamDelta=${maxCamDelta.toFixed(2)} <= 0.6).`);
       }
     } else {
+      const s1 = camSamples[1] || {};
+      const s2 = camSamples[2] || s1;
       const g1 = gridSamples[1] || [];
       const g2 = gridSamples[2] || [];
-      const distinct = new Set([...g1, ...g2]);
-      if (distinct.size < 3) {
-        return failOut(`Canvas 2D tampak kosong/monoton (${distinct.size} warna berbeda).`);
+      if (!s1.isSpace && Math.max(s1.darkRatio || 0, s2.darkRatio || 0) > 0.48) {
+        return failOut("Latar Canvas 2D terlalu gelap/hitam! Gunakan latar cerah seperti H2.skyGround(...).");
+      }
+      const maxBuckets = Math.max(s1.buckets || 0, s2.buckets || 0);
+      if (maxBuckets < 5) {
+        return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 5). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
       }
       if (g1.length && g2.length && g1.join("|") === g2.join("|")) {
         return failOut("Canvas 2D tampak statis (tidak berubah antara t=28% dan t=56%).");
