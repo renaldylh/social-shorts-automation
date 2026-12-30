@@ -74,6 +74,9 @@ jobs:
           path: |
             data/telegram_state.json
             data/analytics_history.json
+            data/social_accounts
+            data/upload_queue_jobs.json
+            data/published.json
           key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             telegram-state-
@@ -120,6 +123,9 @@ jobs:
           path: |
             data/telegram_state.json
             data/analytics_history.json
+            data/social_accounts
+            data/upload_queue_jobs.json
+            data/published.json
           key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Chain Next 24/7 Bot Session

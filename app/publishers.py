@@ -59,10 +59,21 @@ class Publisher:
     rpm_note = ""
     setup_hint = ""
 
+    def __init__(self, creds: dict | None = None):
+        self.creds: dict = dict(creds or {})
+
+    def _cred(self, cred_key: str, env_key: str = "") -> str:
+        val = str(self.creds.get(cred_key) or "").strip()
+        if val:
+            return val
+        return env(env_key) if env_key else ""
+
     def ready(self) -> tuple[bool, str]:
+        if self.creds:
+            return True, "siap (akun pribadi)"
         missing = [k for k in self.needs if not has_key(k)]
         if missing:
-            return False, f"belum terhubung, kurang: {', '.join(missing)} (isi di .env)"
+            return False, f"belum terhubung, kurang: {', '.join(missing)} (isi di .env atau /akun)"
         return True, "siap"
 
     def publish(self, draft: dict, caption: str, dry_run: bool) -> dict:
@@ -90,16 +101,17 @@ class YouTubePublisher(Publisher):
     rpm_note = "YPP Shorts revenue share + long-form AdSense; RPM edukasi tertinggi & evergreen"
     setup_hint = "Google Cloud Console → aktifkan YouTube Data API v3 → OAuth Client (Desktop) → ambil refresh token (scope youtube.upload + youtube.force-ssl)"
 
-    def __init__(self, post_first_comment: bool | None = None):
+    def __init__(self, post_first_comment: bool | None = None, creds: dict | None = None):
+        super().__init__(creds=creds)
         self.post_first_comment = post_first_comment
 
     def _access_token(self) -> str:
         r = _requests().post(
             "https://oauth2.googleapis.com/token",
             data={
-                "client_id": env("YOUTUBE_CLIENT_ID"),
-                "client_secret": env("YOUTUBE_CLIENT_SECRET"),
-                "refresh_token": env("YOUTUBE_REFRESH_TOKEN"),
+                "client_id": self._cred("client_id", "YOUTUBE_CLIENT_ID"),
+                "client_secret": self._cred("client_secret", "YOUTUBE_CLIENT_SECRET"),
+                "refresh_token": self._cred("refresh_token", "YOUTUBE_REFRESH_TOKEN"),
                 "grant_type": "refresh_token",
             },
             timeout=30,
@@ -208,7 +220,7 @@ class TikTokPublisher(Publisher):
             req = _requests()
             size = video.stat().st_size
             headers = {
-                "Authorization": f"Bearer {env('TIKTOK_ACCESS_TOKEN')}",
+                "Authorization": f"Bearer {self._cred('access_token', 'TIKTOK_ACCESS_TOKEN')}",
                 "Content-Type": "application/json; charset=UTF-8",
             }
             init = req.post(
@@ -269,8 +281,8 @@ class FacebookPublisher(Publisher):
             return self._err(f"video-final.mp4 tidak ada di {vdir}")
         try:
             req = _requests()
-            page = env("META_FACEBOOK_PAGE_ID")
-            token = env("META_ACCESS_TOKEN")
+            page = self._cred("page_id", "META_FACEBOOK_PAGE_ID")
+            token = self._cred("access_token", "META_ACCESS_TOKEN")
             start = req.post(
                 f"{GRAPH}/{page}/video_reels",
                 data={"upload_phase": "start", "access_token": token},
@@ -323,6 +335,11 @@ class InstagramPublisher(Publisher):
     setup_hint = "Akun IG Professional terhubung ke Page → token instagram_content_publish + PUBLIC_MEDIA_BASE_URL (host publik folder data/output)"
 
     def ready(self) -> tuple[bool, str]:
+        if self.creds:
+            base = self._cred("public_media_base_url", "PUBLIC_MEDIA_BASE_URL")
+            if not base:
+                return False, "kurang: PUBLIC_MEDIA_BASE_URL (Instagram butuh URL video publik)"
+            return True, "siap (akun pribadi)"
         ok, note = super().ready()
         if ok and not has_key("PUBLIC_MEDIA_BASE_URL"):
             return False, "kurang: PUBLIC_MEDIA_BASE_URL (Instagram butuh URL video publik)"
@@ -331,14 +348,14 @@ class InstagramPublisher(Publisher):
     def publish(self, draft, caption, dry_run):
         if dry_run:
             return self._dry("Instagram: caption + hashtag siap.")
-        base = env("PUBLIC_MEDIA_BASE_URL").rstrip("/")
+        base = self._cred("public_media_base_url", "PUBLIC_MEDIA_BASE_URL").rstrip("/")
         if not base:
             return {"platform": self.name, "status": "manual",
                     "note": "Isi PUBLIC_MEDIA_BASE_URL atau upload manual via aplikasi Instagram."}
         try:
             req = _requests()
-            ig = env("META_INSTAGRAM_ID")
-            token = env("META_ACCESS_TOKEN")
+            ig = self._cred("ig_id", "META_INSTAGRAM_ID")
+            token = self._cred("access_token", "META_ACCESS_TOKEN")
             video_url = f"{base}/{draft['id']}/video-final.mp4"
             c = req.post(
                 f"{GRAPH}/{ig}/media",
@@ -381,8 +398,8 @@ class ThreadsPublisher(Publisher):
             return self._dry("Threads: utas teks siap.")
         try:
             req = _requests()
-            uid = env("THREADS_USER_ID")
-            token = env("THREADS_ACCESS_TOKEN")
+            uid = self._cred("user_id", "THREADS_USER_ID")
+            token = self._cred("access_token", "THREADS_ACCESS_TOKEN")
             c = req.post(f"https://graph.threads.net/v1.0/{uid}/threads",
                          data={"media_type": "TEXT", "text": caption[:500], "access_token": token}, timeout=30)
             c.raise_for_status()
@@ -412,9 +429,63 @@ class WebhookPublisher(Publisher):
         try:
             from .uploader import prepare_upload_manifest
             manifest = prepare_upload_manifest(vdir)
-            r = _requests().post(env("UPLOAD_WEBHOOK_URL"), json=manifest, timeout=60)
+            hook_url = self._cred("url", "UPLOAD_WEBHOOK_URL")
+            r = _requests().post(hook_url, json=manifest, timeout=60)
             r.raise_for_status()
             return {"platform": self.name, "status": "published", "note": f"Manifest terkirim ke webhook (HTTP {r.status_code})."}
+        except Exception as exc:
+            return self._err(exc)
+
+
+# ---------------------------------------------------------------------------
+# Composio (AI Agent Bridge – 100% opsional via API Key + Connected Account)
+# ---------------------------------------------------------------------------
+class ComposioPublisher(Publisher):
+    name = "composio"
+    label = "Composio (AI Agent Bridge)"
+    needs = ["COMPOSIO_API_KEY", "COMPOSIO_CONNECTED_ACCOUNT_ID"]
+    monetization_tier = 3
+    rpm_note = "Jembatan AI Agent (Composio) ke YouTube/TikTok/IG/X tanpa kelola OAuth manual"
+    setup_hint = "app.composio.dev → sambungkan akun sosmed → salin API Key + Connected Account ID"
+
+    def publish(self, draft, caption, dry_run):
+        vdir = _video_dir(draft)
+        if dry_run:
+            return self._dry("Composio: payload video & caption siap dikirim.")
+        try:
+            api_key = self._cred("api_key", "COMPOSIO_API_KEY")
+            conn_id = self._cred("connected_account_id", "COMPOSIO_CONNECTED_ACCOUNT_ID")
+            action_name = self._cred("action_name", "COMPOSIO_ACTION") or "YOUTUBE_UPLOAD_VIDEO"
+            entity_id = self._cred("entity_id", "COMPOSIO_ENTITY_ID") or "default"
+            title = _first_title(draft, caption)
+            base_url = env("PUBLIC_MEDIA_BASE_URL").rstrip("/")
+            video_url = f"{base_url}/{draft['id']}/video-final.mp4" if base_url else str((vdir / "video-final.mp4").resolve())
+            payload = {
+                "connectedAccountId": conn_id,
+                "entityId": entity_id,
+                "input": {
+                    "title": title[:100],
+                    "description": caption[:4900],
+                    "caption": caption[:2200],
+                    "video_url": video_url,
+                    "privacyStatus": env("YOUTUBE_DEFAULT_PRIVACY") or "public",
+                },
+            }
+            r = _requests().post(
+                f"https://backend.composio.dev/api/v2/actions/{action_name}/execute",
+                headers={"x-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+                timeout=90,
+            )
+            r.raise_for_status()
+            data = r.json() if r.content else {}
+            if data.get("successful") is False:
+                return self._err(data.get("error") or "Composio action gagal.")
+            return {
+                "platform": self.name,
+                "status": "published",
+                "note": f"Terkirim via Composio ({action_name}).",
+            }
         except Exception as exc:
             return self._err(exc)
 
@@ -451,10 +522,32 @@ def all_publishers(post_first_comment: bool | None = None) -> list[Publisher]:
         InstagramPublisher(),
         ThreadsPublisher(),
         WebhookPublisher(),
+        ComposioPublisher(),
         StudioPublisher("x", "X", tier=2, rpm_note="Ads revenue sharing (butuh Premium + 5 juta impresi/3 bln)"),
         StudioPublisher("linkedin", "LinkedIn", tier=1, rpm_note="Tidak ada bagi hasil; untuk personal branding"),
         StudioPublisher("pinterest", "Pinterest", tier=1, rpm_note="Traffic evergreen ke affiliate"),
     ]
+
+
+def build_publisher_for_account(account: dict, post_first_comment: bool | None = None) -> Publisher:
+    """Bangun instance Publisher khusus untuk satu akun dari brankas privat."""
+    plat = str(account.get("platform") or "").strip().lower()
+    creds = account.get("credentials") or {}
+    if plat == "youtube":
+        return YouTubePublisher(post_first_comment=post_first_comment, creds=creds)
+    if plat == "tiktok":
+        return TikTokPublisher(creds=creds)
+    if plat == "facebook":
+        return FacebookPublisher(creds=creds)
+    if plat == "instagram":
+        return InstagramPublisher(creds=creds)
+    if plat == "threads":
+        return ThreadsPublisher(creds=creds)
+    if plat == "webhook":
+        return WebhookPublisher(creds=creds)
+    if plat == "composio":
+        return ComposioPublisher(creds=creds)
+    raise ValueError(f"Platform '{plat}' tidak mendukung konektor akun.")
 
 
 SOCIAL_PLATFORMS = ["youtube", "tiktok", "facebook", "instagram", "threads", "x", "linkedin", "pinterest"]
@@ -532,4 +625,89 @@ def publish_video_package(
                 "url": res.get("url"),
                 "at": datetime.now().isoformat(timespec="seconds"),
             })
+    return results
+
+
+def publish_video_to_accounts(
+    video_dir: Path,
+    accounts: list[dict],
+    live: bool = False,
+    post_first_comment: bool = False,
+    owner_tg_id: str = "",
+) -> list[dict]:
+    """Terbitkan 1 video ke banyak akun pribadi (mis. 10 akun YouTube Shorts sekaligus).
+
+    Anti terbit ganda per `(video_id, platform:account_id)` sehingga retry hanya mengulang akun yang gagal.
+    """
+    from .queue import already_published, log_published
+
+    video_dir = Path(video_dir)
+    vid = video_dir.name
+    draft_file = video_dir / "metadata.json"
+    draft: dict = {}
+    if draft_file.exists():
+        try:
+            draft = json.loads(draft_file.read_text(encoding="utf-8"))
+        except Exception:
+            draft = {}
+    draft["id"] = vid
+    draft.setdefault("title", _read(video_dir / "voice_script.txt").split("\n")[0][:95] or vid)
+
+    results: list[dict] = []
+    for idx, acc in enumerate(accounts):
+        plat = str(acc.get("platform") or "").strip().lower()
+        acc_id = str(acc.get("account_id") or f"acc{idx}")
+        acc_label = str(acc.get("label") or plat)
+        dedup_key = f"{plat}:{acc_id}"
+        if live and already_published(vid, dedup_key):
+            results.append({
+                "platform": plat,
+                "account_id": acc_id,
+                "account_label": acc_label,
+                "status": "skipped",
+                "note": "Sudah pernah terbit di akun ini.",
+            })
+            continue
+        try:
+            pub = build_publisher_for_account(acc, post_first_comment=post_first_comment or None)
+        except Exception as exc:
+            results.append({
+                "platform": plat,
+                "account_id": acc_id,
+                "account_label": acc_label,
+                "status": "error",
+                "note": str(exc)[:300],
+            })
+            continue
+        caption = _read(video_dir / f"caption_{plat}.txt") or _read(video_dir / "caption_instagram.txt") or draft["title"]
+        ready, note = pub.ready()
+        if live and not ready:
+            results.append({
+                "platform": plat,
+                "account_id": acc_id,
+                "account_label": acc_label,
+                "status": "not-connected",
+                "note": note,
+            })
+            continue
+        try:
+            res = pub.publish(draft, caption, dry_run=not live)
+        except Exception as exc:
+            res = {"platform": plat, "status": "error", "note": str(exc)[:300]}
+        res["account_id"] = acc_id
+        res["account_label"] = acc_label
+        results.append(res)
+        if live and res.get("status") == "published":
+            log_published({
+                "id": vid,
+                "platform": dedup_key,
+                "account_id": acc_id,
+                "account_label": acc_label,
+                "owner_tg_id": str(owner_tg_id or ""),
+                "status": "published",
+                "url": res.get("url"),
+                "at": datetime.now().isoformat(timespec="seconds"),
+            })
+        if live and idx < len(accounts) - 1:
+            time.sleep(1.5)
     return results

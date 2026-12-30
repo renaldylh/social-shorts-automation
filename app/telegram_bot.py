@@ -107,6 +107,8 @@ BOT_COMMANDS = [
     ("video", "Arsip video dan aksi upload"),
     ("analisa", "Audit skor viral video terbaru"),
     ("upload", "Hub upload multi-platform"),
+    ("akun", "Kelola akun sosmed pribadi (maks 10/platform, khusus DM)"),
+    ("antrean", "Lihat antrean upload & render"),
     ("sosmed", "Status koneksi sosmed"),
     ("laporan", "Laporan studio"),
     ("jadwal", "Jadwal tayang jam emas"),
@@ -285,8 +287,15 @@ class TelegramShortsAgent:
         self._cb_lock = threading.Lock()
         self._job_lock = threading.Lock()
         self.current_job: Optional[str] = None
+        self._render_queue: list[dict] = []
+        self._render_q_lock = threading.Lock()
+        self._pending_account_input: dict[str, str] = {}
+        self._chat_types: dict[str, str] = {}
         self.state = self._load_state()
         self._apply_voice_env()
+        from .upload_queue import UploadQueueManager
+        self.upload_queue = UploadQueueManager(on_event=self._on_upload_queue_event)
+        self.upload_queue.start()
 
     # ------------------------------------------------------------------ state
     def _load_state(self) -> dict:
@@ -399,12 +408,24 @@ class TelegramShortsAgent:
     # ------------------------------------------------------- owner security
     def owner_locked(self) -> bool:
         cid = (self.allowed_chat_id or "").strip()
-        return bool(cid and cid.lstrip("-").isdigit())
+        parts = [p.strip() for p in cid.split(",") if p.strip()]
+        return any(p.lstrip("-").isdigit() for p in parts)
 
     def is_authorized(self, chat_id: int | str) -> bool:
         if not self.owner_locked():
             return True
-        return str(chat_id) == self.allowed_chat_id.strip()
+        allowed = {p.strip() for p in self.allowed_chat_id.split(",") if p.strip()}
+        return str(chat_id) in allowed
+
+    def _is_private_chat(self, chat_id: int | str) -> bool:
+        ctype = self._chat_types.get(str(chat_id), "")
+        if ctype:
+            return ctype == "private"
+        # Telegram private chat_id selalu positif; grup/supergrup/channel negatif
+        try:
+            return int(str(chat_id)) > 0
+        except Exception:
+            return False
 
     # ------------------------------------------------------ callback tokens
     def _cb_put(self, action: str, payload: str = "") -> str:
@@ -719,46 +740,232 @@ class TelegramShortsAgent:
             self._show_menu(chat_id, "Belum ada video untuk diupload.", reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
             return
         rows = [[self._btn(f"{self._video_title(v)[:44]}", "vhub", v.name)] for v in vids]
+        rows.append([
+            {"text": "Akun Sosmed (Private)", "callback_data": "menu_accounts"},
+            {"text": "Antrean Upload", "callback_data": "upload_queue"},
+        ])
         rows.append([{"text": "Status Sosmed", "callback_data": "sosmed"}])
         rows.append(self._back_row())
+        q_cnt = self.upload_queue.pending_count()
+        q_note = f"\n📥 Antrean aktif sekarang: <b>{q_cnt}</b> job." if q_cnt else ""
         self._show_menu(
             chat_id,
             "<b>Hub Upload Multi-Platform</b>\n\nPilih video, lalu jalankan <b>Uji Upload</b> untuk cek kesiapan "
-            "atau <b>Upload Live</b> untuk menerbitkan ke platform yang tersambung.",
+            f"atau <b>Upload Live</b> ke hingga 10 akun per platform lewat antrean aman.{q_note}",
             reply_markup={"inline_keyboard": rows},
             message_id=message_id,
         )
 
-    def run_upload(self, chat_id, vdir: Path, live: bool) -> None:
-        from .publishers import publish_video_package
+    def _on_upload_queue_event(self, event: str, job: dict) -> None:
+        if event != "finished":
+            return
+        chat_id = job.get("chat_id")
+        if not chat_id:
+            return
+        results = job.get("results") or []
+        icons = {"published": "✅", "dry-run": "🧪", "manual": "✋", "error": "❌",
+                 "not-connected": "🔌", "skipped": "⏭️"}
+        st = job.get("status", "done")
+        head = "🚀 <b>HASIL ANTREAN UPLOAD LIVE</b>" if job.get("live") else "🧪 <b>HASIL UJI UPLOAD</b>"
+        if st == "failed":
+            head = "❌ <b>ANTREAN UPLOAD GAGAL</b>"
+        elif st == "partial":
+            head = "⚠️ <b>ANTREAN UPLOAD SEBAGIAN BERHASIL</b>"
+        msg = f"{head}\n<b>{E(job.get('title', ''))}</b> (percobaan {job.get('attempts', 1)}/{job.get('max_attempts', 3)})\n\n"
+        for r in results[:14]:
+            acc_lbl = r.get("account_label") or r.get("platform", "")
+            msg += f"{icons.get(r.get('status'), '•')} <b>{E(acc_lbl)}</b> [{E(r.get('status', ''))}] — {E(str(r.get('note', ''))[:180])}\n"
+            if r.get("url"):
+                msg += f"   🔗 {E(r['url'])}\n"
+        if len(results) > 14:
+            msg += f"\n<i>...dan {len(results) - 14} akun lainnya.</i>\n"
+        self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [
+            [{"text": "Lihat Antrean", "callback_data": "upload_queue"}, {"text": "Menu Utama", "callback_data": "main_menu"}]
+        ]})
 
-        def _worker():
-            mid = self.send_message(chat_id, f"⏳ {'Mengunggah LIVE' if live else 'Menguji (dry-run)'}: <b>{E(self._video_title(vdir))}</b>...")
-            try:
-                if live:
-                    from .uploader import prepare_upload_manifest
-                    try:
-                        prepare_upload_manifest(vdir)
-                    except Exception:
-                        pass
-                results = publish_video_package(vdir, live=live, post_first_comment=live)
-                icons = {"published": "✅", "dry-run": "🧪", "manual": "✋", "error": "❌",
-                         "not-connected": "🔌", "skipped": "⏭️"}
-                msg = f"{'🚀 HASIL UPLOAD LIVE' if live else '🧪 HASIL UJI UPLOAD (DRY-RUN)'}\n\n"
-                for r in results:
-                    msg += f"{icons.get(r.get('status'), '•')} <b>{E(r.get('platform', ''))}</b> [{E(r.get('status', ''))}] — {E(str(r.get('note', ''))[:220])}\n"
-                    if r.get("url"):
-                        msg += f"   🔗 {E(r['url'])}\n"
-                if not live:
-                    msg += "\n<i>Platform 🔌/✋ belum tersambung — lihat /sosmed untuk cara menyambungkan.</i>"
-                self.edit_message(chat_id, mid, msg, reply_markup=self.video_hub_keyboard(vdir))
-            except Exception as exc:
-                self.edit_message(chat_id, mid, f"❌ Upload gagal: <code>{E(str(exc))}</code>")
+    def run_upload(self, chat_id, vdir: Path, live: bool, account_ids: Optional[list[str]] = None) -> None:
+        job, pos = self.upload_queue.enqueue(
+            owner_tg_id=chat_id,
+            chat_id=chat_id,
+            video_id=vdir.name,
+            title=self._video_title(vdir),
+            account_ids=account_ids,
+            live=live,
+            post_first_comment=live,
+        )
+        mode_lbl = "Upload LIVE" if live else "Uji Upload (Dry-Run)"
+        target_note = f"{len(account_ids)} akun pilihan" if account_ids else "semua akun aktif"
+        self.send_message(
+            chat_id,
+            f"📥 <b>Masuk Antrean #{pos}</b> ({E(mode_lbl)})\n"
+            f"Video: <b>{E(job['title'])}</b>\n"
+            f"Target: <b>{E(target_note)}</b>\n"
+            f"ID Antrean: <code>{E(job['job_id'])}</code>\n\n"
+            "<i>Antrean diproses berurutan & retry otomatis 3x jika jaringan padat, jadi aman meski banyak akun Telegram memakai bot bersamaan.</i>",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Lihat Antrean", "callback_data": "upload_queue"}, {"text": "Menu Utama", "callback_data": "main_menu"}]
+            ]},
+        )
 
-        threading.Thread(target=_worker, daemon=True).start()
+    def show_upload_queue(self, chat_id, message_id: Optional[int] = None) -> None:
+        jobs = self.upload_queue.list_jobs(owner_tg_id=chat_id, limit=8)
+        total_pending = self.upload_queue.pending_count()
+        with self._render_q_lock:
+            render_pending = len(self._render_queue) + (1 if self.current_job else 0)
+        msg = (
+            "<b>Antrean Upload &amp; Render Studio</b>\n\n"
+            f"• Antrean Upload global aktif: <b>{total_pending}</b>\n"
+            f"• Antrean Render video aktif: <b>{render_pending}</b>\n\n"
+        )
+        if not jobs:
+            msg += "Belum ada riwayat upload untuk akun Telegram kamu."
+        else:
+            st_icon = {"queued": "⏳", "uploading": "🚀", "done": "✅", "partial": "⚠️", "failed": "❌"}
+            msg += "<b>Riwayat &amp; Antrean Kamu:</b>\n"
+            for j in jobs:
+                ic = st_icon.get(j.get("status"), "•")
+                msg += f"{ic} <b>{E(j.get('title', '')[:38])}</b> — <code>{E(j.get('status', ''))}</code> ({j.get('attempts', 0)}/{j.get('max_attempts', 3)})\n"
+        self._show_menu(
+            chat_id,
+            msg,
+            reply_markup={"inline_keyboard": [
+                [{"text": "Refresh Antrean", "callback_data": "upload_queue"},
+                 {"text": "Akun Sosmed (Private)", "callback_data": "menu_accounts"}],
+                self._back_row(),
+            ]},
+            message_id=message_id,
+        )
+
+    def show_accounts_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        if not self._is_private_chat(chat_id):
+            self.send_message(
+                chat_id,
+                "🔒 <b>Khusus Chat Pribadi (DM)</b>\n\n"
+                "Demi keamanan token &amp; akun sosmed kamu, menu tambah/kelola akun hanya bisa dibuka di chat pribadi langsung dengan bot.",
+            )
+            return
+        from .social_vault import MAX_ACCOUNTS_PER_PLATFORM, SUPPORTED_PLATFORMS, load_user_accounts, mask_secret
+
+        accs = load_user_accounts(chat_id)
+        counts: dict[str, int] = {}
+        for a in accs:
+            p = a.get("platform", "")
+            counts[p] = counts.get(p, 0) + 1
+
+        msg = (
+            "🔐 <b>BRANKAS AKUN SOSMED PRIBADI</b>\n"
+            f"<i>Khusus akun Telegram <code>{E(str(chat_id))}</code> • Maks {MAX_ACCOUNTS_PER_PLATFORM} akun/platform</i>\n\n"
+        )
+        if not accs:
+            msg += "Belum ada akun tersambung di brankas pribadimu.\nPilih platform di bawah untuk menyambungkan akun (gratis tanpa biaya pihak ketiga, atau pakai Composio/n8n):\n"
+        else:
+            for a in accs:
+                pl_lbl = SUPPORTED_PLATFORMS.get(a.get("platform", ""), {}).get("label", a.get("platform", ""))
+                st = "🟢" if a.get("enabled", True) else "⏸️"
+                creds = a.get("credentials") or {}
+                first_val = next(iter(creds.values()), "")
+                msg += f"{st} <b>{E(a.get('label', ''))}</b> ({E(pl_lbl)}) — <code>{E(mask_secret(first_val))}</code>\n"
+            msg += "\nKetuk akun di bawah untuk aktif/nonaktif atau hapus:"
+
+        rows = []
+        for a in accs[:12]:
+            aid = a["account_id"]
+            st_lbl = "ON" if a.get("enabled", True) else "OFF"
+            rows.append([
+                self._btn(f"[{st_lbl}] {a.get('label', '')[:26]}", "acctog", aid),
+                self._btn("Hapus", "accdel", aid),
+            ])
+        rows.append([
+            self._btn(f"+ YouTube ({counts.get('youtube', 0)}/{MAX_ACCOUNTS_PER_PLATFORM})", "accadd", "youtube"),
+            self._btn(f"+ TikTok ({counts.get('tiktok', 0)}/{MAX_ACCOUNTS_PER_PLATFORM})", "accadd", "tiktok"),
+        ])
+        rows.append([
+            self._btn(f"+ FB Reels ({counts.get('facebook', 0)})", "accadd", "facebook"),
+            self._btn(f"+ IG Reels ({counts.get('instagram', 0)})", "accadd", "instagram"),
+        ])
+        rows.append([
+            self._btn(f"+ Composio ({counts.get('composio', 0)})", "accadd", "composio"),
+            self._btn(f"+ Webhook ({counts.get('webhook', 0)})", "accadd", "webhook"),
+        ])
+        rows.append([
+            self._btn(f"+ Threads ({counts.get('threads', 0)})", "accadd", "threads"),
+            {"text": "Antrean Upload", "callback_data": "upload_queue"},
+        ])
+        rows.append(self._back_row())
+        self._show_menu(chat_id, msg, reply_markup={"inline_keyboard": rows}, message_id=message_id)
+
+    def start_add_account(self, chat_id, platform: str, message_id: Optional[int] = None) -> None:
+        if not self._is_private_chat(chat_id):
+            self.send_message(chat_id, "🔒 Tambah akun hanya diizinkan di chat pribadi (DM) dengan bot.")
+            return
+        from .social_vault import MAX_ACCOUNTS_PER_PLATFORM, SUPPORTED_PLATFORMS, build_youtube_oauth_url, get_user_accounts_for_platform
+
+        plat = str(platform or "").strip().lower()
+        meta = SUPPORTED_PLATFORMS.get(plat)
+        if not meta:
+            return
+        existing = get_user_accounts_for_platform(chat_id, plat)
+        if len(existing) >= MAX_ACCOUNTS_PER_PLATFORM:
+            self.send_message(chat_id, f"⚠️ Akun {E(meta['label'])} sudah mencapai batas {MAX_ACCOUNTS_PER_PLATFORM} akun.")
+            return
+        self._pending_account_input[str(chat_id)] = plat
+        oauth_note = ""
+        if plat == "youtube":
+            oauth_url = build_youtube_oauth_url()
+            if oauth_url:
+                oauth_note = (
+                    f"\n\n🔗 <b>Cara 1-Klik (OAuth Resmi Gratis):</b>\n"
+                    f"1. Buka link ini &amp; pilih channel YouTube kamu:\n{E(oauth_url)}\n"
+                    f"2. Setelah izinkan akses, browser akan ke halaman <code>127.0.0.1/?code=...</code> — salin URL lengkapnya lalu tempel ke chat ini!\n"
+                )
+        msg = (
+            f"🔐 <b>Tambah Akun {E(meta['label'])}</b> ({len(existing)}/{MAX_ACCOUNTS_PER_PLATFORM})\n\n"
+            f"{meta['hint']}{oauth_note}\n\n"
+            "🛡️ <i>Pesan yang kamu kirim akan langsung dihapus bot setelah tersimpan agar token tidak tertinggal di riwayat chat.</i>\n"
+            "Ketik <code>/batal</code> untuk membatalkan."
+        )
+        self._show_menu(
+            chat_id,
+            msg,
+            reply_markup={"inline_keyboard": [[self._btn("Batal", "menu_accounts", "")]]},
+            message_id=message_id,
+        )
+
+    def handle_pending_account_input(self, chat_id, text: str, msg_id: Optional[int] = None) -> bool:
+        plat = self._pending_account_input.get(str(chat_id))
+        if not plat:
+            return False
+        if text.strip().lower() in ("/batal", "batal", "cancel"):
+            self._pending_account_input.pop(str(chat_id), None)
+            self.send_message(chat_id, "Dibatalkan.", reply_markup={"inline_keyboard": [[self._btn("Buka Brankas Akun", "menu_accounts", "")]]})
+            return True
+        if not self._is_private_chat(chat_id):
+            self._pending_account_input.pop(str(chat_id), None)
+            self.send_message(chat_id, "🔒 Dibatalkan: kirim token hanya di chat pribadi (DM).")
+            return True
+        if msg_id:
+            self.delete_message(chat_id, msg_id)
+        try:
+            from .social_vault import add_user_account, parse_credential_input, mask_secret
+            label, creds = parse_credential_input(plat, text)
+            saved = add_user_account(chat_id, plat, label, creds)
+            self._pending_account_input.pop(str(chat_id), None)
+            first_val = next(iter((saved.get("credentials") or {}).values()), "")
+            self.send_message(
+                chat_id,
+                f"✅ <b>Akun {E(saved['label'])} berhasil disimpan secara privat!</b>\n"
+                f"Token: <code>{E(mask_secret(first_val))}</code> (pesan input kamu sudah dihapus otomatis).",
+                reply_markup={"inline_keyboard": [[self._btn("Lihat Brankas Akun", "menu_accounts", "")]]},
+            )
+        except Exception as exc:
+            self.send_message(
+                chat_id,
+                f"❌ Gagal menyimpan akun: <code>{E(str(exc))}</code>\nKirim ulang format yang benar atau ketik <code>/batal</code>.",
+            )
+        return True
 
     # ------------------------------------------------------------ messages
-    def handle_message(self, chat_id: int | str, text: str):
+    def handle_message(self, chat_id: int | str, text: str, msg_id: Optional[int] = None):
         text = (text or "").strip()
         if not text:
             return
@@ -774,6 +981,9 @@ class TelegramShortsAgent:
 
         if not self.is_authorized(chat_id):
             self.send_message(chat_id, "⛔ Akses ditolak. Bot ini dikonfigurasi khusus untuk pemiliknya.")
+            return
+
+        if self.handle_pending_account_input(chat_id, text, msg_id=msg_id):
             return
 
         cmd, _, arg = text.partition(" ")
@@ -875,6 +1085,10 @@ class TelegramShortsAgent:
             self.audit_latest(chat_id)
         elif cmd == "/upload":
             self.show_upload_hub(chat_id)
+        elif cmd in ("/akun", "/accounts"):
+            self.show_accounts_menu(chat_id)
+        elif cmd in ("/antrean", "/queue"):
+            self.show_upload_queue(chat_id)
         elif cmd == "/sosmed":
             self.send_message(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]})
         elif cmd == "/laporan":
@@ -1082,8 +1296,10 @@ class TelegramShortsAgent:
     def show_more_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         self._show_menu(
             chat_id,
-            "<b>Menu Lainnya</b>\n\nFitur lanjutan, Clipper YouTube, kalender konten, dan pengaturan studio:",
+            "<b>Menu Lainnya</b>\n\nFitur lanjutan, brankas akun sosmed privat, antrean upload, dan pengaturan studio:",
             reply_markup={"inline_keyboard": [
+                [{"text": "Akun Sosmed (Private)", "callback_data": "menu_accounts"},
+                 {"text": "Antrean Upload", "callback_data": "upload_queue"}],
                 [{"text": "Clipper YouTube", "callback_data": "clipper_hub"},
                  {"text": "Ide & Kalender", "callback_data": "menu_ideas"}],
                 [{"text": "Pengaturan Studio", "callback_data": "menu_settings"},
@@ -1103,6 +1319,8 @@ class TelegramShortsAgent:
                 [{"text": "Perpustakaan Video", "callback_data": "lib"},
                  {"text": "Audit Viral Terbaru", "callback_data": "audit_latest"}],
                 [{"text": "Upload Sosmed", "callback_data": "upload_hub"},
+                 {"text": "Akun Sosmed (Private)", "callback_data": "menu_accounts"}],
+                [{"text": "Antrean Upload", "callback_data": "upload_queue"},
                  {"text": "Status Sosmed", "callback_data": "sosmed"}],
                 [{"text": "Laporan Studio", "callback_data": "daily_report"}],
                 self._back_row(),
@@ -1362,6 +1580,23 @@ class TelegramShortsAgent:
             self.audit_latest(chat_id)
         elif action == "upload_hub":
             self.show_upload_hub(chat_id, message_id=message_id)
+        elif action == "menu_accounts":
+            self._pending_account_input.pop(str(chat_id), None)
+            self.show_accounts_menu(chat_id, message_id=message_id)
+        elif action == "upload_queue":
+            self.show_upload_queue(chat_id, message_id=message_id)
+        elif action == "accadd":
+            self.start_add_account(chat_id, payload, message_id=message_id)
+        elif action == "acctog":
+            if self._is_private_chat(chat_id):
+                from .social_vault import toggle_user_account
+                toggle_user_account(chat_id, payload)
+                self.show_accounts_menu(chat_id, message_id=message_id)
+        elif action == "accdel":
+            if self._is_private_chat(chat_id):
+                from .social_vault import remove_user_account
+                remove_user_account(chat_id, payload)
+                self.show_accounts_menu(chat_id, message_id=message_id)
         elif action == "sosmed":
             self._show_menu(chat_id, self.sosmed_text(), reply_markup={"inline_keyboard": [self._back_row()]}, message_id=message_id)
         elif action == "schedule":
@@ -1550,18 +1785,18 @@ class TelegramShortsAgent:
             if message_id:
                 self.delete_message(chat_id, message_id)
             self.execute_agent_mission(chat_id, payload)
-        elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vseq"):
-            vdir = self._resolve_vdir(payload)
+        elif action in ("vhub", "vsend", "vcap", "vcar", "vaud", "vcom", "vupd", "vupl", "vupl_go", "vupl_acc", "vseq"):
+            vdir = self._resolve_vdir(payload.split("|", 1)[0] if action == "vupl_acc" else payload)
             if not vdir:
                 self.send_message(chat_id, "Video tidak ditemukan (mungkin sudah dihapus).")
                 return
-            self._video_action(chat_id, action, vdir, message_id=message_id)
+            self._video_action(chat_id, action, vdir, message_id=message_id, extra=payload)
         elif action.startswith("sequel"):
             if message_id:
                 self.delete_message(chat_id, message_id)
             self._sequel(chat_id, payload)
 
-    def _video_action(self, chat_id, action: str, vdir: Path, message_id: Optional[int] = None) -> None:
+    def _video_action(self, chat_id, action: str, vdir: Path, message_id: Optional[int] = None, extra: str = "") -> None:
         title = self._video_title(vdir)
         if action == "vhub":
             self.show_video_hub(chat_id, vdir, message_id=message_id)
@@ -1599,32 +1834,52 @@ class TelegramShortsAgent:
                 self.delete_message(chat_id, message_id)
             self.run_upload(chat_id, vdir, live=False)
         elif action == "vupl":
-            if not self.owner_locked():
+            from .social_vault import get_user_accounts_for_platform
+            user_accs = get_user_accounts_for_platform(chat_id, only_enabled=True) if self._is_private_chat(chat_id) else []
+            if not user_accs and not self.owner_locked():
                 self._show_menu(
                     chat_id,
-                    "🔒 <b>Upload LIVE dikunci demi keamanan.</b>\nKunci bot dulu ke akunmu: kirim /myid, isi "
-                    "<code>TELEGRAM_CHAT_ID</code> di <code>.env</code>, lalu restart bot.\n"
-                    "Sementara itu kamu bisa <b>Uji Upload (Dry-Run)</b> atau upload manual memakai caption siap salin.",
-                    reply_markup=self.video_hub_keyboard(vdir),
+                    "🔒 <b>Belum ada akun sosmed tersambung.</b>\n\n"
+                    "Buka <b>Akun Sosmed (Private)</b> di chat pribadi (/akun) untuk menyambungkan hingga 10 akun YouTube Shorts, "
+                    "TikTok, Facebook, Instagram, Composio, atau Webhook!",
+                    reply_markup={"inline_keyboard": [
+                        [{"text": "Buka Akun Sosmed (Private)", "callback_data": "menu_accounts"}],
+                        [self._btn("Kembali", "vhub", vdir.name)],
+                    ]},
                     message_id=message_id,
                 )
                 return
+            rows = [[self._btn(
+                f"✅ Upload ke Semua Akun Aktif ({len(user_accs)})" if user_accs else "✅ Ya, Terbitkan Sekarang (.env)",
+                "vupl_go",
+                vdir.name,
+            )]]
+            for a in user_accs[:10]:
+                rows.append([self._btn(f"🎯 Hanya: {a.get('label', '')[:30]}", "vupl_acc", f"{vdir.name}|{a['account_id']}")])
+            rows.append([self._btn("❌ Batal", "vhub", vdir.name)])
             self._show_menu(
                 chat_id,
-                f"⚠️ <b>Konfirmasi UPLOAD LIVE</b>\n\n<b>{E(title)}</b>\nakan diterbitkan ke semua platform yang "
-                f"tersambung (lihat /sosmed). Lanjutkan?",
-                reply_markup={"inline_keyboard": [
-                    [self._btn("✅ Ya, Terbitkan Sekarang", "vupl_go", vdir.name)],
-                    [self._btn("❌ Batal", "vhub", vdir.name)],
-                ]},
+                f"⚠️ <b>Konfirmasi UPLOAD LIVE (Antrean Aman)</b>\n\n<b>{E(title)}</b>\n"
+                f"{'Pilih semua akun aktif atau 1 channel tertentu:' if user_accs else 'Akan diterbitkan lewat antrean resmi. Lanjutkan?'}",
+                reply_markup={"inline_keyboard": rows},
                 message_id=message_id,
             )
         elif action == "vupl_go":
             if message_id:
                 self.delete_message(chat_id, message_id)
-            if not self.owner_locked():
+            from .social_vault import get_user_accounts_for_platform
+            user_accs = get_user_accounts_for_platform(chat_id, only_enabled=True) if self._is_private_chat(chat_id) else []
+            if not user_accs and not self.owner_locked():
                 return
-            self.run_upload(chat_id, vdir, live=True)
+            self.run_upload(chat_id, vdir, live=True, account_ids=[a["account_id"] for a in user_accs] if user_accs else None)
+        elif action == "vupl_acc":
+            if message_id:
+                self.delete_message(chat_id, message_id)
+            parts = extra.split("|", 1)
+            acc_id = parts[1].strip() if len(parts) > 1 else ""
+            if not acc_id or not self._is_private_chat(chat_id):
+                return
+            self.run_upload(chat_id, vdir, live=True, account_ids=[acc_id])
         elif action == "vseq":
             if message_id:
                 self.delete_message(chat_id, message_id)
@@ -1972,6 +2227,7 @@ class TelegramShortsAgent:
                 done.set()
                 self.current_job = None
                 self._job_lock.release()
+                self._start_render_job()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2056,6 +2312,7 @@ class TelegramShortsAgent:
                 done.set()
                 self.current_job = None
                 self._job_lock.release()
+                self._start_render_job()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2155,7 +2412,7 @@ class TelegramShortsAgent:
 
     def execute_generation_flow(self, chat_id: int | str, topic: str, preset: Optional[str] = None,
                                 style: Optional[int] = None):
-        """Rakit video di background thread dengan bubble progres live."""
+        """Masukkan permintaan rakit video ke antrean render berurutan (anti tabrakan lintas user)."""
         topic = (topic or "").strip()
         if not topic:
             return
@@ -2163,10 +2420,31 @@ class TelegramShortsAgent:
         chosen_style = int(style if style is not None else self.active_style)
         if chosen_style not in STYLE_PRESETS:
             chosen_style = 11
-        style_label = STYLE_PRESETS[chosen_style][0]
+        job = {"chat_id": chat_id, "topic": topic, "preset": preset, "style": chosen_style}
+        with self._render_q_lock:
+            self._render_queue.append(job)
+            q_pos = len(self._render_queue) + (1 if self.current_job else 0)
+        if q_pos > 1:
+            self.send_message(
+                chat_id,
+                f"📥 <b>Masuk Antrean Render #{q_pos}</b>\n<i>{E(topic[:120])}</i>\n"
+                "Studio sedang menyelesaikan video sebelumnya dan akan otomatis memproses milikmu setelahnya.",
+            )
+        self._start_render_job()
+
+    def _start_render_job(self) -> None:
         if not self._job_lock.acquire(blocking=False):
-            self.send_message(chat_id, f"Studio sedang merender: <i>{E(self.current_job or '')}</i>\nTunggu selesai ya.")
             return
+        with self._render_q_lock:
+            if not self._render_queue:
+                self._job_lock.release()
+                return
+            job = self._render_queue.pop(0)
+        chat_id = job["chat_id"]
+        topic = job["topic"]
+        preset = job["preset"]
+        chosen_style = job["style"]
+        style_label = STYLE_PRESETS[chosen_style][0]
         self.current_job = topic[:80]
         mode_label = f"{style_label} | {'Kilat 720p' if preset == 'fast' else preset.upper()}"
 
@@ -2215,7 +2493,7 @@ class TelegramShortsAgent:
                 extra_note = ""
                 if chosen_style == 9 and (out_dir / "blender_cutaway_scene.py").exists():
                     extra_note = "\nFile <code>blender_cutaway_scene.py</code> juga tersimpan di folder output."
-                elif chosen_style in (7, 8, 11, 12, *range(13, 24)) and (out_dir / "animation.html").exists():
+                elif chosen_style in (7, 8, 11, 12, *range(13, 33)) and (out_dir / "animation.html").exists():
                     extra_note = "\nFile <code>animation.html</code> juga tersimpan di folder output."
 
                 if (out_dir / "cover.jpg").exists():
@@ -2234,6 +2512,7 @@ class TelegramShortsAgent:
                 done.set()
                 self.current_job = None
                 self._job_lock.release()
+                self._start_render_job()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2300,13 +2579,20 @@ class TelegramShortsAgent:
                     try:
                         if "message" in update:
                             m = update["message"]
+                            chat_obj = m.get("chat") or {}
+                            cid = chat_obj.get("id")
+                            if cid is not None and chat_obj.get("type"):
+                                self._chat_types[str(cid)] = str(chat_obj.get("type"))
                             msg_text = m.get("text") or m.get("caption")
                             if msg_text:
-                                self.handle_message(m["chat"]["id"], msg_text)
+                                self.handle_message(cid, msg_text, msg_id=m.get("message_id"))
                         elif "callback_query" in update:
                             cb = update["callback_query"]
                             msg = cb.get("message") or {}
-                            chat_id = (msg.get("chat") or {}).get("id") or cb["from"]["id"]
+                            chat_obj = msg.get("chat") or {}
+                            chat_id = chat_obj.get("id") or cb["from"]["id"]
+                            if chat_obj.get("type"):
+                                self._chat_types[str(chat_id)] = str(chat_obj.get("type"))
                             self.handle_callback(chat_id, cb.get("data", ""), cb.get("id"), msg.get("message_id"))
                     except Exception as exc:
                         print(f"[Telegram Handler Error]: {exc}")
@@ -2317,10 +2603,14 @@ class TelegramShortsAgent:
             except Exception:
                 time.sleep(3)
 
-        # Tunggu bila ada proses render video yang masih berjalan di background thread
-        while self.current_job is not None or self._job_lock.locked():
+        # Tunggu bila ada proses render atau antrean upload yang masih berjalan
+        while self.current_job is not None or self._job_lock.locked() or self._render_queue:
             print(f"  ⏳ Menunggu render '{self.current_job}' selesai sebelum menutup sesi...", flush=True)
             time.sleep(3)
+        if self.upload_queue.pending_count() > 0:
+            print(f"  ⏳ Menunggu {self.upload_queue.pending_count()} antrean upload selesai...", flush=True)
+            self.upload_queue.wait_until_idle(timeout=300.0)
+        self.upload_queue.stop(wait=True, timeout=10.0)
 
         # Konfirmasi offset terakhir ke server Telegram agar pesan terakhir tidak diulang di sesi berikutnya
         if self.last_update_id > 0:

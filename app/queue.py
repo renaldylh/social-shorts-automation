@@ -3,6 +3,7 @@ Persetujuan hanya berlaku untuk isi file yang persis disetujui.
 Kalau isi diubah, buat draf baru / setujui ulang."""
 import json
 import re
+import threading
 from pathlib import Path
 
 from .config import ROOT
@@ -11,6 +12,7 @@ DRAFTS = ROOT / "data" / "drafts"
 APPROVED = ROOT / "data" / "approved"
 OUTPUT = ROOT / "data" / "output"
 PUBLISHED_LOG = ROOT / "data" / "published.json"
+_PUBLISHED_LOCK = threading.RLock()
 
 
 def slugify(text: str) -> str:
@@ -55,15 +57,24 @@ def approve(draft_id: str) -> Path:
 
 
 def log_published(entry: dict) -> None:
-    log = []
-    if PUBLISHED_LOG.exists():
-        log = json.loads(PUBLISHED_LOG.read_text(encoding="utf-8"))
-    log.append(entry)
-    PUBLISHED_LOG.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _PUBLISHED_LOCK:
+        log = []
+        if PUBLISHED_LOG.exists():
+            try:
+                log = json.loads(PUBLISHED_LOG.read_text(encoding="utf-8"))
+            except Exception:
+                log = []
+        PUBLISHED_LOG.parent.mkdir(parents=True, exist_ok=True)
+        log.append(entry)
+        PUBLISHED_LOG.write_text(json.dumps(log, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def already_published(draft_id: str, platform: str) -> bool:
-    if not PUBLISHED_LOG.exists():
-        return False
-    log = json.loads(PUBLISHED_LOG.read_text(encoding="utf-8"))
-    return any(e.get("id") == draft_id and e.get("platform") == platform and e.get("status") == "published" for e in log)
+    with _PUBLISHED_LOCK:
+        if not PUBLISHED_LOG.exists():
+            return False
+        try:
+            log = json.loads(PUBLISHED_LOG.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        return any(e.get("id") == draft_id and e.get("platform") == platform and e.get("status") == "published" for e in log)

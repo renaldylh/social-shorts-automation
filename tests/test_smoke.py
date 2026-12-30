@@ -1535,6 +1535,90 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_multi_account_social_vault_and_upload_queue():
+    """Uji brankas akun sosmed privat (maks 10 YouTube/user), Composio, antrean upload lintas user, & proteksi DM."""
+    import shutil
+    from unittest.mock import patch
+    import app.social_vault as sv
+    from app.publishers import ComposioPublisher, publish_video_to_accounts
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    from app.upload_queue import UploadQueueManager
+
+    tmp_dir = ROOT / "data" / "output" / "_test_multi_vault_queue"
+    tmp_vault = ROOT / "data" / "_test_social_accounts"
+    tmp_q_file = tmp_vault / "queue_jobs.json"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    shutil.rmtree(tmp_vault, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_vault.mkdir(parents=True, exist_ok=True)
+    (tmp_dir / "video-final.mp4").write_bytes(b"fake-mp4-data")
+    (tmp_dir / "caption_youtube.txt").write_text("Judul YT #shorts", encoding="utf-8")
+
+    old_acc_dir = sv.ACCOUNTS_DIR
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    sv.ACCOUNTS_DIR = tmp_vault
+    try:
+        # 1. Maks 10 akun YouTube per user & isolasi ketat antar user Telegram
+        for i in range(10):
+            acc = sv.add_user_account("111001", "youtube", f"YT Channel {i+1}", {"refresh_token": f"rt_{i}"})
+            assert acc["platform"] == "youtube"
+        assert len(sv.get_user_accounts_for_platform("111001", "youtube")) == 10
+        assert len(sv.get_user_accounts_for_platform("222002", "youtube")) == 0
+        try:
+            sv.add_user_account("111001", "youtube", "YT Channel 11", {"refresh_token": "rt_11"})
+            raise AssertionError("Harus menolak akun YouTube ke-11!")
+        except ValueError:
+            pass
+
+        # 2. Parse Composio + dry-run multi-account publish
+        lbl, creds = sv.parse_credential_input("composio", "comp_api_123|conn_abc_999|YOUTUBE_UPLOAD_VIDEO")
+        assert creds["api_key"] == "comp_api_123" and creds["connected_account_id"] == "conn_abc_999"
+        c_acc = sv.add_user_account("222002", "composio", lbl, creds)
+        cp = ComposioPublisher(creds=c_acc["credentials"])
+        assert cp.ready()[0] is True
+        dry_res = publish_video_to_accounts(tmp_dir, [c_acc], live=False, owner_tg_id="222002")
+        assert len(dry_res) == 1 and dry_res[0]["status"] == "dry-run"
+
+        # 3. Antrean upload persisten lintas user dengan retry otomatis & anti double-post
+        events = []
+        qm = UploadQueueManager(jobs_file=tmp_q_file, on_event=lambda ev, j: events.append((ev, j["job_id"], j["status"])), retry_delays=(0.05,))
+        call_count = {"n": 0}
+
+        def _mock_publish(vdir, accs, live=False, post_first_comment=False, owner_tg_id=""):
+            call_count["n"] += 1
+            if owner_tg_id == "111001" and call_count["n"] == 1:
+                return [{"platform": "youtube", "account_id": "a1", "account_label": "YT 1", "status": "error", "note": "transient 503"}]
+            return [{"platform": a["platform"], "account_id": a["account_id"], "account_label": a["label"], "status": "published", "note": "OK"} for a in accs]
+
+        with patch("app.publishers.publish_video_to_accounts", side_effect=_mock_publish):
+            j1, p1 = qm.enqueue("111001", "111001", tmp_dir.name, "Video User 1", live=True)
+            j2, p2 = qm.enqueue("222002", "222002", tmp_dir.name, "Video User 2", live=True)
+            assert p1 >= 1 and p2 >= 2
+            assert qm.wait_until_idle(timeout=10.0)
+        qm.stop(wait=True, timeout=5.0)
+        jobs1 = qm.list_jobs("111001")
+        jobs2 = qm.list_jobs("222002")
+        assert jobs1[0]["status"] == "done" and jobs1[0]["attempts"] == 2
+        assert jobs2[0]["status"] == "done" and jobs2[0]["attempts"] == 1
+
+        # 4. Proteksi chat grup: menu_accounts ditolak di grup, diizinkan di DM
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 99})
+        tg._chat_types["-100999"] = "supergroup"
+        tg.show_accounts_menu("-100999")
+        assert any("Khusus Chat Pribadi" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        tg.upload_queue.stop(wait=True, timeout=3.0)
+    finally:
+        sv.ACCOUNTS_DIR = old_acc_dir
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        shutil.rmtree(tmp_vault, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1557,4 +1641,5 @@ if __name__ == "__main__":
     test_dynamic_unlimited_html_and_viral_thumbnails()
     test_html_template_pack_12_themes()
     test_bespoke_ai_scene_coder_and_no_silent_fallback()
+    test_multi_account_social_vault_and_upload_queue()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")
