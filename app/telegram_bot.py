@@ -67,7 +67,13 @@ WORLD_TOPICS = [
 
 BOT_COMMANDS = [
     ("start", "Dashboard utama studio"),
-    ("clip", "AI Viral Clipper YouTube Anti-Gagal Monet: /clip <link_yt>"),
+    ("gaya", "Pilih gaya (3D / Diorama AI / Stickman / Whiteboard / Anime)"),
+    ("3d", "Video 3D Cutaway & Diorama/Jalanan ($0 API): /3d <topik>"),
+    ("diorama", "Video 3D Diorama AI (gaya Kalau Boleh Tau): /diorama <topik>"),
+    ("stickman", "Video Stickman Director (B1, $0 API): /stickman <topik>"),
+    ("whiteboard", "Video Whiteboard Live-Sketch (B9, $0 API): /whiteboard <topik>"),
+    ("anime", "Video Anime 2D AI (SFW Studio): /anime <topik>"),
+    ("clip", "AI Viral Clipper YouTube: /clip <link_yt>"),
     ("buat", "Rakit video Full HD 1080p: /buat <topik>"),
     ("cepat", "Rakit video kilat 720p: /cepat <topik>"),
     ("dunia", "Pilih negara / cerita dunia"),
@@ -83,9 +89,19 @@ BOT_COMMANDS = [
     ("help", "Bantuan lengkap"),
 ]
 
+STYLE_PRESETS = {
+    9: ("⚙️ 3D Cutaway & Diorama", "Three.js 3D Diorama Rumah / Jalanan / Mesin ($0 API + ekspor Blender)"),
+    1: ("🏘️ 3D Diorama AI", "AI 3D Isometric Diorama — gaya Kalau Boleh Tau (butuh API Gambar)"),
+    8: ("🕺 Stickman (B1)", "Minimal Stickman Director — gaya Casually Explained ($0 API)"),
+    7: ("✏️ Whiteboard (B9)", "Whiteboard Live-Sketch — goresan pena real-time ($0 API)"),
+    2: ("🎌 Anime AI (SFW)", "Anime 2D AI — character-locked SFW aman monetisasi"),
+    6: ("🎨 Momo 2D", "Motion Graphics 2D Anime Keluarga (Remotion)"),
+}
+
 
 class _Args:
-    def __init__(self, topic: str, style: int = 6, demo: bool = False, preset: Optional[str] = None):
+    def __init__(self, topic: str, style: int = 9, demo: bool = False, preset: Optional[str] = None,
+                 allow_image_fallback: bool = True):
         self.topic = topic
         self.style = style
         self.custom_instructions = ""
@@ -94,6 +110,7 @@ class _Args:
         self.preset = preset
         self.fast = preset == "fast"
         self.global_dub = False
+        self.allow_image_fallback = allow_image_fallback
 
 
 class _StageTee(io.TextIOBase):
@@ -183,6 +200,14 @@ class TelegramShortsAgent:
     def preset(self) -> str:
         p = self.state.get("preset") or "balanced"
         return p if p in ("fast", "balanced", "ultra") else "balanced"
+
+    @property
+    def active_style(self) -> int:
+        try:
+            s = int(self.state.get("style", 9))
+        except Exception:
+            s = 9
+        return s if s in STYLE_PRESETS else 9
 
     @property
     def voice_key(self) -> str:
@@ -371,14 +396,15 @@ class TelegramShortsAgent:
                     {"text": "📅 Jadwal Tayang", "callback_data": "schedule"},
                 ],
                 [
+                    {"text": f"🎨 Gaya: {STYLE_PRESETS[self.active_style][0]}", "callback_data": "style_menu"},
                     {"text": f"⚙️ Preset: {self.preset.upper()}", "callback_data": "preset"},
-                    {"text": "🎙️ Suara Manusiawi", "callback_data": "voice_menu"},
                 ],
                 [
-                    {"text": "🏭 Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
+                    {"text": "🎙️ Suara Manusiawi", "callback_data": "voice_menu"},
                     {"text": "📊 Status Studio", "callback_data": "status_queue"},
                 ],
                 [
+                    {"text": "🏭 Pabrik 7 Hari", "callback_data": "batch_weekly_confirm"},
                     {"text": "💰 Strategi Cuan", "callback_data": "cuan_guide"},
                 ],
             ]
@@ -575,6 +601,16 @@ class TelegramShortsAgent:
             self.send_dashboard(chat_id)
         elif cmd == "/help":
             self.send_help(chat_id)
+        elif cmd in ("/gaya", "/style"):
+            self.show_style_menu(chat_id)
+        elif cmd in ("/stickman", "/whiteboard", "/3d", "/diorama", "/anime"):
+            style_map = {"/stickman": 8, "/whiteboard": 7, "/3d": 9, "/diorama": 1, "/anime": 2}
+            chosen_style = style_map[cmd]
+            if not arg:
+                label, desc = STYLE_PRESETS[chosen_style]
+                self.send_message(chat_id, f"✍️ Ketik: <code>{cmd} Tanah segitiga di tikungan buat rumah dan 7 kamar kos</code>\n<i>{E(label)} — {E(desc)}</i>")
+                return
+            self.execute_generation_flow(chat_id, arg, preset=self.preset, style=chosen_style)
         elif cmd in ("/clip", "/clipper"):
             if not arg:
                 self.show_clipper_hub(chat_id)
@@ -615,13 +651,17 @@ class TelegramShortsAgent:
             if is_youtube_url(text):
                 self.execute_clipper_analysis(chat_id, text)
                 return
-            # Topik bebas → pilih mode render
+            # Topik bebas → pilih gaya & mode render
             self.send_message(
                 chat_id,
-                f"🎯 <b>Topik Diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih mode render:",
+                f"🎯 <b>Topik Diterima:</b> <i>\"{E(text[:300])}\"</i>\n\nPilih gaya video yang ingin dibuat:",
                 reply_markup={
                     "inline_keyboard": [
-                        [self._btn("⚡ Kilat 720p (±3x cepat)", "gen_fast", text[:300]),
+                        [self._btn("⚙️ 3D Cutaway/Diorama ($0)", "gen_3d", text[:300]),
+                         self._btn("🏘️ 3D Diorama AI", "gen_diorama", text[:300])],
+                        [self._btn("🕺 Stickman (B1, $0)", "gen_stick", text[:300]),
+                         self._btn("✏️ Whiteboard (B9, $0)", "gen_wb", text[:300])],
+                        [self._btn("🎌 Anime AI (SFW)", "gen_anime", text[:300]),
                          self._btn("🎬 Full HD 1080p", "gen_hd", text[:300])],
                         [{"text": "❌ Batal", "callback_data": "main_menu"}],
                     ]
@@ -671,6 +711,28 @@ class TelegramShortsAgent:
             chat_id,
             "🌍 <b>JELAJAH NEGARA & CERITA DUNIA</b>\n\nPilih tema (Momo akan bercerita dengan ilustrasi negara, "
             "peta, dan panel cerita). Atau ketik sendiri, misal: <code>/cepat Kenapa Mesir punya piramida?</code>",
+            reply_markup={"inline_keyboard": rows},
+        )
+
+    def show_style_menu(self, chat_id) -> None:
+        cur = self.active_style
+        rows = []
+        for sid in (9, 1, 8, 7, 2, 6):
+            label, _desc = STYLE_PRESETS[sid]
+            mark = "✅ " if sid == cur else ""
+            rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
+        rows.append(self._back_row())
+        cur_label, cur_desc = STYLE_PRESETS[cur]
+        self.send_message(
+            chat_id,
+            "🎨 <b>PILIH GAYA VIDEO STUDIO</b>\n\n"
+            f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
+            "• <b>⚙️ 3D Cutaway &amp; Diorama</b> — $0 API, Three.js Diorama Rumah/Kosan, Jalanan Kota (gaya kilas60detik), Mesin, Pipa + ekspor Blender <code>bpy</code>\n"
+            "• <b>🏘️ 3D Diorama AI</b> — AI Isometric Diorama ala <i>Kalau Boleh Tau</i> (butuh API Gambar)\n"
+            "• <b>🕺 Stickman (B1)</b> — $0 API, karakter ekspresif + line boil 8fps + lip-sync\n"
+            "• <b>✏️ Whiteboard (B9)</b> — $0 API, goresan pena SerialPen real-time + marquee 8-handle\n"
+            "• <b>🎌 Anime AI (SFW)</b> — multi-provider (Gemini/APIMart/fal/HF), karakter terkunci &amp; aman monet\n"
+            "• <b>🎨 Momo 2D</b> — motion graphics 2D keluarga (Remotion)",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -799,6 +861,19 @@ class TelegramShortsAgent:
             self.send_message(chat_id, msg, reply_markup={"inline_keyboard": [self._back_row()]})
         elif action == "preset":
             self.show_preset(chat_id)
+        elif action == "style_menu":
+            self.show_style_menu(chat_id)
+        elif action.startswith("style_"):
+            try:
+                sid = int(action.split("_", 1)[1])
+            except Exception:
+                sid = 8
+            if sid in STYLE_PRESETS:
+                self.state["style"] = sid
+                self._save_state()
+                lbl, _ = STYLE_PRESETS[sid]
+                self.send_message(chat_id, f"✅ Gaya video aktif diubah ke <b>{E(lbl)}</b>.",
+                                  reply_markup=self.get_main_keyboard())
         elif action.startswith("preset_"):
             self.state["preset"] = action.split("_", 1)[1]
             self._save_state()
@@ -822,9 +897,10 @@ class TelegramShortsAgent:
                 _, label = HUMAN_VOICE_PRESETS[vkey]
                 self.send_message(chat_id, f"✅ Suara cewek aktif: <b>{E(label)}</b>")
                 self.show_voice_menu(chat_id)
-        elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic"):
-            preset = "fast" if action == "gen_fast" else ("balanced" if action == "gen_hd" else self.preset)
-            self.execute_generation_flow(chat_id, payload, preset=preset)
+        elif action in ("gen_fast", "gen_hd", "gen_pick", "gen_topic", "gen_wb", "gen_stick", "gen_3d", "gen_diorama", "gen_anime"):
+            style_override = {"gen_wb": 7, "gen_stick": 8, "gen_3d": 9, "gen_diorama": 1, "gen_anime": 2}.get(action)
+            preset = "fast" if action in ("gen_fast", "gen_wb", "gen_stick") else ("balanced" if action == "gen_hd" else self.preset)
+            self.execute_generation_flow(chat_id, payload, preset=preset, style=style_override)
         elif action == "auto_random":
             idea = get_random_viral_idea()
             self.execute_generation_flow(chat_id, idea.get("title", "Kenapa kucing takut air?"), preset=self.preset)
@@ -1319,21 +1395,26 @@ class TelegramShortsAgent:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def execute_generation_flow(self, chat_id: int | str, topic: str, preset: Optional[str] = None):
+    def execute_generation_flow(self, chat_id: int | str, topic: str, preset: Optional[str] = None,
+                                style: Optional[int] = None):
         """Rakit video di background thread dengan bubble progres live."""
         topic = (topic or "").strip()
         if not topic:
             return
         preset = preset or self.preset
+        chosen_style = int(style if style is not None else self.active_style)
+        if chosen_style not in STYLE_PRESETS:
+            chosen_style = 8
+        style_label = STYLE_PRESETS[chosen_style][0]
         if not self._job_lock.acquire(blocking=False):
             self.send_message(chat_id, f"⏳ Studio sedang merender: <i>{E(self.current_job or '')}</i>\nTunggu selesai ya!")
             return
         self.current_job = topic[:80]
-        mode_label = "⚡ KILAT 720p @ 24fps" if preset == "fast" else f"🎬 FULL HD 1080p ({preset})"
+        mode_label = f"{style_label} • {'⚡ KILAT 720p' if preset == 'fast' else f'🎬 {preset.upper()}'}"
 
         def _worker():
             t0 = time.time()
-            mid = self.send_message(chat_id, f"⚙️ <b>MULAI MERAKIT</b> — {mode_label}\n🎯 <i>{E(topic)}</i>")
+            mid = self.send_message(chat_id, f"⚙️ <b>MULAI MERAKIT</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>")
             tee = _StageTee(sys.stdout)
             done = threading.Event()
 
@@ -1341,7 +1422,7 @@ class TelegramShortsAgent:
                 while not done.wait(8):
                     self.edit_message(
                         chat_id, mid,
-                        f"⚙️ <b>MERAKIT VIDEO</b> — {mode_label}\n🎯 <i>{E(topic)}</i>\n\n"
+                        f"⚙️ <b>MERAKIT VIDEO</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>\n\n"
                         f"⏱️ {int(time.time() - t0)} detik\n📍 {E(tee.last_stage)}",
                     )
 
@@ -1350,12 +1431,12 @@ class TelegramShortsAgent:
             try:
                 with contextlib.redirect_stdout(tee):
                     try:
-                        out_dir = cmd_auto(_Args(topic=topic, style=6, demo=False, preset=preset))
+                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=False, preset=preset, allow_image_fallback=True))
                     except Exception as first_exc:
                         # Fallback otomatis: naskah kurasi demo jika AI cloud gagal / key kosong
                         print(f"[Telegram] AI cloud gagal ({first_exc}); memakai naskah demo.")
                         used_demo = True
-                        out_dir = cmd_auto(_Args(topic=topic, style=6, demo=True, preset=preset))
+                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=True, preset=preset, allow_image_fallback=True))
                 done.set()
                 elapsed = int(time.time() - t0)
                 out_dir = Path(out_dir)
@@ -1369,10 +1450,13 @@ class TelegramShortsAgent:
                                  f"{a['duration_sec']}s • {a['size_mb']} MB")
                 except Exception:
                     pass
+                extra_note = ""
+                if chosen_style == 9 and (out_dir / "blender_cutaway_scene.py").exists():
+                    extra_note = "\n🧩 <i>Bonus: file <code>blender_cutaway_scene.py</code> juga tersedia untuk render Cycles 4K di Blender/Higgsfield.</i>"
 
                 self.edit_message(
                     chat_id, mid,
-                    f"✅ <b>SELESAI dalam {elapsed} detik!</b> — {mode_label}\n🎯 <i>{E(topic)}</i>\n{audit_txt}"
+                    f"✅ <b>SELESAI dalam {elapsed} detik!</b> — {E(mode_label)}\n🎯 <i>{E(topic)}</i>\n{audit_txt}{extra_note}"
                     + ("\n<i>(naskah demo dipakai karena AI cloud belum tersedia)</i>" if used_demo else ""),
                 )
                 if (out_dir / "cover.jpg").exists():

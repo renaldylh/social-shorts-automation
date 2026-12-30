@@ -95,6 +95,11 @@ jobs:
           EDGE_TTS_MOMO_VOICE: ${{ secrets.EDGE_TTS_MOMO_VOICE }}
           EDGE_TTS_RATE: ${{ secrets.EDGE_TTS_RATE }}
           VOICE_DIALOGUE: ${{ secrets.VOICE_DIALOGUE }}
+          APIMART_API_KEY: ${{ secrets.APIMART_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }}
+          POLLINATIONS_API_KEY: ${{ secrets.POLLINATIONS_API_KEY }}
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_VOICE_ID: ${{ secrets.ELEVENLABS_VOICE_ID }}
         run: |
           mkdir -p data/output data/drafts data/approved data/temp_remotion
           python -u -m app.telegram_bot

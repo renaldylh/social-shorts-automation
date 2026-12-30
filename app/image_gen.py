@@ -1,11 +1,14 @@
-"""Generator Visual AI & Motion Slide Siap Produksi.
-Mendukung:
-1. Hugging Face Inference API (Gratis dengan token akun hf_...) -> Model FLUX.1-schnell atau SDXL Anime.
-2. Pollinations AI (dengan API key atau endpoint publik).
-3. Fallback Built-in Procedural Canvas (Pillow) -> Menjamin pipeline 100% TIDAK PERNAH CRASH/GAGAL
-   meskipun internet sedang lambat atau kuota cloud pihak ketiga habis.
+"""Generator Visual AI & Motion Slide Siap Produksi (100% SFW & Character-Locked).
+Urutan prioritas provider:
+  1. Gemini Image API (`GEMINI_API_KEY` — gemini-2.5-flash-image, konsisten & cepat).
+  2. APIMart (`APIMART_API_KEY` — gpt-image-2 / nano-banana-2 murah ~$0.0085/gambar).
+  3. fal.ai (`FAL_KEY` — FLUX.1 schnell berkecepatan tinggi).
+  4. Hugging Face Inference API (`HF_TOKEN` — FLUX.1-schnell / animagine-xl-3.1).
+  5. Pollinations AI (`POLLINATIONS_API_KEY` atau endpoint publik).
+  6. Fallback Built-in Procedural Canvas (Pillow) jika `allow_fallback=True`.
 """
 
+import base64
 import math
 import os
 import urllib.parse
@@ -17,9 +20,114 @@ from PIL import Image, ImageDraw, ImageFont
 from .config import env
 from .video import find_font
 
+# Character & Diorama Consistency Locks (mengikuti praktik terbaik `stickman-video-director`, 100% SFW)
+SFW_DIORAMA_LOCK_PREFIX = (
+    "3D isometric miniature architectural diorama render, Blender Cycles daylight studio lighting, "
+    "tilt-shift miniature aesthetic, lush tropical Indonesian neighborhood greenery, warm glowing interiors, "
+    "clean crisp PBR textures, 9:16 vertical composition, family-friendly SFW, safe for YouTube monetization, "
+)
+SFW_ANIME_LOCK_PREFIX = (
+    "Clean modern 2D Japanese anime cel-shaded art, Studio Ghibli and Makoto Shinkai inspired warm lighting, "
+    "consistent friendly Indonesian young narrator wearing a bright blue jacket over a white shirt, "
+    "9:16 vertical composition, crisp linework, family-friendly SFW, safe for YouTube monetization, "
+)
+SFW_NEGATIVE_SUFFIX = " --no text, watermark, logo, nsfw, explicit, nudity, suggestive, gore, blurry, deformed"
+
+
+def _build_locked_prompt(prompt: str, style: int = 2) -> str:
+    if int(style) == 1:
+        return f"{SFW_DIORAMA_LOCK_PREFIX}{prompt}{SFW_NEGATIVE_SUFFIX}"
+    if int(style) == 2:
+        return f"{SFW_ANIME_LOCK_PREFIX}{prompt}{SFW_NEGATIVE_SUFFIX}"
+    return f"family-friendly SFW vertical 9:16 editorial visual, crisp lighting, {prompt}{SFW_NEGATIVE_SUFFIX}"
+
+
+def _generate_gemini_image(prompt: str, out_path: Path, gemini_key: str) -> bool:
+    """Generate gambar SFW via Google Gemini Image API (`GEMINI_API_KEY`)."""
+    model = env("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        resp = requests.post(
+            url,
+            headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
+            json={
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"responseModalities": ["IMAGE"]},
+            },
+            timeout=60,
+        )
+        if resp.status_code != 200:
+            return False
+        data = resp.json()
+        for cand in data.get("candidates") or []:
+            for part in (cand.get("content") or {}).get("parts") or []:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    raw = base64.b64decode(inline["data"])
+                    if len(raw) > 5000:
+                        out_path.write_bytes(raw)
+                        return True
+    except Exception:
+        pass
+    return False
+
+
+def _generate_apimart_image(prompt: str, out_path: Path, apimart_key: str) -> bool:
+    """Generate gambar via APIMart (`APIMART_API_KEY` — gpt-image-2 / nano-banana-2)."""
+    model = env("APIMART_IMAGE_MODEL") or "gpt-image-2"
+    url = (env("APIMART_BASE_URL") or "https://api.apimart.ai/v1").rstrip("/") + "/images/generations"
+    try:
+        resp = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {apimart_key}", "Content-Type": "application/json"},
+            json={"model": model, "prompt": prompt, "size": "1024x1792", "n": 1},
+            timeout=60,
+        )
+        if resp.status_code != 200:
+            return False
+        items = resp.json().get("data") or []
+        if not items:
+            return False
+        item = items[0]
+        if item.get("b64_json"):
+            raw = base64.b64decode(item["b64_json"])
+            if len(raw) > 5000:
+                out_path.write_bytes(raw)
+                return True
+        if item.get("url"):
+            img_r = requests.get(item["url"], timeout=30)
+            if img_r.status_code == 200 and len(img_r.content) > 5000:
+                out_path.write_bytes(img_r.content)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _generate_fal_image(prompt: str, out_path: Path, fal_key: str) -> bool:
+    """Generate gambar cepat via fal.ai FLUX.1-schnell (`FAL_KEY`)."""
+    try:
+        resp = requests.post(
+            "https://fal.run/fal-ai/flux/schnell",
+            headers={"Authorization": f"Key {fal_key}", "Content-Type": "application/json"},
+            json={"prompt": prompt, "image_size": "portrait_16_9", "num_inference_steps": 4},
+            timeout=60,
+        )
+        if resp.status_code != 200:
+            return False
+        images = resp.json().get("images") or []
+        if images and images[0].get("url"):
+            img_r = requests.get(images[0]["url"], timeout=30)
+            if img_r.status_code == 200 and len(img_r.content) > 5000:
+                out_path.write_bytes(img_r.content)
+                return True
+    except Exception:
+        pass
+    return False
+
 
 def _generate_hf_image(prompt: str, out_path: Path, hf_token: str) -> bool:
-    """Generate gambar via Hugging Face Router dengan token gratis pengguna."""
+    """Generate gambar via Hugging Face Router dengan token pengguna."""
     models = [
         "black-forest-labs/FLUX.1-schnell",
         "cagliostrolab/animagine-xl-3.1",
@@ -33,7 +141,7 @@ def _generate_hf_image(prompt: str, out_path: Path, hf_token: str) -> bool:
             resp = requests.post(
                 url,
                 headers=headers,
-                json={"inputs": f"anime style educational scene, 9:16 vertical, masterpiece, {prompt}"},
+                json={"inputs": prompt},
                 timeout=45,
             )
             if resp.status_code == 200 and len(resp.content) > 5000:
@@ -46,13 +154,10 @@ def _generate_hf_image(prompt: str, out_path: Path, hf_token: str) -> bool:
 
 def _generate_pollinations_image(prompt: str, out_path: Path, style: int = 2) -> bool:
     """Coba unduh dari Pollinations jika kuota gratis IP masih tersedia."""
-    enhanced = (
-        f"Japanese anime cel animation, classic educational style, warm bright colors, {prompt}, 9:16 vertical"
-    )
-    encoded = urllib.parse.quote(enhanced)
+    encoded = urllib.parse.quote(prompt[:900])
     api_key = env("POLLINATIONS_API_KEY")
     key_param = f"&key={api_key}" if api_key else ""
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&nologo=true{key_param}"
+    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&nologo=true&safe=true{key_param}"
 
     try:
         resp = requests.get(url, timeout=30)
@@ -148,31 +253,53 @@ def _create_fallback_canvas_slide(scene_info: dict, out_path: Path, scene_num: i
 
 def generate_scene_image(scene_info: dict, out_path: Path, scene_num: int, style: int = 2,
                          allow_fallback: bool = False) -> Path:
-    """Generate gambar visual scene; tolak membuat slide kosong diam-diam kecuali `allow_fallback=True`."""
+    """Generate gambar visual SFW terkunci-karakter melalui rantai multi-provider."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    prompt = scene_info.get("visual_prompt", f"scene {scene_num}")
+    raw_prompt = scene_info.get("visual_prompt", f"scene {scene_num}")
+    prompt = _build_locked_prompt(raw_prompt, style=style)
 
-    # 1. Coba Pollinations
-    print(f"-> [AI Visual] Mengunduh visual ilustrasi Scene {scene_num}...")
-    if _generate_pollinations_image(prompt, out_path, style=style):
-        return out_path
+    # 1. Gemini Image API (kualitas & konsistensi tinggi)
+    gemini_key = env("GEMINI_API_KEY")
+    if gemini_key:
+        print(f"-> [Gemini Image] Men-generate Scene {scene_num} (SFW Anime Lock)...")
+        if _generate_gemini_image(prompt, out_path, gemini_key):
+            return out_path
 
-    # 2. Coba Hugging Face jika HF_TOKEN tersedia
+    # 2. APIMart (gpt-image-2 / nano-banana-2 murah)
+    apimart_key = env("APIMART_API_KEY")
+    if apimart_key:
+        print(f"-> [APIMart] Men-generate Scene {scene_num} (SFW Anime Lock)...")
+        if _generate_apimart_image(prompt, out_path, apimart_key):
+            return out_path
+
+    # 3. fal.ai FLUX.1-schnell
+    fal_key = env("FAL_KEY")
+    if fal_key:
+        print(f"-> [fal.ai FLUX] Men-generate Scene {scene_num}...")
+        if _generate_fal_image(prompt, out_path, fal_key):
+            return out_path
+
+    # 4. Hugging Face Inference API
     hf_token = env("HF_TOKEN")
     if hf_token:
         print(f"-> [HF Cloud] Men-generate Scene {scene_num}...")
         if _generate_hf_image(prompt, out_path, hf_token):
             return out_path
 
+    # 5. Pollinations fallback
+    print(f"-> [Pollinations] Mengunduh visual ilustrasi Scene {scene_num}...")
+    if _generate_pollinations_image(prompt, out_path, style=style):
+        return out_path
+
     if not allow_fallback:
         raise RuntimeError(
             f"Gagal mengunduh/men-generate visual AI untuk Scene {scene_num}. "
-            "Gunakan `--style 6` (Motion Graphics 2D Remotion 1080p) agar tidak bergantung API gambar, "
-            "atau pastikan kredit HF_TOKEN / POLLINATIONS_API_KEY aktif."
+            "Gunakan `--style 7` (Whiteboard B9 $0), `--style 8` (Stickman B1 $0), "
+            "atau isi GEMINI_API_KEY / APIMART_API_KEY / FAL_KEY / HF_TOKEN."
         )
 
-    # 3. Fallback Built-in Infografis Motion Slide (hanya jika diminta eksplisit)
+    # 6. Fallback Built-in Infografis Motion Slide (hanya jika diminta eksplisit)
     print(f"-> [Motion Canvas] Menyiapkan infografis visual Scene {scene_num}...")
     _create_fallback_canvas_slide(scene_info, out_path, scene_num)
     return out_path

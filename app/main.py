@@ -211,7 +211,7 @@ def cmd_auto(args):
     custom_script = getattr(args, "custom_script", None)
     custom_instructions = getattr(args, "custom_instructions", "")
 
-    if style == 6:
+    if style in (6, 9):
         from .remotion_bridge import is_remotion_available
         if not is_remotion_available():
             raise RuntimeError(
@@ -230,6 +230,11 @@ def cmd_auto(args):
             custom_instructions=custom_instructions,
             strict=strict,
         )
+
+    # Normalisasi angka -> kata lisan khusus Style 9 (aturan 3D Engineering untuk sinkronisasi 1:1)
+    if style == 9 and script_data.get("script"):
+        from .engineering_3d import normalize_numbers_for_tts
+        script_data["script"] = normalize_numbers_for_tts(str(script_data["script"]))
 
     draft_id = slugify(title)
     draft = {
@@ -253,14 +258,14 @@ def cmd_auto(args):
 
     configured_rate = env("EDGE_TTS_RATE").strip()
     rate_override = None
-    if style == 6 and configured_rate in ("", "+0%", "0%"):
+    if style in (6, 7, 8, 9) and configured_rate in ("", "+0%", "0%"):
         rate_override = env("EXPLAINER_TTS_RATE").strip() or "+15%"
 
     print("[Langkah 3/5] Menyiapkan paket output & memproses suara Edge TTS...")
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
-        generate_pil_cover=(style != 6),
+        generate_pil_cover=(style not in (6, 7, 8, 9)),
     )
 
     final_video = out_dir / "video-final.mp4"
@@ -281,6 +286,35 @@ def cmd_auto(args):
             scale=1.0,
             preset=preset,
         )
+    elif style in (7, 8):
+        from .remotion_bridge import resolve_preset
+        from .stickman_engine import assemble_stickman_short
+        preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
+        mode = "whiteboard" if style == 7 else "stickman"
+        label = "Whiteboard Live-Sketch B9" if style == 7 else "Minimal Stickman B1"
+        print(f"\n[Langkah 4/5 & 5/5] Merender {label} ($0 API Pure-Code, preset={preset})...")
+        info = assemble_stickman_short(
+            draft=draft,
+            out_dir=out_dir,
+            narration_path=narration_path,
+            word_timings=word_timings,
+            final_video_path=final_video,
+            mode=mode,
+            preset=preset,
+        )
+    elif style == 9:
+        from .remotion_bridge import assemble_engineering_3d_short, resolve_preset
+        preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
+        print(f"\n[Langkah 4/5 & 5/5] Merender 3D Engineering Cutaway Studio (Three.js + BT.709, preset={preset})...")
+        info = assemble_engineering_3d_short(
+            draft=draft,
+            out_dir=out_dir,
+            narration_path=narration_path,
+            word_timings=word_timings,
+            final_video_path=final_video,
+            scale=1.0,
+            preset=preset,
+        )
     elif style == 5:
         from .remotion_bridge import assemble_remotion_short, is_remotion_available
         if not is_remotion_available():
@@ -292,7 +326,8 @@ def cmd_auto(args):
     else:
         print(f"[Langkah 4/5] Mengunduh 4 gambar visual AI (Gaya: {style_name})...")
         images_dir = out_dir / "images"
-        images = generate_all_scenes_images(draft["scenes"], images_dir, style=style, allow_fallback=False)
+        allow_fb = bool(getattr(args, "allow_image_fallback", False))
+        images = generate_all_scenes_images(draft["scenes"], images_dir, style=style, allow_fallback=allow_fb)
         if not images:
             raise RuntimeError("Tidak dapat mengunduh gambar AI untuk scene.")
 

@@ -164,7 +164,7 @@ def assemble_video(clips: list[Path], narration: Path, script_text: str,
     contextual_sfx = detect_contextual_sfx(words_data)
 
     ass_path = work / "subtitle.ass"
-    make_karaoke_ass(words_data, ass_path, highlight_color="&H0000FFFF&", font_size=48, margin_v=260)
+    make_karaoke_ass(words_data, ass_path, highlight_color="&H0000FFFF&", font_size=48, margin_v=340)
 
     # 2. Mix Audio Soundtrack (Narasi + Lofi BGM ducking + SFX Transisi + Contextual SFX)
     enhanced_audio = work / "audio-soundtrack-final.m4a"
@@ -188,12 +188,18 @@ def assemble_video(clips: list[Path], narration: Path, script_text: str,
     video_seconds = _duration(raw)
     stretch = narration_seconds / video_seconds if video_seconds else 1.0
 
-    # 3. Filter Video: Stretch + Neon Retention Progress Bar (Top) + Subtitle Karaoke
+    # 3. Filter Video: Stretch + Neon Retention Progress Bar (Top) + Subtitle Karaoke + BT.709 eksplisit
     if enable_progress_bar and narration_seconds > 0:
         pbar = f"drawbox=x=0:y=0:w=iw*(t/{narration_seconds:.2f}):h=8:color=0x00E5FF@0.95:t=fill"
-        vf = f"[0:v]setpts={stretch:.4f}*PTS,{pbar},subtitles={ass_path.name}[v]"
+        vf = (
+            f"[0:v]setpts={stretch:.4f}*PTS,{pbar},subtitles={ass_path.name},"
+            "scale=in_color_matrix=bt709:out_color_matrix=bt709,format=yuv420p[v]"
+        )
     else:
-        vf = f"[0:v]setpts={stretch:.4f}*PTS,subtitles={ass_path.name}[v]"
+        vf = (
+            f"[0:v]setpts={stretch:.4f}*PTS,subtitles={ass_path.name},"
+            "scale=in_color_matrix=bt709:out_color_matrix=bt709,format=yuv420p[v]"
+        )
 
     raw_name = raw.name if raw.parent == work else str(raw)
     audio_name = audio_to_use.name if audio_to_use.parent == work else str(audio_to_use)
@@ -202,7 +208,9 @@ def assemble_video(clips: list[Path], narration: Path, script_text: str,
     cmd = [
         "ffmpeg", "-y", "-i", raw_name, "-i", audio_name,
         "-filter_complex", vf, "-map", "[v]", "-map", "1:a",
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-c:a", "aac", "-movflags", "+faststart",
         "-shortest", output_name
     ]
     res = subprocess.run(cmd, cwd=str(work), capture_output=True, text=True)
@@ -245,13 +253,40 @@ ANIMATION_STYLES = {
         "name": "Motion Graphics 2D Anime Keluarga (Gaya Doraemon & Cerita Dunia — Remotion 1080p)",
         "description": "Animasi 2D cel-shaded 1080x1920 @ 30fps di Remotion: maskot lucu Momo dengan lip-sync, 14 latar dunia penuh (kota, negara, sejarah, alam), kartu cerita & wisata, serta kinetic captions.",
     },
+    7: {
+        "name": "Whiteboard Live-Sketch Director (Gaya B9 — Goresan Pena Real-Time, $0 API)",
+        "description": "Kanvas kertas putih hangat #FEFEFC, antrean pena SerialPen real-time, marquee editor 8-handle, diagram garis tinta + aksen merah, dan card captions safe-zone 68%.",
+    },
+    8: {
+        "name": "Minimal Stickman Director (Gaya B1 — Casually Explained, $0 API)",
+        "description": "Karakter stickman ekspresif (kedip mata, lip-sync bicara, 8 pose) dengan line boil 8fps, properti visual per beat, kontras panggung terang/gelap, dan card captions safe-zone 68%.",
+    },
+    9: {
+        "name": "3D Engineering Cutaway Studio (Three.js 3D + Word-Synced Cues + BT.709)",
+        "description": "Model cutaway 3D prosedural (pipa fluida, mesin piston turbo, baterai/chip, organ bio, tektonik bumi) tersinkronisasi per kata dengan kamera orbit, tag teknis, card captions 68%, dan ekspor skrip Blender bpy.",
+    },
 }
 
 
 def visual_prompt_for_style(style: int, setting: str, action: str) -> str:
     """Pilih prompt AI video sesuai opsi gaya yang ditentukan."""
     s = int(style)
-    if s == 6:
+    if s == 9:
+        return (
+            "Vertical 9:16 1080p 3D engineering cutaway explainer (Blender Cycles / Three.js PBR studio lighting), "
+            f"cross-section plane facing camera, animated flow arrows and clean technical callouts: {action}, {setting}"
+        )
+    elif s == 8:
+        return (
+            "Vertical 9:16 minimal hand-drawn stickman animation (Casually Explained / B1 style), "
+            f"clean expressive stick figure with subtle ink boil, minimal props and punchy headline: {action}, {setting}"
+        )
+    elif s == 7:
+        return (
+            "Vertical 9:16 live-sketch whiteboard animation (#FEFEFC warm paper canvas, B9 style), "
+            f"single-pen monoline black ink strokes with red emphasis highlights: {action}, {setting}"
+        )
+    elif s == 6:
         return (
             "Vertical 9:16 1080p 2D vector motion graphics explainer (Kurzgesagt / Kok Bisa / Vox style), "
             f"bold geometric vector art, smooth kinetic typography, animated cutaway diagram: {action}, {setting}"

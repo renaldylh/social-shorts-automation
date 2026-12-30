@@ -45,8 +45,9 @@ def render_explainer_video(
     still_frame: int = 36,
     scale: float = 1.0,
     preset: Optional[str] = None,
+    comp_id: str = "ExplainerShort",
 ) -> bool:
-    """Render klip Motion Graphics 2D lewat Remotion ExplainerShort (bundle cache + JPEG capture)."""
+    """Render klip Remotion (ExplainerShort atau Engineering3DShort) dengan bundle cache + JPEG capture."""
     preset = resolve_preset(preset)
     if not is_remotion_available():
         raise RuntimeError(
@@ -64,6 +65,8 @@ def render_explainer_video(
     cmd = [
         "node",
         "render_explainer.mjs",
+        "--comp",
+        comp_id,
         "--props",
         str(props_path),
         "--out",
@@ -282,6 +285,130 @@ def assemble_explainer_short(
         "remotion_seconds": round(remotion_seconds, 2),
         "beat_count": len(props.get("beats", [])),
         "engine": "remotion_explainer_2d",
+    }
+
+
+def assemble_engineering_3d_short(
+    draft: dict,
+    out_dir: Path,
+    narration_path: Path,
+    word_timings: list[dict],
+    final_video_path: Path,
+    scale: float = 1.0,
+    preset: Optional[str] = None,
+) -> dict:
+    """Rakit video 3D Engineering Cutaway (Style 9 — Three.js + word-synced cues + BT.709 + Blender export)."""
+    from .audio_assets import detect_contextual_sfx, mix_production_audio
+    from .engineering_3d import build_engineering_3d_props, export_blender_cutaway_script
+    from .subtitles import extract_word_timestamps, make_karaoke_ass, make_srt, split_phrases
+    from .video import _duration, _run
+
+    t_start = time.perf_counter()
+    preset = resolve_preset(preset)
+    preset_scale, preset_fps = RENDER_PRESETS[preset]
+    if preset == "fast":
+        scale = preset_scale
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    narration_path = Path(narration_path)
+    final_video_path = Path(final_video_path)
+
+    script_text = draft.get("script_data", {}).get("script", "")
+    narration_sec = _duration(narration_path)
+    if not word_timings:
+        word_timings = extract_word_timestamps(
+            narration_path, script_text=script_text, total_seconds=narration_sec
+        )
+
+    # 1. Susun JSON inputProps 3D cutaway + ekspor skrip Blender bpy
+    props = build_engineering_3d_props(draft, word_timings, narration_sec, preset=preset)
+    props["fps"] = preset_fps
+    props_path = out_dir / "engineering_3d_props.json"
+    props_path.write_text(json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    blender_py = out_dir / "blender_cutaway_scene.py"
+    try:
+        export_blender_cutaway_script(props, blender_py)
+    except Exception as exc:
+        print(f"[Blender Export Warning]: {exc}")
+
+    # 2. Arsip subtitle SRT & ASS (safe-zone 68%)
+    phrases = split_phrases(script_text)
+    make_srt(phrases, narration_sec, out_dir / "subtitle.srt")
+    make_karaoke_ass(word_timings, out_dir / "subtitle.ass", margin_v=340)
+
+    # 3. Mix audio studio -14 LUFS + BGM + SFX per cue
+    enhanced_audio = out_dir / "audio-soundtrack-final.m4a"
+    cue_sfx = [(float(c["startSec"]), "impact" if i == 0 else "whoosh") for i, c in enumerate(props.get("cues", []))]
+    try:
+        mix_production_audio(
+            narration_path=narration_path,
+            out_path=enhanced_audio,
+            include_bgm=True,
+            include_sfx=True,
+            contextual_sfx=detect_contextual_sfx(word_timings),
+            beat_sfx_events=cue_sfx,
+            bgm_volume=0.14,
+            theme="engineering",
+        )
+        audio_to_use = enhanced_audio
+    except Exception as exc:
+        print(f"[Audio Mix] Fallback narasi polos ({exc}).")
+        audio_to_use = narration_path
+
+    # 4. Render komposisi Three.js Engineering3DShort via Remotion
+    raw_mp4 = out_dir / "remotion_eng3d_raw.mp4"
+    cover_jpg = out_dir / "cover.jpg"
+    t_render = time.perf_counter()
+    ok = render_explainer_video(
+        props_path=props_path,
+        output_mp4=raw_mp4,
+        cover_jpg=None,
+        scale=scale,
+        preset=preset,
+        comp_id="Engineering3DShort",
+    )
+    if not ok:
+        raise RuntimeError("Render video mentah Engineering3DShort gagal.")
+    remotion_seconds = time.perf_counter() - t_render
+
+    extract_cover_frame(raw_mp4, cover_jpg, at_sec=min(1.8, narration_sec * 0.25))
+
+    # 5. Final mux dengan tagging BT.709 eksplisit + faststart
+    audio_codec = "copy" if audio_to_use.suffix.lower() == ".m4a" else "aac"
+    cmd = [
+        "ffmpeg", "-y",
+        "-i", str(raw_mp4),
+        "-i", str(audio_to_use),
+        "-map", "0:v", "-map", "1:a",
+        "-c:v", "copy",
+        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+        "-c:a", audio_codec,
+        "-movflags", "+faststart",
+        "-shortest",
+        str(final_video_path),
+    ]
+    _run(cmd)
+    raw_mp4.unlink(missing_ok=True)
+
+    final_dur = _duration(final_video_path)
+    render_seconds = round(time.perf_counter() - t_start, 2)
+    width = int(round(1080 * scale / 2) * 2)
+    height = int(round(1920 * scale / 2) * 2)
+    return {
+        "output": str(final_video_path),
+        "duration_seconds": final_dur,
+        "narration_seconds": narration_sec,
+        "resolution": f"{width}x{height}",
+        "fps": preset_fps,
+        "preset": preset,
+        "render_seconds": render_seconds,
+        "remotion_seconds": round(remotion_seconds, 2),
+        "beat_count": len(props.get("cues", [])),
+        "archetype": props.get("archetype"),
+        "blender_script": str(blender_py) if blender_py.exists() else "",
+        "engine": "remotion_engineering_3d",
     }
 
 

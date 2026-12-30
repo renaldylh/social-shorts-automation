@@ -196,7 +196,7 @@ def group_words_into_captions(
 def make_karaoke_ass(words: list[dict], out_path: Path,
                      highlight_color: str = "&H0000FFFF&",
                      font_size: int = 48,
-                     margin_v: int = 260) -> Path:
+                     margin_v: int = 340) -> Path:
     """Hasilkan file subtitle .ass bergaya Alex Hormozi / MrBeast."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +208,7 @@ PlayResX: 720
 PlayResY: 1280
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Hormozi,Arial,48,&H00FFFFFF,&H00000000,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,0,2,20,20,260,1
+Style: Hormozi,Arial,48,&H00FFFFFF,&H00000000,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,5,0,2,20,20,340,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
@@ -240,7 +240,7 @@ Title: Social Shorts Karaoke Subtitles
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
-YCbCr Matrix: TV.601
+YCbCr Matrix: TV.709
 PlayResX: 720
 PlayResY: 1280
 

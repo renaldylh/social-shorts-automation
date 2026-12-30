@@ -140,10 +140,11 @@ if (cli["bundle-only"]) {
   process.exit(0);
 }
 
-console.log(`[Explainer Engine] Selecting ExplainerShort composition...`);
+const compId = cli.comp || "ExplainerShort";
+console.log(`[Explainer Engine] Selecting ${compId} composition...`);
 const composition = await selectComposition({
   serveUrl,
-  id: "ExplainerShort",
+  id: compId,
   inputProps,
   browserExecutable,
   chromiumOptions,

@@ -412,6 +412,16 @@ def test_explainer_upgrade_features():
     tg.handle_message(12345, "/dunia")
     tg.handle_message(12345, "/suara")
     tg.handle_message(12345, "/clip")
+    tg.handle_message(12345, "/gaya")
+    tg.handle_message(12345, "/whiteboard")
+    tg.handle_message(12345, "/stickman")
+    tg.handle_message(12345, "/3d")
+    tg.handle_message(12345, "/diorama")
+    tg.handle_message(12345, "/anime")
+    tg.handle_callback(12345, "style_7")
+    assert tg.active_style == 7
+    tg.handle_callback(12345, "style_9")
+    assert tg.active_style == 9
     assert any(m == "sendMessage" for m, _ in sent_messages)
 
     # 10. Uji AI Viral Clipper Anti-Gagal Monet (potong video asli + Hook Banner + Subtitle Karaoke)
@@ -460,6 +470,87 @@ def test_explainer_upgrade_features():
         test_ov.unlink(missing_ok=True)
 
 
+def test_director_engines_upgrade():
+    import shutil
+    import subprocess
+    from app.engineering_3d import (
+        build_engineering_3d_props,
+        export_blender_cutaway_script,
+        normalize_numbers_for_tts,
+        select_engineering_archetype,
+    )
+    from app.stickman_engine import assemble_stickman_short
+    from app.video import ANIMATION_STYLES
+
+    # 1. Gaya baru 7, 8, 9 terdaftar tanpa mengganggu 5 & 6
+    assert 7 in ANIMATION_STYLES and 8 in ANIMATION_STYLES and 9 in ANIMATION_STYLES
+    assert "3D Toon Remotion" in ANIMATION_STYLES[5]["name"]
+    assert "Motion Graphics 2D" in ANIMATION_STYLES[6]["name"]
+
+    # 2. Normalisasi angka -> kata lisan Indonesia (aturan 3D Engineering)
+    norm = normalize_numbers_for_tts("Ada 17.000 pulau, 1.000 tenaga kuda, 270°, 99%, dan 3x lebih cepat!")
+    assert "tujuh belas ribu" in norm
+    assert "seribu" in norm
+    assert "dua ratus tujuh puluh derajat" in norm
+    assert "sembilan puluh sembilan persen" in norm
+    assert "tiga kali" in norm
+
+    # 3. Arketipe 3D cutaway + diorama Indonesia + street sim + builder props + Blender bpy export
+    assert select_engineering_archetype("Tanah segitiga di tikungan buat rumah dan 7 kamar kos") == "diorama_architecture_id"
+    assert select_engineering_archetype("Cara bikin ulang game nyelip jalanan Jakarta pakai Three.js") == "street_3d_sim_id"
+    assert select_engineering_archetype("Kenapa air kloset disisain?") == "fluid_pipe_system"
+    assert select_engineering_archetype("Mesin CR-V tembus turbo 1000 hp") == "engine_piston_turbo"
+    assert select_engineering_archetype("Kenapa baterai HP cepat habis?") == "battery_circuit_chip"
+    assert select_engineering_archetype("Kenapa otak lupa lewat pintu?") == "bio_organ_cutaway"
+
+    sample_draft = {
+        "title": "Cara Kerja Mesin Turbo",
+        "topic": "mesin turbo mobil",
+        "script_data": {
+            "script": "Piston bergerak cepat naik turun. Turbo memaksa udara masuk lebih banyak. Hasilnya tenaga melonjak drastis!",
+            "twist": "Turbo memutar bilah pakai gas buang!",
+        },
+    }
+    words = [
+        {"word": w, "start": round(i * 0.25, 2), "end": round(i * 0.25 + 0.22, 2)}
+        for i, w in enumerate(sample_draft["script_data"]["script"].split())
+    ]
+    props = build_engineering_3d_props(sample_draft, words, 4.0, preset="fast")
+    assert props["archetype"] == "engine_piston_turbo"
+    assert len(props["cues"]) >= 1
+    assert len(props["captions"]) >= 1
+
+    tmp_dir = ROOT / "data" / "output" / "_test_director_engines"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        bpy_out = export_blender_cutaway_script(props, tmp_dir / "blender_cutaway_scene.py")
+        assert bpy_out.exists()
+        assert "import bpy" in bpy_out.read_text(encoding="utf-8")
+
+        # 4. Render nyata 2.2 detik untuk Mode 7 (Whiteboard B9) dan Mode 8 (Stickman B1)
+        dummy_audio = tmp_dir / "tone.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "2.2", str(dummy_audio)],
+            check=True,
+        )
+        for mode in ("whiteboard", "stickman"):
+            out_mp4 = tmp_dir / f"{mode}_final.mp4"
+            info = assemble_stickman_short(
+                draft=sample_draft,
+                out_dir=tmp_dir,
+                narration_path=dummy_audio,
+                word_timings=words[:8],
+                final_video_path=out_mp4,
+                mode=mode,
+                preset="fast",
+            )
+            assert out_mp4.exists() and out_mp4.stat().st_size > 15_000
+            assert info["resolution"] == "720x1280"
+            assert (tmp_dir / "cover.jpg").exists()
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -472,4 +563,5 @@ if __name__ == "__main__":
     test_infographics_and_sfx()
     test_new_pro_features()
     test_explainer_upgrade_features()
+    test_director_engines_upgrade()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")
