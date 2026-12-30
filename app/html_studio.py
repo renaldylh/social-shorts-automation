@@ -548,7 +548,7 @@ def plan_html_scenes(
     if not skip_llm:
         try:
             scene_brief = "\n".join(f"{s['index'] + 1}. {s['text'][:140]}" for s in base_scenes)
-            if mode == "html_diorama":
+            if mode in ("html_diorama", "html_nala_3d"):
                 prompt = (
                     f"Topik video: {topic}\n"
                     f"Daftar {len(base_scenes)} beat narasi (setiap beat butuh 3D visual BERBEDA sesuai kalimatnya!):\n"
@@ -693,7 +693,7 @@ def plan_html_scenes(
             action = DIORAMA_ACTIONS[i % len(DIORAMA_ACTIONS)]
         cam_key, focus = _diorama_cam_key(i, n_total, action)
 
-        if mode == "html_diorama":
+        if mode in ("html_diorama", "html_nala_3d"):
             camera = str(meta.get("camera") or "").strip()
             if camera not in DIORAMA_CAM_MODES or camera == prev.get("camera"):
                 camera = DIORAMA_CAM_MODES[i % len(DIORAMA_CAM_MODES)]
@@ -716,8 +716,8 @@ def plan_html_scenes(
         raw_b = meta.get("bullets") if isinstance(meta.get("bullets"), list) else []
         bullets = [str(b).strip()[:30] for b in raw_b if str(b).strip()][:3] or _build_bullets(s["text"])
 
-        objects_3d = _sanitize_objects_3d(meta.get("objects_3d")) if mode == "html_diorama" else []
-        svg_markup = _sanitize_svg_markup(str(meta.get("svg_markup") or "")) if mode != "html_diorama" else ""
+        objects_3d = _sanitize_objects_3d(meta.get("objects_3d")) if mode in ("html_diorama", "html_nala_3d") else []
+        svg_markup = _sanitize_svg_markup(str(meta.get("svg_markup") or "")) if mode not in ("html_diorama", "html_nala_3d") else ""
 
         final_scenes.append({
             "label": label,
@@ -2683,7 +2683,7 @@ def build_html_animation(
         build_template_pack_html(mode, plan, out_html_path)
         return out_html_path, plan
 
-    if mode == "html_diorama":
+    if mode in ("html_diorama", "html_nala_3d"):
         html_src = _build_html_diorama(plan)
     elif mode == "html_stickman":
         html_src = _build_html_stickman(plan)
@@ -2699,7 +2699,7 @@ def build_html_animation(
 def resolve_html_render_profile(mode: str, preset: str) -> dict:
     """Profil render HTML Studio — WAJIB >= 30 FPS halus di SEMUA preset & mode."""
     p = (preset or "balanced").strip().lower()
-    if mode == "html_diorama":
+    if mode in ("html_diorama", "html_nala_3d"):
         if p == "fast":
             return {"render_mode": "3d", "workers": 1, "fast_flag": True, "cap_w": 450, "cap_h": 800, "cap_fps": 30, "pr": 0.65, "out_w": 720, "out_h": 1280, "out_fps": 30}
         if p == "ultra":

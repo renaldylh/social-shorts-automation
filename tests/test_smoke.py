@@ -1412,13 +1412,22 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "showBeat: function(" in html_3d
             and "barChart3D: function(" in html_3d
             and "drivePath: function(" in html_3d
+            and "nalaChar: function(" in html_3d
         )
 
         # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack
         from app.ai_scene_coder import build_bespoke_2d_html
         sample_2d = build_bespoke_2d_html("html_whiteboard", plan, "window.drawCustomScene = function(){};")
+        assert "nalaMascot2D: function(" in sample_2d and "particles2D: function(" in sample_2d
         render_tail = sample_2d.split("function render(t){", 1)[1].split("function seek(", 1)[0]
         assert "drawHighlight(" not in render_tail and "drawCueTag(" not in render_tail
+
+        # 2c. Pastikan gaya Cerita 3D NALA (22) & Animasi Dinamis Mix (23) terdaftar lengkap
+        from app.html_studio import resolve_html_render_profile
+        from app.telegram_bot import STYLE_PRESETS
+        assert 22 in STYLE_PRESETS and 23 in STYLE_PRESETS
+        assert resolve_html_render_profile("html_nala_3d", "balanced")["render_mode"] == "3d"
+        assert resolve_html_render_profile("html_dinamis", "balanced")["render_mode"] == "2d"
 
         tpl_html = tmp_dir / "tpl_check.html"
         build_html_animation(draft, words, 12.0, tpl_html, mode="tpl_clay", require_ai=False)

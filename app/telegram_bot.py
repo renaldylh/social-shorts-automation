@@ -88,6 +88,8 @@ BOT_COMMANDS = [
     ("clay", "Video HTML Clay Plastisin: /clay <topik>"),
     ("komik", "Video HTML Komik Panel: /komik <topik>"),
     ("peta", "Video HTML Peta Perjalanan: /peta <topik>"),
+    ("cerita3d", "Buat video Cerita 3D NALA"),
+    ("dinamis", "Buat video Animasi Dinamis Mix"),
     ("carousel", "Buat 6 slide Carousel 3D Diorama: /carousel <topik>"),
     ("gaya", "Pilih semua jenis animasi (HTML dan 3D AI)"),
     ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
@@ -129,6 +131,8 @@ STYLE_PRESETS = {
     19: ("HTML Clay Plastisin", "Gaya plastisin empuk menggemaskan dengan animasi kenyal (squash)"),
     20: ("HTML Komik Panel", "Panel komik halftone pop-art dengan efek suara dinamis & burst zoom"),
     21: ("HTML Peta Perjalanan", "Peta rute perjalanan animasi dengan kendaraan & pin 5 tahap dinamis"),
+    22: ("Cerita 3D NALA", "Cerita 3D hangat ala Pixar dengan karakter ekspresif, ruangan cozy, & kamera sinematik"),
+    23: ("Animasi Dinamis Mix", "Animasi 2D multi-gaya super hidup per beat, partikel, paralaks, & maskot NALA"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -793,7 +797,7 @@ class TelegramShortsAgent:
         elif cmd in (
             "/htmldiorama", "/infografis", "/stickman", "/whiteboard",
             "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
-            "/pixel", "/clay", "/komik", "/peta",
+            "/pixel", "/clay", "/komik", "/peta", "/cerita3d", "/dinamis",
             "/3d", "/diorama", "/anime",
         ):
             style_map = {
@@ -810,6 +814,8 @@ class TelegramShortsAgent:
                 "/clay": 19,
                 "/komik": 20,
                 "/peta": 21,
+                "/cerita3d": 22,
+                "/dinamis": 23,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -971,6 +977,7 @@ class TelegramShortsAgent:
 
         rows = [
             [_sbtn(11), _sbtn(7)],
+            [_sbtn(22), _sbtn(23)],
             [_sbtn(8), _sbtn(12)],
             [_sbtn(13), _sbtn(14)],
             [_sbtn(15), _sbtn(16)],
@@ -982,14 +989,14 @@ class TelegramShortsAgent:
         cur_label, cur_desc = STYLE_PRESETS[cur]
         self._show_menu(
             chat_id,
-            "<b>Studio Animasi HTML (13 Tema, Min 30 FPS)</b>\n\n"
+            "<b>Studio Animasi HTML (15 Tema, Min 30 FPS)</b>\n\n"
             f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>\n\n"
             "Semua animasi dibuat jadi 1 file HTML mandiri dengan kamera zoom in/out, "
             "label atas, subtitle karaoke bawah, dan thumbnail warna-warni gaya Shorts/TikTok.\n\n"
             "<b>Perintah langsung:</b>\n"
-            "<code>/htmldiorama</code>, <code>/whiteboard</code>, <code>/stickman</code>, <code>/infografis</code>\n"
-            "<code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>, <code>/robot</code>, <code>/papercut</code>\n"
-            "<code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>",
+            "<code>/htmldiorama</code>, <code>/cerita3d</code>, <code>/dinamis</code>, <code>/whiteboard</code>\n"
+            "<code>/stickman</code>, <code>/infografis</code>, <code>/kartun</code>, <code>/chibi</code>, <code>/maskot</code>\n"
+            "<code>/robot</code>, <code>/papercut</code>, <code>/pixel</code>, <code>/clay</code>, <code>/komik</code>, <code>/peta</code>, <code>/carousel</code>",
             reply_markup={"inline_keyboard": rows},
             message_id=message_id,
         )
@@ -1105,7 +1112,7 @@ class TelegramShortsAgent:
     def show_style_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
         rows = []
-        for sid in (11, 7, 8, 12, 9, 1, 2, 6):
+        for sid in (11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
             label, _desc = STYLE_PRESETS[sid]
             mark = "[Aktif] " if sid == cur else ""
             rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
@@ -2169,7 +2176,7 @@ class TelegramShortsAgent:
                 extra_note = ""
                 if chosen_style == 9 and (out_dir / "blender_cutaway_scene.py").exists():
                     extra_note = "\nFile <code>blender_cutaway_scene.py</code> juga tersimpan di folder output."
-                elif chosen_style in (7, 8, 11, 12, *range(13, 22)) and (out_dir / "animation.html").exists():
+                elif chosen_style in (7, 8, 11, 12, *range(13, 24)) and (out_dir / "animation.html").exists():
                     extra_note = "\nFile <code>animation.html</code> juga tersimpan di folder output."
 
                 if (out_dir / "cover.jpg").exists():
