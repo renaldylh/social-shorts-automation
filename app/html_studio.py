@@ -408,20 +408,22 @@ def _split_script_into_scenes(
         sents = [clean or "Fakta menarik hari ini."]
 
     if target_n is None:
-        if total_dur >= 16:
-            target_n = max(8, min(15, int(round(total_dur / 2.35))))
+        if total_dur >= 28:
+            target_n = max(30, min(40, int(round(total_dur / 1.15))))
+        elif total_dur >= 16:
+            target_n = max(18, min(30, int(round(total_dur / 1.0))))
         else:
-            target_n = max(5, min(10, int(round(total_dur / 2.0))))
+            target_n = max(10, min(18, int(round(total_dur / 0.95))))
 
     phrases: list[str] = []
     for s in sents:
-        phrases.extend(_split_long_phrase(s, max_words=8))
+        phrases.extend(_split_long_phrase(s, max_words=4))
 
     # Jika masih kurang dari target_n, pecah frasa terpanjang agar rapat visual
     while len(phrases) < target_n:
         idx_long = max(range(len(phrases)), key=lambda i: len(phrases[i].split()))
         ws = phrases[idx_long].split()
-        if len(ws) < 6:
+        if len(ws) < 2:
             break
         mid = len(ws) // 2
         left = " ".join(ws[:mid]).strip()
@@ -431,7 +433,7 @@ def _split_script_into_scenes(
         phrases[idx_long:idx_long + 1] = [left, right]
 
     # Jika terlalu banyak, gabungkan pasangan terdekat yg terpendek
-    while len(phrases) > max(target_n, 16):
+    while len(phrases) > max(target_n, 40):
         best_i = min(
             range(len(phrases) - 1),
             key=lambda i: len(phrases[i].split()) + len(phrases[i + 1].split()),
@@ -441,7 +443,8 @@ def _split_script_into_scenes(
     # Hitung batas waktu: snap ke word_timings jika tersedia & selaras
     starts: list[float] = []
     use_wt = False
-    if word_timings and len(word_timings) >= len(phrases) * 2:
+    min_step = max(0.45, min(0.85, total_dur / max(1, len(phrases) * 1.45)))
+    if word_timings and len(word_timings) >= len(phrases):
         total_script_words = sum(max(1, len(p.split())) for p in phrases)
         wt_len = len(word_timings)
         ratio_ok = 0.55 <= (wt_len / max(1, total_script_words)) <= 1.85
@@ -455,12 +458,12 @@ def _split_script_into_scenes(
                     wi = int(round(cum * wt_len / max(1, total_script_words)))
                     wi = max(1, min(wt_len - 1, wi))
                     st = float(word_timings[wi].get("start", 0.0))
-                    st = max(starts[-1] + 1.0, min(total_dur - 0.8 * (len(phrases) - i), st))
+                    st = max(starts[-1] + min_step, min(total_dur - min_step * (len(phrases) - i), st))
                     starts.append(round(st, 3))
                 cum += max(1, len(p.split()))
 
     if not use_wt:
-        weights = [max(3, len(p.split())) for p in phrases]
+        weights = [max(2, len(p.split())) for p in phrases]
         wsum = sum(weights) or 1
         cur = 0.0
         for i, w in enumerate(weights):
@@ -471,18 +474,18 @@ def _split_script_into_scenes(
     for i, p in enumerate(phrases):
         st = starts[i]
         en = total_dur if i == len(phrases) - 1 else starts[i + 1]
-        dur = max(0.85, round(en - st, 3))
+        dur = max(0.45, round(en - st, 3))
         out.append({
             "index": i,
             "start": round(st, 3),
             "dur": dur,
-            "narr": round(max(0.65, dur - 0.08), 3),
+            "narr": round(max(0.35, dur - 0.05), 3),
             "text": p,
         })
     # Normalisasi eksak agar akhir beat terakhir == total_dur
     if out:
-        out[-1]["dur"] = round(max(0.85, total_dur - out[-1]["start"]), 3)
-        out[-1]["narr"] = round(max(0.65, out[-1]["dur"] - 0.08), 3)
+        out[-1]["dur"] = round(max(0.45, total_dur - out[-1]["start"]), 3)
+        out[-1]["narr"] = round(max(0.35, out[-1]["dur"] - 0.05), 3)
     return out
 
 
@@ -2701,10 +2704,10 @@ def resolve_html_render_profile(mode: str, preset: str) -> dict:
     p = (preset or "balanced").strip().lower()
     if mode in ("html_diorama", "html_nala_3d"):
         if p == "fast":
-            return {"render_mode": "3d", "workers": 1, "fast_flag": True, "cap_w": 450, "cap_h": 800, "cap_fps": 30, "pr": 0.65, "out_w": 720, "out_h": 1280, "out_fps": 30}
+            return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 720, "out_h": 1280, "out_fps": 30}
         if p == "ultra":
-            return {"render_mode": "3d", "workers": 2, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 0.85, "out_w": 1080, "out_h": 1920, "out_fps": 30}
-        return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 540, "cap_h": 960, "cap_fps": 30, "pr": 0.70, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+            return {"render_mode": "3d", "workers": 2, "fast_flag": False, "cap_w": 1080, "cap_h": 1920, "cap_fps": 30, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+        return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 30}
     if p == "fast":
         return {"render_mode": "2d", "workers": 3, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 720, "out_h": 1280, "out_fps": 30}
     if p == "ultra":

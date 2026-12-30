@@ -1167,11 +1167,29 @@ def test_dynamic_unlimited_html_and_viral_thumbnails():
     assert len(valid_objs) == 3
     assert valid_objs[1]["p"][0] == 7.5 and valid_objs[1]["p"][1] == 8.5
 
-    # 5. Enforce >= 30 FPS across ALL presets & ALL 4 HTML modes
+    # 5. Enforce >= 30 FPS across ALL presets & ALL 4 HTML modes + sharp native 3D capture
     for mode in ("html_diorama", "html_whiteboard", "html_stickman", "html_infografis"):
         for preset in ("fast", "balanced", "ultra"):
             prof = resolve_html_render_profile(mode, preset)
             assert prof["cap_fps"] >= 30 and prof["out_fps"] >= 30, f"{mode}/{preset} below 30fps: {prof}"
+    for preset in ("fast", "balanced", "ultra"):
+        p3d = resolve_html_render_profile("html_diorama", preset)
+        assert p3d["cap_w"] >= 720 and p3d["pr"] >= 1.0, f"html_diorama/{preset} too low-res: {p3d}"
+
+    # 5b. 30-40 dense scenes for a ~38s Indonesian script
+    dense_script = (
+        "Banyak orang beli tanah bentuk L tapi bingung membagi ruang agar menghasilkan uang. "
+        "Kalau bagian depan dipakai rumah tinggal, peluang bisnis strategis malah hilang begitu saja. "
+        "Solusi paling cerdas: taruh warung kopi atau ruko kecil tepat di pinggir jalan utama. "
+        "Sediakan jalur akses motor selebar dua meter di sisi kiri menuju area belakang. "
+        "Di bagian tengah bangun kos minimalis empat pintu agar pemasukan pasif mengalir tiap bulan. "
+        "Sementara rumah pemilik tetap nyaman, tenang, dan privat paling belakang dekat taman kecil. "
+        "Pisahkan meteran listrik dan air supaya perhitungan operasional rapi tanpa konflik tetangga. "
+        "Dengan pembagian zona tepat, satu bidang tanah sempit bisa mencetak tiga sumber penghasilan!"
+    )
+    dense_words = extract_word_timestamps(None, script_text=dense_script, total_seconds=38.0)
+    dense_beats = _split_script_into_scenes(dense_script, 38.0, word_timings=dense_words)
+    assert 30 <= len(dense_beats) <= 40, f"Expected 30..40 dense beats for 38s script, got {len(dense_beats)}"
 
     # 6. Dynamic 3D HTML build for eye-blinking topic uses dynamic_3d + diverse kits
     tmp_dir = ROOT / "data" / "output" / "_test_dyn_studio"
@@ -1417,12 +1435,15 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "flowPath: function(" in html_3d
             and "wrongX: function(" in html_3d
             and "skyDome" in html_3d
+            and "antialias: true" in html_3d
+            and "minDist = H._isCozyRoom ? 13.5 : 18.5" in html_3d
         )
 
         # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack
         from app.ai_scene_coder import build_bespoke_2d_html
         sample_2d = build_bespoke_2d_html("html_whiteboard", plan, "window.drawCustomScene = function(){};")
         assert "nalaMascot2D: function(" in sample_2d and "particles2D: function(" in sample_2d
+        assert "src.z1 <= 1.18" in sample_2d
         render_tail = sample_2d.split("function render(t){", 1)[1].split("function seek(", 1)[0]
         assert "drawHighlight(" not in render_tail and "drawCueTag(" not in render_tail
 

@@ -297,7 +297,7 @@ var FAST_REC = _qs.get("fast") === "1";
 var REC_PR = Math.max(0.4, Math.min(1.5, parseFloat(_qs.get("pr") || "0") || 0));
 var DURATION = DATA.duration;
 var stage = document.getElementById("stage");
-var renderer = new THREE.WebGLRenderer({ antialias: !IS_RECORD, preserveDrawingBuffer: true });
+var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(REC_PR > 0 ? REC_PR : Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = FAST_REC ? THREE.BasicShadowMap : THREE.PCFShadowMap;
@@ -665,6 +665,7 @@ var H = {
     o = o || {};
     var th = String(theme || "meadow").toLowerCase();
     H._envBuilt = true;
+    H._isCozyRoom = false;
     var g = H.group(world, 0, 0, 0);
     var skyHex = th === "ocean" || th === "archipelago" ? 0x7dd3fc : (th === "room" ? 0xfff3d6 : (th === "mountain" ? 0x99d9ff : 0xaee2ff));
     H.setSky(o.sky || skyHex, 62, 165);
@@ -722,14 +723,13 @@ var H = {
       H.box(g, 56, 0.16, 0.22, 0, 0.08, 9.0, 0xb9beb4, { cast: false });
       for (var dx = -24; dx <= 24; dx += 3.4){ H.box(g, 1.5, 0.03, 0.2, dx, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
       for (var cx2 = 0; cx2 < 5; cx2++){ H.box(g, 0.55, 0.03, 3.6, 6.2 + cx2 * 0.92, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
-      [-12.5, -4, 5.5, 14].forEach(function(lx){ H.lampPost(g, lx, 0, 8.7, 0); });
-      [-16, -8, 0, 8, 16].forEach(function(px){
-        H.cyl(g, 0.09, 0.12, 6.2, px, 3.1, 8.85, 0x6d4c41, { roughness: 0.95 });
-        H.box(g, 1.6, 0.12, 0.12, px, 5.7, 8.85, 0x6d4c41);
+      [-15.5, 15.5].forEach(function(lx){ H.lampPost(g, lx, 0, 8.7, 0); });
+      [-18, -12, 12, 18].forEach(function(px){
+        H.cyl(g, 0.09, 0.12, 6.2, px, 3.1, 13.6, 0x6d4c41, { roughness: 0.95 });
+        H.box(g, 1.6, 0.12, 0.12, px, 5.7, 13.6, 0x6d4c41);
       });
-      for (var wi = -16; wi < 16; wi += 8){
-        H.tube(g, [[wi, 5.7, 8.85], [wi + 4, 5.15, 8.85], [wi + 8, 5.7, 8.85]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
-      }
+      H.tube(g, [[-18, 5.7, 13.6], [-15, 5.2, 13.6], [-12, 5.7, 13.6]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
+      H.tube(g, [[12, 5.7, 13.6], [15, 5.2, 13.6], [18, 5.7, 13.6]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
       H.flowerBed(g, -8.2, 0, 8.35, 3.2, 0.8, 14);
       H.flowerBed(g, 9.2, 0, 8.35, 3.4, 0.8, 14);
     }
@@ -1373,6 +1373,7 @@ var H = {
   },
   cozyRoom: function(p, variant){
     H._envBuilt = true;
+    H._isCozyRoom = true;
     var v = String(variant || "ruang").toLowerCase();
     H.setSky(0xf7d9ae, 42, 130);
     hemi.color.setHex(0xfff2d8); hemi.groundColor.setHex(0x8a5a3a); hemi.intensity = 1.05;
@@ -1410,9 +1411,11 @@ var H = {
   },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
     var azr = (azDeg || 0) * Math.PI / 180;
-    var elr = clamp(elDeg == null ? 26 : elDeg, 16, 58) * Math.PI / 180;
-    var d = clamp(dist == null ? 18 : dist, 10.5, 42);
-    if (fov && Math.abs(camera.fov - fov) > 0.1) { camera.fov = fov; camera.updateProjectionMatrix(); }
+    var elr = clamp(elDeg == null ? 28 : elDeg, 20, 52) * Math.PI / 180;
+    var minDist = H._isCozyRoom ? 13.5 : 18.5;
+    var d = clamp(dist == null ? 24 : dist, minDist, 48);
+    var targetFov = clamp(fov == null ? 48 : fov, 45, 54);
+    if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     camera.position.set(
       tx + d * Math.sin(azr) * Math.cos(elr),
       ty + d * Math.sin(elr),
@@ -2081,13 +2084,13 @@ _BESPOKE_2D_FOOTER_JS = r"""
 let _CAM_CHAIN = [];
 (function buildCamChain(){
   const raw = Array.isArray(window.SCENE_CAM) && window.SCENE_CAM.length ? window.SCENE_CAM : [];
-  let prevZ = 1.06;
+  let prevZ = 1.02;
   for (let i = 0; i < SCENES.length; i++){
     const src = raw[i] || raw[raw.length - 1] || {};
-    const targetZ = (typeof src.z1 === 'number' && src.z1 >= 1.0 && src.z1 <= 1.55) ? src.z1 : (i % 2 === 0 ? 1.38 : 1.08);
+    const targetZ = (typeof src.z1 === 'number' && src.z1 >= 1.0 && src.z1 <= 1.18) ? src.z1 : (i % 2 === 0 ? 1.14 : 1.02);
     _CAM_CHAIN.push({
-      x: clamp(typeof src.x === 'number' ? src.x : 360, 140, 580),
-      y: clamp(typeof src.y === 'number' ? src.y : 580, 260, 880),
+      x: clamp(typeof src.x === 'number' ? src.x : 360, 240, 480),
+      y: clamp(typeof src.y === 'number' ? src.y : 580, 460, 720),
       r: clamp(typeof src.r === 'number' ? src.r : 165, 85, 280),
       z0: prevZ, z1: targetZ,
       cue: String(src.cue || (SCENES[i] && SCENES[i].visual_keyword) || (SCENES[i] && SCENES[i].label) || '').toUpperCase().slice(0, 22),
@@ -2300,7 +2303,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "   - DILARANG KERAS memakai latar hitam/gelap (`0x0a0c16`, `0x050510`, `0x111111`) kecuali topik benar-benar luar angkasa/lubang hitam!\n"
         "2. **VISUAL LITERAL 100% MIRIP BENTUK NYATA (DILARANG BOLA/KUBUS ABSTRAK!)**:\n"
         "   - Topik **manusia / psikologi / sosial / perasaan / dihargai / kerja** -> WAJIB tampilkan **2-4 karakter manusia utuh** dengan `H.person(H.world, x, 0, z, {shirt, pants, hijab, female, hat, pose, scale})` yang melambai (`wave`), berbicara (`talk`), bersorak (`cheer`), berjalan (`walk`), menunjuk (`point`), plus `H.heart3D` / bangunan `H.building` / meja taman!\n"
-        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! Ini otomatis membuat laut biru cerah, pulau utama + Bendera Merah Putih berkibar + 2 warga ramah, 4 pulau pengapit rapi, pulau gunung berapi berasap di cakrawala belakang, dan 2 kapal berlayar. **DILARANG** menumpuk `H.mountain`/`H.island` tambahan di sekitar `(0,0,0)` yang menutupi orang/bendera! Animasikan `arch.boats` dan `arch.people` di `updateWorld`, serta bidik `H.trackCam(0, 1.8, 1.0, azDeg, elDeg, dist, 45)` dengan `azDeg` `-42..42`, `elDeg` `22..38`, `dist` `14..26`!\n"
+        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! Ini otomatis membuat laut biru cerah, pulau utama + Bendera Merah Putih berkibar + 2 warga ramah, 4 pulau pengapit rapi, pulau gunung berapi berasap di cakrawala belakang, dan 2 kapal berlayar. **DILARANG** menumpuk `H.mountain`/`H.island` tambahan di sekitar `(0,0,0)` yang menutupi orang/bendera! Animasikan `arch.boats` dan `arch.people` di `updateWorld`, serta bidik `H.trackCam(0, 1.8, 1.0, azDeg, elDeg, dist, 48)` dengan `azDeg` `-38..38`, `elDeg` `24..40`, `dist` `20..30`!\n"
         "   - Topik **buah / makanan / tumbuhan** -> WAJIB bentuk asli buahnya dengan `H.fruit(H.world, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, s)` (lengkap tangkai & daun!) atau `H.lathe` / `H.extrude`!\n"
         "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(H.world, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
         "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(H.world, color, isBus)` yang melaju dengan roda berputar, `H.building`, pohon di `|x| >= 18` agar TIDAK menghalangi kamera!\n"
@@ -2309,10 +2312,10 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
         "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
         "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
-        "4. **KAMERA DINAMIS & ZOOM DRAMATIS**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)` tiap frame, berganti sudut 3/4 depan (`azDeg` `-35..35`), samping, dan zoom close-up (`dist=11..14`) vs wide (`dist=20..30`) pada elevasi `18..48` derajat mengikuti objek utama tanpa terhalang pohon/gunung!\n"
-        "5. **WAJIB ANIMASI HIDUP & BERANEKA GAMBAR TIAP BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**:\n"
-        "   - DILARANG hanya memutar kamera di depan panggung yang sama! Buat **minimal 3-4 grup objek berbeda** (pakai `H.showBeat(grp, si, [awal, akhir], p)` atau tampilkan properti baru `H.prop`, `H.barChart3D`, `H.coinStack`, `H.burst`, `H.person`, `H.car` tiap pergantian topik beat!).\n"
-        "   - Hidupkan objek dengan `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath(car, pts, 0.22, t)`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
+        "4. **KAMERA LEBAR, BERSIH & ANTI OVER-ZOOM**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame — **`dist` WAJIB `19..32`** (overview `25..31`, highlight `19..23`, `elDeg` `24..44`, `fov` `48`, `azDeg` `-38..38`)! **DILARANG** zoom terlalu dekat (`dist < 19`) agar seluruh bangunan/toko/karakter terlihat utuh dan lega di layar 9:16 tanpa terpotong atau terhalang tiang/pohon!\n"
+        "5. **WAJIB ANIMASI PADAT & BERANEKA GAMBAR UNTUK SEMUA " + str(len(scenes)) + " BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**:\n"
+        "   - Karena video padat (30–40 beat), bangun **6–10 grup visual/properti berbeda** (mis. `H.prop`, `H.barChart3D`, `H.coinStack`, `H.burst`, `H.person`, `H.car`, `H.motorbike`, `H.wrongX`, `H.flowPath`, `H.dimLabel`) + **array koreografi kamera/aksi 8–12 entri** (diakses AMAN dengan `arr[si % arr.length]`!) agar kode tetap ringkas tanpa terpotong namun SETIAP beat terasa berubah dan hidup!\n"
+        "   - Gunakan `H.showBeat(grp, si, [awal, akhir], p)` untuk mengganti properti/zona antar beat, hidupkan dengan `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath(car, pts, 0.22, t)`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
         "API HELPER `H` TERSEDIA:\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
         "- `H.nalaChar(p, x, y, z, {scale, nala, head, body, shoe, dress, glasses, expr, talking})` -> `{group, setExpr(expr, isTalk)}` (karakter 3D Pixar berkedip & bicara!)\n"
@@ -2369,12 +2372,12 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB `H2.tJunction2D(t)` + bandingkan `house(360, 560, ...)` vs `H2.shop2D(360, 555, 0.95, {name:'KEDAI KOPI'})` + `H2.person2D` + `H2.coinStack2D`!\n"
         "   - Topik **properti / kos / ruko / bisnis** -> WAJIB `H2.skyGround('city'|'meadow', t)` + `H2.shop2D` + `H2.person2D` + `H2.coinStack2D` + `H2.car2D`!\n"
         "3. Pastikan objek utama berada di `y = 260..920` agar tidak tertutup pil atas (`y=92`) maupun subtitle bawah (`y=1080..1210`).\n"
-        "4. Animasi harus HIDUP & BERBEDA tiap beat `si = 0.." + str(max(0, len(scenes) - 1)) + "` (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame). **PENTING**: jika memakai array berisi daftar posisi/titik/warna per beat, WAJIB akses dengan `arr[si % arr.length]` atau cek `if (!arr[i])` agar tidak pernah `TypeError: Cannot read properties of undefined`!\n"
+        "4. Karena video padat (**" + str(len(scenes)) + " beat**), buat **6–10 sub-adegan visual berbeda** yang bergantian & berevolusi dengan `si % subCount` / rentang `si` agar setiap beat hidup dan berubah tanpa membuat kode terpotong (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame). **PENTING**: jika memakai array berisi daftar posisi/titik/warna/sub-adegan per beat, WAJIB akses dengan `arr[si % arr.length]` atau cek `if (!arr[i])` agar tidak pernah `TypeError: Cannot read properties of undefined`!\n"
         "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.skyGround(theme, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`.\n"
         "6. WAJIB DEFINISIKAN:\n"
         "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
         "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
-        "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:1.04, z1:1.34, cue:'', icon:'' }, ... ];` (selang-seling zoom in `1.04->1.34` dan zoom out `1.34->1.04`, TANPA lingkaran kuning!)\n"
+        "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:1.02, z1:1.12, cue:'', icon:'' }, ... ];` (selang-seling zoom halus `1.02..1.14`, **DILARANG** `z1 > 1.18` agar objek tidak terpotong di layar 9:16, TANPA lingkaran kuning!)\n"
         "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"
     )
     return sys_p, usr_p

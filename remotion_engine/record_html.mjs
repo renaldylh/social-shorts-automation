@@ -184,9 +184,9 @@ function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outM
   args.push(
     "-c:v", "libx264",
     "-preset", "veryfast",
-    "-crf", "23",
-    "-maxrate", "6M",
-    "-bufsize", "12M",
+    "-crf", "19",
+    "-maxrate", "8M",
+    "-bufsize", "16M",
     "-pix_fmt", "yuv420p",
     "-colorspace", "bt709",
     "-color_primaries", "bt709",
@@ -323,7 +323,7 @@ async function renderChunk({
       });
       const shot = await cdp.send("Page.captureScreenshot", {
         format: "jpeg",
-        quality: 86,
+        quality: 94,
         optimizeForSpeed: true,
       });
       const buf = Buffer.from(shot.data, "base64");
