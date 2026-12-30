@@ -18,7 +18,7 @@ concurrency:
 jobs:
   telegram-studio:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 350
 
     steps:
       - name: Checkout repository
@@ -83,7 +83,7 @@ jobs:
           PYTHONUNBUFFERED: "1"
           REMOTION_CONCURRENCY: "3"
           REMOTION_GL: "swangle"
-          TELEGRAM_MAX_SECONDS: "1680"
+          TELEGRAM_MAX_SECONDS: "19800"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           AI_PROVIDER: ${{ secrets.AI_PROVIDER }}
@@ -123,17 +123,55 @@ jobs:
           key: telegram-state-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Chain Next 24/7 Bot Session
-        if: success()
+        if: always() && !cancelled()
         env:
           GH_TOKEN: ${{ secrets.GH_WORKFLOW_TOKEN || github.token }}
         run: |
           if [ -n "$GH_TOKEN" ]; then
-            QUEUED=$(gh run list --workflow=telegram-studio.yml --status=queued --json databaseId --jq 'length' 2>/dev/null || echo "0")
-            if [ "$QUEUED" = "0" ]; then
+            RAW_QUEUED=$(gh run list --workflow=telegram-studio.yml --status=queued --json databaseId,createdAt 2>/dev/null || echo "[]")
+            FRESH_QUEUED=$(RAW_QUEUED="$RAW_QUEUED" REPO="${{ github.repository }}" python3 - <<'PY'
+          import datetime, json, os, subprocess
+          raw = os.environ.get("RAW_QUEUED", "[]")
+          repo = os.environ.get("REPO", "")
+          try:
+              runs = json.loads(raw) if raw.strip() else []
+          except Exception:
+              runs = []
+          now = datetime.datetime.now(datetime.timezone.utc)
+          fresh = 0
+          for r in runs:
+              rid = str(r.get("databaseId", "")).strip()
+              ca = str(r.get("createdAt", "")).strip()
+              if not rid:
+                  continue
+              age_min = 0.0
+              if ca:
+                  try:
+                      dt = datetime.datetime.fromisoformat(ca.replace("Z", "+00:00"))
+                      age_min = (now - dt).total_seconds() / 60.0
+                  except Exception:
+                      age_min = 0.0
+              if age_min > 60.0:
+                  print(f"Membatalkan antrean zombie run {rid} (usia {age_min:.0f} menit)...", flush=True)
+                  rc = subprocess.run(
+                      ["gh", "api", "-X", "POST", f"repos/{repo}/actions/runs/{rid}/force-cancel"],
+                      stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL,
+                  )
+                  if rc.returncode != 0:
+                      subprocess.run(["gh", "run", "cancel", rid], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+              else:
+                  fresh += 1
+          print(fresh)
+          PY
+            )
+            FRESH_COUNT=$(echo "$FRESH_QUEUED" | tail -n 1 | tr -d '[:space:]')
+            echo "$FRESH_QUEUED" | sed '$d'
+            if [ "${FRESH_COUNT:-0}" = "0" ]; then
               echo "Menjadwalkan sesi berikutnya agar bot standby 24/7 tanpa jeda..."
               gh workflow run telegram-studio.yml --ref "${{ github.ref_name }}" || echo "Peringatan: gh workflow run gagal (cek izin actions:write / cron cadangan)."
             else
-              echo "Sudah ada $QUEUED sesi antrean berikutnya."
+              echo "Sudah ada $FRESH_COUNT sesi antrean segar (<60 menit)."
             fi
           else
             echo "Peringatan: GH_TOKEN kosong, mengandalkan jadwal cron."
