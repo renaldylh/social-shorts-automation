@@ -43,32 +43,41 @@ def _build_locked_prompt(prompt: str, style: int = 2) -> str:
 
 
 def _generate_gemini_image(prompt: str, out_path: Path, gemini_key: str) -> bool:
-    """Generate gambar SFW via Google Gemini Image API (`GEMINI_API_KEY`)."""
-    model = env("GEMINI_IMAGE_MODEL") or "gemini-2.5-flash-image"
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    try:
-        resp = requests.post(
-            url,
-            headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
-            json={
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"responseModalities": ["IMAGE"]},
-            },
-            timeout=60,
-        )
-        if resp.status_code != 200:
-            return False
-        data = resp.json()
-        for cand in data.get("candidates") or []:
-            for part in (cand.get("content") or {}).get("parts") or []:
-                inline = part.get("inlineData") or part.get("inline_data")
-                if inline and inline.get("data"):
-                    raw = base64.b64decode(inline["data"])
-                    if len(raw) > 5000:
-                        out_path.write_bytes(raw)
-                        return True
-    except Exception:
-        pass
+    """Generate gambar SFW via Google Gemini Image API (`GEMINI_API_KEY`) dengan fallback multi-model."""
+    raw_models = [env("GEMINI_IMAGE_MODEL").strip(), "gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"]
+    models: list[str] = []
+    for m in raw_models:
+        if m and m not in models:
+            models.append(m)
+
+    for model in models:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            resp = requests.post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key},
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"responseModalities": ["IMAGE"]},
+                },
+                timeout=60,
+            )
+            if resp.status_code == 429:
+                print(f"[Gemini Image] Model {model} kena limit gratis (429), coba cadangan...")
+                continue
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            for cand in data.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts") or []:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        raw = base64.b64decode(inline["data"])
+                        if len(raw) > 5000:
+                            out_path.write_bytes(raw)
+                            return True
+        except Exception:
+            continue
     return False
 
 
@@ -262,7 +271,8 @@ def generate_scene_image(scene_info: dict, out_path: Path, scene_num: int, style
     # 1. Gemini Image API (kualitas & konsistensi tinggi)
     gemini_key = env("GEMINI_API_KEY")
     if gemini_key:
-        print(f"-> [Gemini Image] Men-generate Scene {scene_num} (SFW Anime Lock)...")
+        style_tag = "Diorama 3D SFW" if int(style) == 1 else "Anime SFW Lock"
+        print(f"-> [Gemini Image] Men-generate Scene {scene_num} ({style_tag})...")
         if _generate_gemini_image(prompt, out_path, gemini_key):
             return out_path
 

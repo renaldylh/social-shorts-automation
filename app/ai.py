@@ -41,6 +41,16 @@ DEFAULT_PROVIDERS = {
         "model": "gemini-2.5-flash",
         "env_keys": ["GEMINI_API_KEY"],
     },
+    "gemini-pro": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "model": "gemini-2.5-pro",
+        "env_keys": ["GEMINI_API_KEY"],
+    },
+    "gemini-flash-lite": {
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+        "model": "gemini-2.5-flash-lite",
+        "env_keys": ["GEMINI_API_KEY"],
+    },
     "ollama": {
         "base_url": "http://localhost:11434/v1",
         "model": "llama3",
@@ -145,7 +155,8 @@ def _resolve_provider_key(provider_name: str, allow_generic_ai_key: bool = True)
 
 def get_ai_config() -> tuple[str, str, str]:
     """Kembalikan (base_url, model, api_key) berdasarkan setting .env."""
-    provider_name = (env("AI_PROVIDER") or "groq").lower()
+    default_provider = "gemini-pro" if env("GEMINI_API_KEY").strip() else "groq"
+    provider_name = (env("AI_PROVIDER") or default_provider).lower()
     preset = DEFAULT_PROVIDERS.get(provider_name, DEFAULT_PROVIDERS["deepseek"])
 
     configured_base = env("AI_BASE_URL")
@@ -322,15 +333,47 @@ def _collect_cloud_candidates() -> list[tuple[str, str, str, str]]:
     candidates: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str]] = set()
 
-    primary_provider = (env("AI_PROVIDER") or "groq").lower()
-    base_url, model, api_key = get_ai_config()
-    is_localhost = "localhost" in base_url or "127.0.0.1" in base_url
-    if api_key or is_localhost:
-        candidates.append((primary_provider, base_url, model, api_key))
-        seen.add((base_url, model))
+    primary_provider = (env("AI_PROVIDER") or "").strip().lower()
+    gemini_key = env("GEMINI_API_KEY").strip()
+    prefer_gemini_cascade = bool(gemini_key) and primary_provider in (
+        "",
+        "auto",
+        "gemini",
+        "gemini-pro",
+        "gemini-flash-lite",
+        "huggingface",
+        "huggingface-qwen",
+        "huggingface-r1",
+    )
+
+    if prefer_gemini_cascade:
+        if primary_provider == "gemini":
+            base_url, model, api_key = get_ai_config()
+            if api_key and model != DEFAULT_PROVIDERS["gemini"]["model"]:
+                candidates.append((primary_provider, base_url, model, api_key))
+                seen.add((base_url, model))
+            cascade_order = ["gemini-pro", "gemini", "gemini-flash-lite"]
+        elif primary_provider == "gemini-flash-lite":
+            cascade_order = ["gemini-flash-lite", "gemini-pro", "gemini"]
+        else:
+            cascade_order = ["gemini-pro", "gemini", "gemini-flash-lite"]
+
+        for pname in cascade_order:
+            preset = DEFAULT_PROVIDERS[pname]
+            pair = (preset["base_url"], preset["model"])
+            if pair not in seen:
+                candidates.append((pname, preset["base_url"], preset["model"], gemini_key))
+                seen.add(pair)
+    else:
+        effective_primary = primary_provider or "groq"
+        base_url, model, api_key = get_ai_config()
+        is_localhost = "localhost" in base_url or "127.0.0.1" in base_url
+        if api_key or is_localhost:
+            candidates.append((effective_primary, base_url, model, api_key))
+            seen.add((base_url, model))
 
     # Auto-fallback ke provider gratis lain yang API key-nya sudah diisi di .env
-    for pname in ["groq", "gemini", "openrouter-free", "openrouter", "deepseek", "huggingface"]:
+    for pname in ["gemini-pro", "gemini", "gemini-flash-lite", "groq", "openrouter-free", "openrouter", "deepseek", "huggingface"]:
         preset = DEFAULT_PROVIDERS[pname]
         pkey = _resolve_provider_key(pname, allow_generic_ai_key=False)
         if pkey and (preset["base_url"], preset["model"]) not in seen:
@@ -343,11 +386,11 @@ def _collect_cloud_candidates() -> list[tuple[str, str, str, str]]:
 def check_ai_health() -> dict:
     """Ringkasan status kesiapan AI tanpa mencetak nilai key."""
     base_url, model, api_key = get_ai_config()
-    provider_name = (env("AI_PROVIDER") or "groq").lower()
+    provider_name = (env("AI_PROVIDER") or ("gemini-pro" if env("GEMINI_API_KEY").strip() else "groq")).lower()
     configured = []
     for pname, key_var in [
+        ("gemini-pro", "GEMINI_API_KEY"),
         ("groq", "GROQ_API_KEY"),
-        ("gemini", "GEMINI_API_KEY"),
         ("openrouter", "OPENROUTER_API_KEY"),
         ("deepseek", "DEEPSEEK_API_KEY"),
         ("huggingface", "HF_TOKEN"),
@@ -362,7 +405,7 @@ def check_ai_health() -> dict:
     guidance = (
         "Siap generate naskah & storyboard AI."
         if ready
-        else "Isi GROQ_API_KEY (gratis di console.groq.com/keys) atau GEMINI_API_KEY (gratis di aistudio.google.com/apikey) di file .env."
+        else "Isi GEMINI_API_KEY (gratis Gemini 2.5 Pro + Flash di aistudio.google.com/apikey) atau GROQ_API_KEY (gratis di console.groq.com/keys) di file .env."
     )
     return {
         "ready": ready,
@@ -384,16 +427,16 @@ def _format_provider_error_message(errors: list[str]) -> str:
         "Ringkasan pemeriksaan provider:\n"
         f"{details}\n\n"
         "Cara memperbaiki dalam 1 menit (100% GRATIS):\n"
-        "  Opsi A (Disarankan — Groq super cepat & gratis):\n"
+        "  Opsi A (Disarankan — Google Gemini Free Tier: 1 key mendukung Gemini 2.5 Pro + cadangan Flash):\n"
+        "    1. Buat API key gratis di https://aistudio.google.com/apikey\n"
+        "    2. Isi di file .env:\n"
+        "       AI_PROVIDER=gemini-pro\n"
+        "       GEMINI_API_KEY=AIza...\n\n"
+        "  Opsi B (Groq super cepat & gratis):\n"
         "    1. Buat API key gratis di https://console.groq.com/keys\n"
         "    2. Isi di file .env:\n"
         "       AI_PROVIDER=groq\n"
         "       GROQ_API_KEY=gsk_...\n\n"
-        "  Opsi B (Google Gemini Free Tier):\n"
-        "    1. Buat API key gratis di https://aistudio.google.com/apikey\n"
-        "    2. Isi di file .env:\n"
-        "       AI_PROVIDER=gemini\n"
-        "       GEMINI_API_KEY=AIza...\n\n"
         "Atau tambahkan flag `--demo` pada topik kurasi (mis. Doorway Effect / Kucing / Aspal / Kloset / Burung Hantu) untuk pratinjau offline."
     )
 
@@ -428,13 +471,17 @@ def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2
             payload["response_format"] = {"type": "json_object"}
 
         try:
+            req_timeout = 90 if any(k in model.lower() for k in ("pro", "r1", "reasoner")) else 60
             print(f"[AI] Mengirim permintaan ke {pname} ({model})...")
             resp = requests.post(
                 f"{base_url.rstrip('/')}/chat/completions",
                 headers=headers,
                 json=payload,
-                timeout=60,
+                timeout=req_timeout,
             )
+            if resp.status_code == 429:
+                errors.append(f"{pname} ({model}): HTTP 429 batas kuota gratis tercapai, pindah ke model cadangan...")
+                continue
             if resp.status_code == 402:
                 errors.append(f"{pname} ({model}): HTTP 402 kredit/kuota provider habis.")
                 continue

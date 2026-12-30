@@ -551,6 +551,103 @@ def test_director_engines_upgrade():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_free_gemini_pro_and_elevenlabs_stack():
+    import os
+    from unittest.mock import MagicMock, patch
+    from app.ai import DEFAULT_PROVIDERS, _collect_cloud_candidates
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    import app.voice as voice_mod
+
+    # 1. Model Gemini Pro & Flash-Lite terdaftar
+    assert "gemini-pro" in DEFAULT_PROVIDERS
+    assert DEFAULT_PROVIDERS["gemini-pro"]["model"] == "gemini-2.5-pro"
+    assert "gemini-flash-lite" in DEFAULT_PROVIDERS
+    assert DEFAULT_PROVIDERS["gemini-flash-lite"]["model"] == "gemini-2.5-flash-lite"
+
+    keys_to_restore = [
+        "AI_PROVIDER", "AI_BASE_URL", "AI_MODEL", "AI_API_KEY",
+        "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY", "HF_TOKEN",
+        "ELEVENLABS_API_KEY", "ELEVENLABS_VOICE_ID", "ELEVENLABS_MODEL", "VOICE_PROVIDER",
+        "EDGE_TTS_VOICE", "VOICE_DIALOGUE",
+    ]
+    old_env = {k: os.environ.get(k) for k in keys_to_restore}
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        # 2. Prioritas Gemini 2.5 Pro -> Flash -> Flash-Lite sebelum HuggingFace
+        for k in ["AI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "DEEPSEEK_API_KEY"]:
+            os.environ[k] = ""
+        os.environ["AI_PROVIDER"] = "huggingface"
+        os.environ["GEMINI_API_KEY"] = "AIza_dummy_test_secret_12345"
+        os.environ["HF_TOKEN"] = "hf_dummy_test_token"
+        cands = _collect_cloud_candidates()
+        models = [m for (_p, _u, m, _k) in cands]
+        assert models[:3] == ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"], f"Urutan salah: {models}"
+        assert any(m == DEFAULT_PROVIDERS["huggingface"]["model"] for m in models[3:])
+
+        # 3. get_voice_status() tidak membocorkan API key & pakai default Sarah + eleven_flash_v2_5
+        os.environ["ELEVENLABS_API_KEY"] = "sk_el_dummy_super_secret_999"
+        os.environ["ELEVENLABS_VOICE_ID"] = ""
+        os.environ["ELEVENLABS_MODEL"] = ""
+        os.environ["VOICE_PROVIDER"] = "auto"
+        vs = voice_mod.get_voice_status()
+        assert vs["elevenlabs_ready"] is True
+        assert vs["elevenlabs_model"] == "eleven_flash_v2_5"
+        assert vs["elevenlabs_voice_id"] == voice_mod.DEFAULT_ELEVENLABS_VOICE_ID
+        assert "sk_el_dummy_super_secret_999" not in str(vs)
+        assert "AIza_dummy_test_secret_12345" not in str(vs)
+
+        # 4. _elevenlabs() 429 & make_voiceover_with_timings() auto fallback mulus ke _edge_tts
+        mock_resp = MagicMock()
+        mock_resp.status_code = 429
+        mock_resp.text = "quota_exceeded"
+        tmp_mp3 = ROOT / "data" / "output" / "_test_el_fallback.mp3"
+        tmp_mp3.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with patch.object(voice_mod.requests, "post", return_value=mock_resp):
+                raised_quota = False
+                try:
+                    voice_mod._elevenlabs("Halo dunia edukasi!", tmp_mp3)
+                except ValueError as exc:
+                    raised_quota = "quota" in str(exc).lower()
+                assert raised_quota
+
+                fake_words = [{"word": "Halo", "start": 0.0, "end": 0.3}]
+                with patch.object(voice_mod, "_edge_tts", return_value=("saved via Edge mock", fake_words)) as mock_edge:
+                    status, words = voice_mod.make_voiceover_with_timings("Halo dunia edukasi!", tmp_mp3)
+                    assert status == "saved via Edge mock"
+                    assert words == fake_words
+                    assert mock_edge.called
+        finally:
+            tmp_mp3.unlink(missing_ok=True)
+            (tmp_mp3.parent / "word_timings.json").unlink(missing_ok=True)
+
+        # 5. Callback Telegram veng_* dan elvoice_* memperbarui state tanpa error
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+        tg.handle_callback(12345, "veng_edge")
+        assert tg.state["voice_engine"] == "edge"
+        tg.handle_callback(12345, "veng_gemini")
+        assert tg.state["voice_engine"] == "gemini"
+        tg.handle_callback(12345, "veng_auto")
+        assert tg.state["voice_engine"] == "auto"
+        tg.handle_callback(12345, "elvoice_sarah")
+        assert tg.state["el_voice"] == "sarah"
+        assert os.environ.get("ELEVENLABS_VOICE_ID") == voice_mod.ELEVENLABS_VOICE_PRESETS["sarah"][0]
+        tg.handle_message(12345, "/start")
+        assert any("sendMessage" == m for m, _ in sent)
+    finally:
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -564,4 +661,5 @@ if __name__ == "__main__":
     test_new_pro_features()
     test_explainer_upgrade_features()
     test_director_engines_upgrade()
+    test_free_gemini_pro_and_elevenlabs_stack()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

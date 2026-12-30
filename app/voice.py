@@ -1,13 +1,14 @@
 """Voiceover Bahasa Indonesia terpadu dengan ekstraksi timestamp WordBoundary milidetik.
 
 Tingkatan Provider (VOICE_PROVIDER=auto):
-  1. ElevenLabs (berbayar) — jika ELEVENLABS_API_KEY & ELEVENLABS_VOICE_ID terisi.
-  2. Gemini Native TTS (opsional) — jika VOICE_PROVIDER=gemini atau GEMINI_TTS_ENABLED=true.
-  3. Microsoft Edge TTS (100% GRATIS tanpa API key, prosodi dongeng per kalimat + WordBoundary).
+  1. ElevenLabs Free Tier (10.000 kredit/bln) — cukup isi ELEVENLABS_API_KEY (default Sarah + eleven_flash_v2_5 2x hemat).
+  2. Gemini Native TTS (gratis opsional via REST) — jika VOICE_PROVIDER=gemini atau GEMINI_TTS_ENABLED=true.
+  3. Microsoft Edge TTS (100% GRATIS unlimited tanpa API key, prosodi dongeng per kalimat + WordBoundary).
   4. gTTS (Google TTS) — fallback darurat jika Edge TTS gagal terhubung.
 """
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -27,6 +28,30 @@ HUMAN_VOICE_PRESETS: dict[str, tuple[str, str]] = {
     "ava": ("en-US-AvaMultilingualNeural", "Ava — Hangat & Dongeng"),
     "thalita": ("pt-BR-ThalitaMultilingualNeural", "Thalita — Lembut & Elegan"),
 }
+
+DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"  # Sarah (premade multilingual, tersedia di akun Free)
+DEFAULT_ELEVENLABS_MODEL = "eleven_flash_v2_5"        # 0.5 kredit/huruf (2x lebih hemat kuota Free 10k/bulan)
+
+ELEVENLABS_VOICE_PRESETS: dict[str, tuple[str, str]] = {
+    "sarah": ("EXAVITQu4vr4xnSDxMaL", "Sarah — Hangat & Natural (Default Free)"),
+    "rachel": ("21m00Tcm4TlvDq8ikWAM", "Rachel — Jernih & Edukatif"),
+    "adam": ("pNInz6obpgDQGcFmaJgB", "Adam — Cowok Tegas & Deep"),
+    "charlotte": ("XB0fDUnXU5powFXDhCwa", "Charlotte — Ekspresif & Cerita"),
+}
+
+
+def get_voice_status() -> dict:
+    """Ringkasan status mesin suara aktif tanpa pernah mengembalikan nilai API key."""
+    el_key = bool(env("ELEVENLABS_API_KEY").strip())
+    gemini_key = bool(env("GEMINI_API_KEY").strip())
+    return {
+        "provider": (env("VOICE_PROVIDER") or "auto").strip().lower(),
+        "elevenlabs_ready": el_key,
+        "elevenlabs_model": env("ELEVENLABS_MODEL").strip() or DEFAULT_ELEVENLABS_MODEL,
+        "elevenlabs_voice_id": env("ELEVENLABS_VOICE_ID").strip() or DEFAULT_ELEVENLABS_VOICE_ID,
+        "gemini_tts_ready": gemini_key,
+        "edge_voice": env("EDGE_TTS_VOICE").strip() or "en-US-EmmaMultilingualNeural",
+    }
 
 
 def _parse_rate_pct(rate_str: str | None, default: int = 3) -> int:
@@ -196,54 +221,69 @@ def _concat_mp3(parts: list[Path], out_path: Path) -> None:
 
 
 def _elevenlabs(text: str, out_path: Path) -> str:
-    """TTS via ElevenLabs."""
-    api_key = env("ELEVENLABS_API_KEY")
-    voice_id = env("ELEVENLABS_VOICE_ID")
-    if not api_key or not voice_id:
+    """TTS via ElevenLabs Free/Paid Tier (hemat 2x dengan eleven_flash_v2_5 + default voice Sarah)."""
+    api_key = env("ELEVENLABS_API_KEY").strip()
+    if not api_key:
         raise ValueError("elevenlabs_not_configured")
+    voice_id = env("ELEVENLABS_VOICE_ID").strip() or DEFAULT_ELEVENLABS_VOICE_ID
+    primary_model = env("ELEVENLABS_MODEL").strip() or DEFAULT_ELEVENLABS_MODEL
+    models_to_try = [primary_model]
+    if primary_model != "eleven_multilingual_v2":
+        models_to_try.append("eleven_multilingual_v2")
 
     chunks = split_text(text, max_chars=1000)
+    used_model = primary_model
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128"
     with tempfile.TemporaryDirectory() as tmp:
         parts = []
         for i, chunk in enumerate(chunks):
-            resp = requests.post(
-                f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}",
-                headers={"xi-api-key": api_key, "Content-Type": "application/json"},
-                json={
-                    "text": chunk,
-                    "model_id": "eleven_multilingual_v2",
-                    "voice_settings": {
-                        "stability": 0.38,
-                        "similarity_boost": 0.78,
-                        "style": 0.48,
-                        "use_speaker_boost": True,
+            audio_data = b""
+            last_err = ""
+            for model_id in models_to_try:
+                resp = requests.post(
+                    url,
+                    headers={"xi-api-key": api_key, "Content-Type": "application/json"},
+                    json={
+                        "text": chunk,
+                        "model_id": model_id,
+                        "voice_settings": {
+                            "stability": 0.42,
+                            "similarity_boost": 0.78,
+                            "style": 0.45,
+                            "use_speaker_boost": True,
+                        },
                     },
-                },
-                timeout=120,
-            )
-            if resp.status_code in (401, 402, 403, 429):
-                raise ValueError(f"quota: ElevenLabs menolak request (HTTP {resp.status_code})")
-            resp.raise_for_status()
+                    timeout=120,
+                )
+                body_low = (resp.text or "").lower()
+                if resp.status_code in (401, 402, 403, 429) or "quota_exceeded" in body_low:
+                    raise ValueError(f"quota: ElevenLabs Free Tier menolak/kuota habis (HTTP {resp.status_code})")
+                if resp.status_code in (400, 404, 422) and model_id != models_to_try[-1]:
+                    last_err = f"HTTP {resp.status_code} ({model_id})"
+                    continue
+                resp.raise_for_status()
+                if len(resp.content) > 500:
+                    audio_data = resp.content
+                    used_model = model_id
+                    break
+                last_err = f"empty audio ({model_id})"
+            if not audio_data:
+                raise ValueError(f"elevenlabs_failed: {last_err or 'empty audio'}")
             part = Path(tmp) / f"part_{i}.mp3"
-            part.write_bytes(resp.content)
+            part.write_bytes(audio_data)
             parts.append(part)
         _concat_mp3(parts, out_path)
-    return f"saved via ElevenLabs ({len(chunks)} bagian): {out_path}"
+    return f"saved via ElevenLabs ({used_model}, {len(chunks)} bagian): {out_path.name}"
 
 
 def _gemini_tts(text: str, out_path: Path) -> str:
-    """TTS ekspresif manusiawi opsional via Gemini Native Audio (google-genai)."""
-    api_key = env("GEMINI_API_KEY")
+    """TTS ekspresif gratis via Gemini Native Audio REST API (tanpa library tambahan)."""
+    api_key = env("GEMINI_API_KEY").strip()
     if not api_key:
         raise ValueError("gemini_tts_not_configured")
 
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError as exc:
-        raise ValueError(f"google_genai_not_installed: {exc}") from exc
-
-    voice_name = env("GEMINI_TTS_VOICE") or "Aoede"
+    voice_name = env("GEMINI_TTS_VOICE").strip() or "Aoede"
+    model = env("GEMINI_TTS_MODEL").strip() or "gemini-2.5-flash-preview-tts"
     prompt = (
         "Bacakan naskah berikut dengan suara pendongeng animasi keluarga Indonesia "
         "yang hangat, ceria, ramah, dan ekspresif seperti bercerita langsung kepada anak "
@@ -251,29 +291,37 @@ def _gemini_tts(text: str, out_path: Path) -> str:
         f"{text}"
     )
 
-    client = genai.Client(api_key=api_key)
-    resp = client.models.generate_content(
-        model="gemini-2.5-flash-preview-tts",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_modalities=["AUDIO"],
-            speech_config=types.SpeechConfig(
-                voice_config=types.VoiceConfig(
-                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=voice_name)
-                )
-            ),
-        ),
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    resp = requests.post(
+        url,
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        json={
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {"voiceName": voice_name}
+                    }
+                },
+            },
+        },
+        timeout=120,
     )
+    if resp.status_code in (401, 402, 403, 429):
+        raise ValueError(f"quota: Gemini TTS HTTP {resp.status_code}")
+    resp.raise_for_status()
 
+    data = resp.json()
     audio_bytes = b""
     mime = ""
-    for cand in getattr(resp, "candidates", []) or []:
-        content = getattr(cand, "content", None)
-        for part in getattr(content, "parts", []) or []:
-            inline = getattr(part, "inline_data", None)
-            if inline and getattr(inline, "data", None):
-                audio_bytes = inline.data
-                mime = getattr(inline, "mime_type", "") or ""
+    for cand in data.get("candidates") or []:
+        for part in (cand.get("content") or {}).get("parts") or []:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                raw_data = inline["data"]
+                audio_bytes = base64.b64decode(raw_data) if isinstance(raw_data, str) else raw_data
+                mime = inline.get("mimeType") or inline.get("mime_type") or ""
                 break
         if audio_bytes:
             break
@@ -520,10 +568,10 @@ def make_voiceover_with_timings(
             words = extract_word_timestamps(None, script_text=text, total_seconds=dur)
             target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
             return status, words
-        except ValueError as exc:
+        except Exception as exc:
             reason = str(exc)
             if provider == "elevenlabs":
-                return f"failed ElevenLabs: {reason}. Set VOICE_PROVIDER=edge untuk beralih ke gratis.", []
+                return f"failed ElevenLabs: {reason}. Set VOICE_PROVIDER=edge atau auto untuk fallback gratis.", []
             if reason != "elevenlabs_not_configured":
                 print(f"[Voice] ElevenLabs tidak dapat digunakan ({reason}), beralih ke Edge TTS...")
 
@@ -536,11 +584,9 @@ def make_voiceover_with_timings(
             target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
             return status, words
         except Exception as exc:
-            if provider == "gemini":
-                return f"failed Gemini TTS: {exc}", []
             print(f"[Voice] Gemini TTS tidak tersedia ({exc}), beralih ke Edge TTS...")
 
-    if provider in ("edge", "auto"):
+    if provider in ("edge", "auto", "gemini"):
         try:
             return _edge_tts(
                 text,

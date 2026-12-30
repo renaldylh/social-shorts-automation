@@ -39,11 +39,11 @@ from typing import Optional, Dict, Any
 import requests
 
 from .config import ROOT, env
-from .ai import find_active_local_llm
+from .ai import check_ai_health, find_active_local_llm
 from .main import cmd_auto, cmd_batch
 from .radar import get_curated_knowledge_bank, get_random_viral_idea, fetch_google_trends_id, fetch_wikipedia_did_you_know
 from .analytics import format_daily_dispatch_report, generate_sequel_topic
-from .voice import HUMAN_VOICE_PRESETS
+from .voice import ELEVENLABS_VOICE_PRESETS, HUMAN_VOICE_PRESETS, get_voice_status
 
 API_BASE = "https://api.telegram.org/bot"
 OUTPUT_DIR = ROOT / "data" / "output"
@@ -195,6 +195,28 @@ class TelegramShortsAgent:
             os.environ["EDGE_TTS_VOICE"] = HUMAN_VOICE_PRESETS[vkey][0]
         if "dialogue" in self.state:
             os.environ["VOICE_DIALOGUE"] = "true" if self.state["dialogue"] else "false"
+        veng = self.state.get("voice_engine")
+        if veng in ("auto", "edge", "gemini"):
+            os.environ["VOICE_PROVIDER"] = veng
+        ekey = self.state.get("el_voice")
+        if ekey in ELEVENLABS_VOICE_PRESETS:
+            os.environ["ELEVENLABS_VOICE_ID"] = ELEVENLABS_VOICE_PRESETS[ekey][0]
+
+    @property
+    def voice_engine(self) -> str:
+        saved = (self.state.get("voice_engine") or env("VOICE_PROVIDER") or "auto").strip().lower()
+        return saved if saved in ("auto", "edge", "gemini") else "auto"
+
+    @property
+    def el_voice_key(self) -> str:
+        saved = (self.state.get("el_voice") or "").strip().lower()
+        if saved in ELEVENLABS_VOICE_PRESETS:
+            return saved
+        current_id = env("ELEVENLABS_VOICE_ID").strip()
+        for key, (vid, _) in ELEVENLABS_VOICE_PRESETS.items():
+            if vid == current_id:
+                return key
+        return "sarah"
 
     @property
     def preset(self) -> str:
@@ -671,10 +693,26 @@ class TelegramShortsAgent:
     def send_dashboard(self, chat_id) -> None:
         busy = f"\n⏳ Sedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
         n_vids = len(self.list_videos(999))
+        stack_line = ""
+        try:
+            ai_info = check_ai_health()
+            vs = get_voice_status()
+            ai_tag = ai_info["model"] if ai_info.get("ready") else "Belum diisi"
+            v_tag = (
+                "ElevenLabs Free → Edge"
+                if vs["provider"] == "auto" and vs["elevenlabs_ready"]
+                else "Gemini TTS → Edge"
+                if vs["provider"] == "gemini" and vs["gemini_tts_ready"]
+                else "Edge TTS Unlimited"
+            )
+            stack_line = f"🤖 AI: <b>{E(ai_tag)}</b> • 🎙️ Suara: <b>{E(v_tag)}</b>\n"
+        except Exception:
+            pass
         msg = (
             "🎌 <b>STUDIO SHORTS MOMO — COMMAND CENTER</b>\n\n"
             f"📦 Video siap: <b>{n_vids}</b> • ⚙️ Preset: <b>{self.preset.upper()}</b> • "
-            f"🔒 {'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}\n{busy}\n"
+            f"🔒 {'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}\n"
+            f"{stack_line}{busy}\n"
             "Ketik <b>topik apa saja</b> atau pakai tombol di bawah. "
             "Contoh: <code>/cepat Kenapa laut asin?</code>"
         )
@@ -758,7 +796,29 @@ class TelegramShortsAgent:
         active_id, active_label = HUMAN_VOICE_PRESETS[vkey]
         duet_on = self.dialogue_enabled
         duet_label = "Duet (Cewek + Cowok Brian)" if duet_on else "Solo Cewek (100% Narator Cewek)"
-        rows = []
+        vs = get_voice_status()
+        veng = self.voice_engine
+        el_status = "✅ AKTIF" if vs["elevenlabs_ready"] else "⚪ Belum diisi ELEVENLABS_API_KEY"
+        gm_status = "✅ SIAP" if vs["gemini_tts_ready"] else "⚪ Belum diisi GEMINI_API_KEY"
+
+        rows = [
+            [{"text": f"{'✅ ' if veng == 'auto' else ''}✨ Auto: ElevenLabs Gratis → Edge TTS", "callback_data": "veng_auto"}],
+            [{"text": f"{'✅ ' if veng == 'edge' else ''}🆓 Edge TTS Saja (Hemat Kuota ElevenLabs)", "callback_data": "veng_edge"}],
+            [{"text": f"{'✅ ' if veng == 'gemini' else ''}🌟 Gemini TTS Gratis → Edge TTS", "callback_data": "veng_gemini"}],
+        ]
+        if vs["elevenlabs_ready"]:
+            ekey = self.el_voice_key
+            el_row_1, el_row_2 = [], []
+            for idx, (k, (_vid, lbl)) in enumerate(ELEVENLABS_VOICE_PRESETS.items()):
+                mark = "✅ " if k == ekey else ""
+                btn = {"text": f"{mark}EL: {lbl.split('—')[0].strip()}", "callback_data": f"elvoice_{k}"}
+                if idx < 2:
+                    el_row_1.append(btn)
+                else:
+                    el_row_2.append(btn)
+            rows.append(el_row_1)
+            rows.append(el_row_2)
+
         for key, (_vid, label) in HUMAN_VOICE_PRESETS.items():
             mark = "✅ " if key == vkey else ""
             rows.append([{"text": f"{mark}🎙️ {label}", "callback_data": f"voice_{key}"}])
@@ -767,11 +827,15 @@ class TelegramShortsAgent:
         rows.append(self._back_row())
         self.send_message(
             chat_id,
-            "🎙️ <b>PENGATURAN SUARA MANUSIAWI (V2 NEURAL)</b>\n\n"
-            f"Suara cewek aktif: <b>{E(active_label)}</b>\n"
+            "🎙️ <b>PENGATURAN MESIN &amp; SUARA GRATIS</b>\n\n"
+            f"• ElevenLabs Free (<code>{E(vs['elevenlabs_model'])}</code>, 2x hemat): <b>{el_status}</b>\n"
+            f"• Gemini Native TTS Gratis: <b>{gm_status}</b>\n"
+            "• Edge TTS Unlimited Gratis: <b>✅ SELALU SIAP (Fallback otomatis)</b>\n\n"
+            f"Mesin aktif: <b>{E(veng.upper())}</b>\n"
+            f"Suara cewek Edge aktif: <b>{E(active_label)}</b>\n"
             f"<code>{E(active_id)}</code>\n"
             f"Mode karakter: <b>{E(duet_label)}</b>\n\n"
-            "Pilih gaya suara cewek natural favoritmu:",
+            "Pilih mesin suara atau gaya narator favoritmu:",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -881,6 +945,28 @@ class TelegramShortsAgent:
                               reply_markup=self.get_main_keyboard())
         elif action == "voice_menu":
             self.show_voice_menu(chat_id)
+        elif action.startswith("veng_"):
+            veng = action.split("_", 1)[1]
+            if veng in ("auto", "edge", "gemini"):
+                self.state["voice_engine"] = veng
+                self._save_state()
+                self._apply_voice_env()
+                eng_labels = {
+                    "auto": "Auto (ElevenLabs Gratis → Edge TTS)",
+                    "edge": "Edge TTS Saja (Hemat Kuota ElevenLabs)",
+                    "gemini": "Gemini Native TTS Gratis → Edge TTS",
+                }
+                self.send_message(chat_id, f"✅ Mesin suara aktif: <b>{E(eng_labels[veng])}</b>")
+                self.show_voice_menu(chat_id)
+        elif action.startswith("elvoice_"):
+            ekey = action.split("_", 1)[1]
+            if ekey in ELEVENLABS_VOICE_PRESETS:
+                self.state["el_voice"] = ekey
+                self._save_state()
+                self._apply_voice_env()
+                _, label = ELEVENLABS_VOICE_PRESETS[ekey]
+                self.send_message(chat_id, f"✅ Suara ElevenLabs aktif: <b>{E(label)}</b>")
+                self.show_voice_menu(chat_id)
         elif action == "voice_toggle_dialogue":
             self.state["dialogue"] = not self.dialogue_enabled
             self._save_state()
