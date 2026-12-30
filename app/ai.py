@@ -613,3 +613,113 @@ def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2
     result = fallback_script(topic, title)
     result["_ai"] = "curated_demo_offline"
     return result
+
+
+def _extract_code_block(raw_text: str) -> str:
+    """Bersihkan blok <think> dan markdown fence dari output kode JavaScript LLM."""
+    text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text or "", flags=re.IGNORECASE).strip()
+    m = re.search(r"```(?:javascript|js|mjs)?\s*\n([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    m2 = re.search(r"```(?:javascript|js|mjs)?([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if m2:
+        return m2.group(1).strip()
+    return text.strip()
+
+
+def ai_code_completion(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    temperature: float = 0.35,
+    max_output_tokens: int = 10240,
+) -> tuple[str, str]:
+    """Hasilkan kode JavaScript animasi HTML via Gemini Native API (prioritas Pro -> Flash -> Lite)
+    dengan failover otomatis ke provider non-Gemini bila tersedia. Mengembalikan (js_code, model_label).
+    """
+    errors: list[str] = []
+    gemini_key = env("GEMINI_API_KEY").strip()
+    if gemini_key:
+        native_models = [
+            ("gemini-pro-latest", 55),
+            ("gemini-3.1-pro-preview", 55),
+            ("gemini-3.5-flash", 55),
+            ("gemini-3-flash-preview", 55),
+            ("gemini-3.5-flash-lite", 40),
+            ("gemini-3.1-flash-lite", 40),
+            ("gemini-flash-lite-latest", 40),
+        ]
+        for model, req_timeout in native_models:
+            try:
+                print(f"[AI Code] Meminta kode animasi ke gemini-native/{model}...")
+                resp = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}",
+                    headers={"Content-Type": "application/json"},
+                    json={
+                        "systemInstruction": {"parts": [{"text": system_prompt}]},
+                        "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                        "generationConfig": {
+                            "temperature": temperature,
+                            "maxOutputTokens": max_output_tokens,
+                        },
+                    },
+                    timeout=req_timeout,
+                )
+                if resp.status_code in (429, 404, 500, 503):
+                    errors.append(f"gemini-native/{model}: HTTP {resp.status_code}")
+                    continue
+                if resp.status_code != 200:
+                    errors.append(f"gemini-native/{model}: HTTP {resp.status_code} ({resp.text[:140].strip()})")
+                    continue
+                data = resp.json()
+                cands = data.get("candidates") or []
+                parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
+                non_thought = [str(p.get("text") or "") for p in parts if p.get("text") and not p.get("thought")]
+                raw_text = "\n".join(non_thought).strip()
+                if not raw_text:
+                    raw_text = "\n".join(str(p.get("text") or "") for p in parts if p.get("text")).strip()
+                code = _extract_code_block(raw_text)
+                if len(code) < 120:
+                    errors.append(f"gemini-native/{model}: output kode terlalu pendek ({len(code)} char)")
+                    continue
+                return code, f"gemini-native/{model}"
+            except Exception as exc:
+                errors.append(f"gemini-native/{model}: {exc}")
+
+    # Failover ke provider non-Gemini yang dikonfigurasi
+    for pname, base_url, model, api_key in _collect_cloud_candidates():
+        if "generativelanguage.googleapis.com" in base_url:
+            continue
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            print(f"[AI Code] Failover ke {pname} ({model})...")
+            resp = requests.post(
+                f"{base_url.rstrip('/')}/chat/completions",
+                headers=headers,
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_output_tokens,
+                },
+                timeout=70,
+            )
+            if resp.status_code != 200:
+                errors.append(f"{pname} ({model}): HTTP {resp.status_code}")
+                continue
+            raw_text = resp.json()["choices"][0]["message"]["content"]
+            code = _extract_code_block(raw_text)
+            if len(code) < 120:
+                errors.append(f"{pname} ({model}): output kode terlalu pendek ({len(code)} char)")
+                continue
+            return code, f"{pname}/{model}"
+        except Exception as exc:
+            errors.append(f"{pname} ({model}): {exc}")
+
+    detail = "; ".join(errors[-6:]) if errors else "Tidak ada provider AI yang aktif."
+    raise AIProviderError(f"Semua model AI gagal menulis kode animasi HTML: {detail}")

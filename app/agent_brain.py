@@ -890,8 +890,9 @@ class MuseAgentOrchestrator:
             '"quick_actions": [{"label": "teks tombol <=30 huruf", "prompt": "perintah lanjutan"}]}\n'
             "2. Jika perintah pengguna butuh beberapa langkah (mis. riset -> buat video -> audit -> jadwalkan), "
             "jalankan satu tool per iterasi sampai semua langkah selesai, baru pilih action=\"final_answer\".\n"
-            "3. Untuk pertanyaan biasa, diskusi, atau brainstorming ide, kamu boleh langsung action=\"final_answer\" "
-            "atau riset dulu dengan web_research.\n"
+            "3. Jika pengguna mengetik topik/pertanyaan ide video Shorts langsung (mis. 'Kenapa langit berwarna biru?' atau "
+            "'Bagaimana mobil stabil di jalan raya?'), default-nya langsung panggil tool `create_video` — bukan hanya "
+            "`web_research` teks! Hanya pakai `web_research` bila pengguna jelas meminta 'cari di internet'/'riset'/'jelaskan saja'.\n"
             "4. JANGAN PERNAH mengklaim sudah upload LIVE ke publik — selalu gunakan publish_video(live=true) "
             "yang otomatis mengirim tombol persetujuan 1-klik kepada pemilik.\n"
             "5. Jika action=\"final_answer\", isi field \"reply\" dengan ringkasan hasil nyata yang jelas "
@@ -1033,8 +1034,14 @@ class MuseAgentOrchestrator:
             preset = "fast" if any(k in low for k in ("kilat", "cepat", "fast")) else None
             return "create_video", {"topic": topic or msg, "style": st, "preset": preset}, "Merakit video Shorts."
 
-        if any(k in low for k in ("cari ", "riset ", "apa itu", "jelaskan", "siapa ", "bagaimana ", "kenapa ")):
+        if any(k in low for k in ("cari ", "riset ", "apa itu", "jelaskan")):
             return "web_research", {"query": msg, "max_results": 4}, "Meriset informasi di internet."
+
+        # Ide topik video standalone pendek langsung diarahkan ke create_video
+        if 2 <= len(msg.split()) <= 16 and not any(
+            k in low for k in ("status", "laporan", "video saya", "memori", "jadwal", "audit", "upload", "pengaturan", "preset", "gaya", "suara")
+        ):
+            return "create_video", {"topic": msg, "style": self._detect_style_from_text(low), "preset": None}, "Merakit video Shorts sesuai topik."
 
         return "list_library_and_report", {}, "Memeriksa status studio."
 

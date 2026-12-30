@@ -110,6 +110,7 @@ BOT_COMMANDS = [
     ("preset", "Mode render (fast/balanced/ultra)"),
     ("suara", "Pengaturan suara Indonesia"),
     ("myid", "Lihat Chat ID pemilik"),
+    ("lainnya", "Menu tambahan (Clipper, Kalender, Pengaturan, Autopilot)"),
     ("help", "Daftar perintah dan panduan"),
 ]
 
@@ -534,24 +535,16 @@ class TelegramShortsAgent:
 
     # ------------------------------------------------------------ keyboards
     def get_main_keyboard(self) -> Dict:
-        """Menu utama ringkas 8 tombol (4 baris), rapi dan mudah dipahami."""
+        """Menu utama super ringkas 4 tombol (2 baris x 2) agar ramah & tidak membingungkan."""
         return {
             "inline_keyboard": [
                 [
-                    {"text": "Buat Video Baru", "callback_data": "menu_create"},
-                    {"text": "Pilih Jenis Animasi", "callback_data": "style_menu"},
+                    {"text": "Buat Video", "callback_data": "menu_create"},
+                    {"text": "Pilih Gaya Animasi", "callback_data": "menu_html"},
                 ],
                 [
-                    {"text": "Studio Animasi HTML", "callback_data": "menu_html"},
-                    {"text": "Clipper YouTube", "callback_data": "clipper_hub"},
-                ],
-                [
-                    {"text": "Arsip & Upload", "callback_data": "menu_library"},
-                    {"text": "Ide & Kalender", "callback_data": "menu_ideas"},
-                ],
-                [
-                    {"text": "Pengaturan", "callback_data": "menu_settings"},
-                    {"text": "Misi Autopilot", "callback_data": "muse_autopilot"},
+                    {"text": "Video Saya", "callback_data": "menu_library"},
+                    {"text": "Menu Lainnya", "callback_data": "menu_more"},
                 ],
             ]
         }
@@ -743,8 +736,14 @@ class TelegramShortsAgent:
         cmd = cmd.split("@")[0].lower()
         arg = arg.strip()
 
+        if cmd.startswith("/") and self.state.get("awaiting_topic"):
+            self.state["awaiting_topic"] = False
+            self._save_state()
+
         if cmd in ("/start", "/menu"):
             self.send_dashboard(chat_id)
+        elif cmd == "/lainnya":
+            self.show_more_menu(chat_id)
         elif cmd == "/help":
             self.send_help(chat_id)
         elif cmd == "/html":
@@ -861,6 +860,11 @@ class TelegramShortsAgent:
             if is_youtube_url(text) and len(text.split()) <= 2:
                 self.execute_clipper_analysis(chat_id, text)
                 return
+            if self.state.get("awaiting_topic"):
+                self.state["awaiting_topic"] = False
+                self._save_state()
+                self.execute_generation_flow(chat_id, text, preset=self.preset)
+                return
             if self.agent_mode:
                 self.execute_agent_mission(chat_id, text)
                 return
@@ -884,32 +888,12 @@ class TelegramShortsAgent:
     def send_dashboard(self, chat_id) -> None:
         busy = f"\nSedang merender: <i>{E(self.current_job)}</i>\n" if self.current_job else ""
         n_vids = len(self.list_videos(999))
-        stack_line = ""
-        try:
-            ai_info = check_ai_health()
-            vs = get_voice_status()
-            ai_tag = ai_info["model"] if ai_info.get("ready") else "Belum diisi"
-            v_tag = (
-                "ElevenLabs Free -> Gemini TTS"
-                if vs["provider"] == "auto" and vs["elevenlabs_ready"]
-                else f"Gemini 3.8 TTS ({vs.get('gemini_tts_voice', 'Puck')})"
-                if vs["provider"] in ("auto", "gemini") and vs.get("gemini_tts_enabled")
-                else f"Edge ID ({vs.get('edge_voice', 'id-ID-ArdiNeural')})"
-            )
-            stack_line = f"AI: <b>{E(ai_tag)}</b> | Suara: <b>{E(v_tag)}</b>\n"
-        except Exception:
-            pass
         cur_style_lbl = STYLE_PRESETS[self.active_style][0]
-        agent_badge = "Aktif" if self.agent_mode else "Klasik"
-        mem_count = len(self.state.get("agent_memory") or []) if isinstance(self.state.get("agent_memory"), list) else 0
         msg = (
-            "<b>Studio Shorts Automation</b>\n\n"
-            f"Gaya aktif: <b>{E(cur_style_lbl)}</b>\n"
-            f"Preset: <b>{self.preset.upper()}</b> | Video siap: <b>{n_vids}</b>\n"
-            f"Mode chat AI: <b>{agent_badge}</b> (Memori: {mem_count}) | "
-            f"Kunci: <b>{'Terkunci' if self.owner_locked() else 'Terbuka (/myid)'}</b>\n"
-            f"{stack_line}{busy}\n"
-            "Pilih menu di bawah, atau langsung ketik pesan tugas ke AI Agent."
+            "<b>Studio Video Shorts</b>\n\n"
+            f"Gaya aktif: <b>{E(cur_style_lbl)}</b> ({self.preset.upper()} 30fps)\n"
+            f"Video tersimpan: <b>{n_vids}</b>{busy}\n\n"
+            "Ketik langsung topik video di chat, atau pilih tombol di bawah:"
         )
         self.send_message(chat_id, msg, reply_markup=self.get_main_keyboard())
 
@@ -978,16 +962,30 @@ class TelegramShortsAgent:
     def show_create_menu(self, chat_id) -> None:
         self.send_message(
             chat_id,
-            "<b>Buat Video Baru</b>\n\n"
-            f"Gaya aktif: <b>{E(STYLE_PRESETS[self.active_style][0])}</b> | Preset: <b>{self.preset.upper()}</b>\n\n"
-            "Pilih cara membuat video:",
+            "<b>Buat Video</b>\n\n"
+            f"Gaya aktif: <b>{E(STYLE_PRESETS[self.active_style][0])}</b> ({self.preset.upper()} 30fps)\n\n"
+            "Pilih cara memulai:",
             reply_markup={"inline_keyboard": [
-                [{"text": "Video Kilat 720p", "callback_data": "new_fast"},
-                 {"text": "Video Full HD 1080p", "callback_data": "new_hd"}],
-                [{"text": "1 Video Acak", "callback_data": "auto_random"},
-                 {"text": "Negara & Cerita Dunia", "callback_data": "world"}],
-                [{"text": "Studio Animasi HTML", "callback_data": "menu_html"},
-                 {"text": "Pilih Jenis Animasi", "callback_data": "style_menu"}],
+                [{"text": "Ketik Topik Sendiri", "callback_data": "ask_topic"},
+                 {"text": "1 Video Acak", "callback_data": "auto_random"}],
+                [{"text": "Ide Trending", "callback_data": "radar_topics"},
+                 {"text": "Cerita Dunia", "callback_data": "world"}],
+                [{"text": "Ganti Gaya Animasi", "callback_data": "menu_html"}],
+                self._back_row(),
+            ]},
+        )
+
+    def show_more_menu(self, chat_id) -> None:
+        self.send_message(
+            chat_id,
+            "<b>Menu Lainnya</b>\n\nFitur lanjutan, Clipper YouTube, kalender konten, dan pengaturan studio:",
+            reply_markup={"inline_keyboard": [
+                [{"text": "Clipper YouTube", "callback_data": "clipper_hub"},
+                 {"text": "Ide & Kalender", "callback_data": "menu_ideas"}],
+                [{"text": "Pengaturan Studio", "callback_data": "menu_settings"},
+                 {"text": "Misi Autopilot", "callback_data": "muse_autopilot"}],
+                [{"text": "Semua Gaya (+ 3D AI)", "callback_data": "style_menu"},
+                 {"text": "Laporan Studio", "callback_data": "daily_report"}],
                 self._back_row(),
             ]},
         )
@@ -1208,6 +1206,16 @@ class TelegramShortsAgent:
             self.show_html_studio_menu(chat_id)
         elif action == "menu_create":
             self.show_create_menu(chat_id)
+        elif action == "menu_more":
+            self.show_more_menu(chat_id)
+        elif action == "ask_topic":
+            self.state["awaiting_topic"] = True
+            self._save_state()
+            self.send_message(
+                chat_id,
+                "Ketik topik atau judul video yang ingin dibuat sekarang\n"
+                "(contoh: <i>Bagaimana mobil melaju stabil di jalan raya?</i>):",
+            )
         elif action == "menu_library":
             self.show_library_menu(chat_id)
         elif action == "menu_ideas":
@@ -2021,7 +2029,8 @@ class TelegramShortsAgent:
                     try:
                         out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=False, preset=preset, allow_image_fallback=allow_fb))
                     except Exception as first_exc:
-                        if chosen_style in (1, 2, 9):
+                        err_s = str(first_exc)
+                        if chosen_style in (1, 2, 9) or "AI Scene Coder" in err_s or "kode animasi HTML" in err_s:
                             raise
                         # Fallback otomatis: naskah kurasi demo jika AI cloud gagal / key kosong
                         print(f"[Telegram] AI cloud gagal ({first_exc}); memakai naskah demo.")
@@ -2043,7 +2052,7 @@ class TelegramShortsAgent:
                 extra_note = ""
                 if chosen_style == 9 and (out_dir / "blender_cutaway_scene.py").exists():
                     extra_note = "\nFile <code>blender_cutaway_scene.py</code> juga tersimpan di folder output."
-                elif chosen_style in (7, 8, 11, 12) and (out_dir / "animation.html").exists():
+                elif chosen_style in (7, 8, 11, 12, *range(13, 22)) and (out_dir / "animation.html").exists():
                     extra_note = "\nFile <code>animation.html</code> juga tersimpan di folder output."
 
                 self.edit_message(

@@ -961,14 +961,19 @@ def test_html_studio_and_clean_menus():
         tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
 
         kb = tg.get_main_keyboard()
-        assert len(kb["inline_keyboard"]) == 4
-        assert sum(len(row) for row in kb["inline_keyboard"]) == 8
+        assert len(kb["inline_keyboard"]) == 2
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
 
         tg.handle_message(12345, "/html")
         assert any("Studio Animasi HTML" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
-        for cb in ("menu_html", "menu_create", "menu_library", "menu_ideas", "menu_settings", "style_11", "style_12", "style_7", "style_8"):
+        tg.handle_message(12345, "/lainnya")
+        for cb in ("menu_html", "menu_create", "menu_more", "menu_library", "menu_ideas", "menu_settings", "style_11", "style_12", "style_7", "style_8"):
             tg.handle_callback(12345, cb)
         assert tg.active_style == 8
+        tg.handle_callback(12345, "ask_topic")
+        assert tg.state.get("awaiting_topic") is True
+        tg.handle_message(12345, "/html")
+        assert tg.state.get("awaiting_topic") is False
 
         # 5. Agent style detection includes new HTML styles
         orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
@@ -1259,13 +1264,13 @@ def test_html_template_pack_12_themes():
                 for i in range(1, len(cams)):
                     assert abs(cams[i]["z0"] - cams[i - 1]["z1"]) < 0.001, f"Non-continuous zoom in {mode}"
 
-        # 4. Telegram /html, /kartun../peta, callbacks style_13..21, main menu 4x2
+        # 4. Telegram /html, /kartun../peta, callbacks style_13..21, main menu 2x2
         tg = TelegramShortsAgent(token="dummy_token_test")
         sent = []
         tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
         kb = tg.get_main_keyboard()
-        assert len(kb["inline_keyboard"]) == 4
-        assert sum(len(row) for row in kb["inline_keyboard"]) == 8
+        assert len(kb["inline_keyboard"]) == 2
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
 
         tg.handle_message(12345, "/html")
         for cmd in ("/kartun", "/chibi", "/maskot", "/robot", "/papercut", "/pixel", "/clay", "/komik", "/peta"):
@@ -1303,6 +1308,119 @@ def test_html_template_pack_12_themes():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_bespoke_ai_scene_coder_and_no_silent_fallback():
+    import shutil
+    import tempfile
+    from unittest.mock import patch
+
+    from app.agent_brain import MuseAgentOrchestrator, StudioToolbox
+    from app.ai import AIProviderError
+    from app.ai_scene_coder import _validate_js_safety, generate_validated_bespoke_html
+    from app.html_studio import build_html_animation, plan_html_scenes
+    from app.subtitles import extract_word_timestamps
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    from app.thumbnail_studio import _build_thumb_copy
+
+    # 1. Validasi keamanan JS & kontrak fungsi wajib
+    for bad in (
+        "window.buildWorld=function(){}; window.updateWorld=function(){}; <script>alert(1)</script>" + " " * 120,
+        "window.buildWorld=function(){}; window.updateWorld=function(){}; fetch('https://x.test');" + " " * 120,
+        "window.buildWorld=function(){}; window.updateWorld=function(){}; eval('1+1');" + " " * 120,
+    ):
+        try:
+            _validate_js_safety(bad, "3d")
+            raise AssertionError(f"Should reject unsafe JS: {bad[:60]}")
+        except ValueError:
+            pass
+
+    for miss_mode, miss_js in (
+        ("3d", "window.buildWorld = function(H){ " + "H.box(H.world,1,1,1,0,0,0,0xff0000); " * 5 + "};"),
+        ("2d", "window.drawSomethingElse = function(ctx){ " + "ctx.fillRect(0,0,10,10); " * 10 + "};"),
+    ):
+        try:
+            _validate_js_safety(miss_js, miss_mode)
+            raise AssertionError(f"Should reject missing required handler for {miss_mode}")
+        except ValueError:
+            pass
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="bespoke_ai_test_"))
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        topic = "Bagaimana mobil sport melaju stabil di jalan raya?"
+        script = "Mobil sport melesat di jalan raya dan tetap menempel aspal berkat sayap belakang dan aliran udara downforce."
+        draft = {"title": "Rahasia Mobil Sport Stabil", "topic": topic, "script_data": {"script": script}}
+        words = extract_word_timestamps(None, script_text=script, total_seconds=12.0)
+        plan = plan_html_scenes(draft, words, 12.0, mode="html_diorama", skip_llm=True)
+
+        # 2. Self-healing retry loop + validasi Headless Chromium nyata
+        calls = []
+
+        def _fake_ai(sys_p, usr_p, **kwargs):
+            calls.append(usr_p)
+            if len(calls) == 1:
+                return ("window.buildWorld = function(H){" + " /* broken missing updateWorld */" * 5 + "};", "mock/bad")
+            assert "PERBAIKI ERROR" in usr_p, "Attempt 2 wajib menerima umpan balik error!"
+            n = len(plan["scenes"])
+            meta = ", ".join(f"{{ label: 'BEAT {i + 1}', cue: 'MOBIL' }}" for i in range(n))
+            valid_js = (
+                "window.THUMB_META = { line1: 'MOBIL SPORT', line2: 'TETAP STABIL', hook: 'Rahasia downforce di aspal', stat: '300 KM/J' };\n"
+                f"window.SCENE_META = [{meta}];\n"
+                "var _car = null;\n"
+                "window.buildWorld = function(H, DATA){\n"
+                "  H.setSky(0x87ceeb, 20, 200);\n"
+                "  H.plane(H.world, 18, 220, 0, 0, 0, 0x334155);\n"
+                "  H.box(H.world, 0.5, 0.08, 220, 0, 0.04, 0, 0xffffff);\n"
+                "  _car = H.car(H.world, 0xdc2626, false);\n"
+                "};\n"
+                "window.updateWorld = function(t, si, p, sc, H, DATA){\n"
+                "  var z = t * 8;\n"
+                "  if (_car) { _car.group.position.z = z; _car.wheels.forEach(function(w){ w.rotation.x = t * 12; }); }\n"
+                "  H.trackCam(0, 1, z, si * 25, 16, 10 + (si % 2) * 8, 50);\n"
+                "};\n"
+            )
+            return valid_js, "mock/fixed"
+
+        out_html = tmp_dir / "animation.html"
+        with patch("app.ai_scene_coder.ai_code_completion", side_effect=_fake_ai):
+            res_path, res_plan = generate_validated_bespoke_html("html_diorama", plan, out_html, max_attempts=3)
+        assert len(calls) == 2, f"Expected 2 attempts (self-heal), got {len(calls)}"
+        assert res_path.exists() and res_plan.get("bespoke_ai") is True
+        assert res_plan.get("ai_coder_model") == "mock/fixed"
+
+        # 3. Strict NO silent fallback ke template lokal statis
+        fail_html = tmp_dir / "fail.html"
+        with patch("app.ai_scene_coder.ai_code_completion", side_effect=AIProviderError("quota habis")):
+            try:
+                build_html_animation(draft, words, 12.0, fail_html, mode="tpl_clay", require_ai=True)
+                raise AssertionError("Harus raise AIProviderError saat AI gagal dan require_ai=True!")
+            except AIProviderError:
+                pass
+        assert not fail_html.exists(), "Tidak boleh menulis HTML statis cadangan saat require_ai=True!"
+
+        # 4. Copy thumbnail Indonesia 17.000 pulau utuh (bukan PUNYA LEBIH)
+        id_copy = _build_thumb_copy(
+            "Kenapa Indonesia bisa punya lebih dari 17.000 pulau?",
+            topic="Kenapa Indonesia bisa punya lebih dari 17.000 pulau?",
+            stat_hint="17.000+",
+        )
+        combined = f"{id_copy['line1']} {id_copy['line2']}".upper()
+        assert "17.000" in combined and "INDONESIA" in combined, f"Bad copy: {id_copy}"
+        assert not combined.strip().endswith("LEBIH"), f"Dangling headline: {id_copy}"
+
+        # 5. Routing topik standalone langsung ke create_video
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        tg.api_call = lambda method, data=None, files=None, timeout=None: {"message_id": 1}
+        orch = MuseAgentOrchestrator(StudioToolbox(tg, 12345))
+        act, _args, _note = orch._fallback_plan_action("Bagaimana mobil sport melaju stabil di jalan raya?")
+        assert act == "create_video", f"Expected create_video, got {act}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1324,4 +1442,5 @@ if __name__ == "__main__":
     test_telegram_video_size_cap()
     test_dynamic_unlimited_html_and_viral_thumbnails()
     test_html_template_pack_12_themes()
+    test_bespoke_ai_scene_coder_and_no_silent_fallback()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

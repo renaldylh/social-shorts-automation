@@ -198,55 +198,92 @@ def _extract_stat_pill(text: str, explicit_stat: str = "") -> str:
     return ""
 
 
+_DANGLING_TAIL_WORDS = {
+    "LEBIH", "DARI", "PUNYA", "BISA", "YANG", "DAN", "TAPI", "KARENA", "UNTUK",
+    "DI", "KE", "YA", "INI", "ITU", "ADA", "KOK", "TANPA", "DENGAN", "PADA",
+    "SAAT", "KITA", "KAMU", "MEREKA", "SEPERTI", "AKAN", "SUDAH", "BELUM", "GAK", "TIDAK",
+}
+
+
+def _strip_dangling(phrase: str) -> str:
+    ws = [w for w in str(phrase or "").split() if w]
+    while len(ws) > 1 and ws[-1].rstrip(".,!?:;").upper() in _DANGLING_TAIL_WORDS:
+        ws.pop()
+    return " ".join(ws)
+
+
 def _build_thumb_copy(
     title: str,
     topic: str = "",
     script_data: Optional[dict] = None,
     stat_hint: str = "",
+    thumb_meta: Optional[dict] = None,
 ) -> dict:
-    raw = " ".join((title or topic or "FAKTA MENARIK").split()).strip()
-    raw = re.sub(
-        r"^(?:kenapa\s+ya\s+|kenapa\s+|tahukah\s+kamu\s+|apakah\s+|inilah\s+|rahasia\s+di\s+balik\s+)",
-        "",
-        raw,
-        flags=re.IGNORECASE,
-    ).strip()
-    raw = raw.rstrip("?!.,;:")
-    words = [w for w in raw.split() if w]
-    if not words:
-        words = ["FAKTA", "MENARIK", "HARI", "INI"]
-
-    if len(words) <= 2:
-        line1 = words[0].upper()
-        line2 = (words[1] if len(words) > 1 else "BIKIN KAGET!").upper()
-    elif len(words) == 3:
-        line1 = " ".join(words[:2]).upper()
-        line2 = words[2].upper()
-    else:
-        split_at = 2 if len(" ".join(words[:2])) <= 14 else 1
-        line1 = " ".join(words[:split_at]).upper()
-        line2 = " ".join(words[split_at:split_at + 3]).upper()
-
-    line1 = _truncate_phrase(line1, 16)
-    line2 = _truncate_phrase(line2, 18)
-    l2w = line2.split()
-    while len(l2w) > 1 and l2w[-1] in {"TANPA", "DARI", "YANG", "DAN", "DI", "KE", "UNTUK", "PADA", "TAPI"}:
-        l2w.pop()
-    line2 = " ".join(l2w)
-    if not line2:
-        line2 = "WAJIB CEK!"
-
     script_txt = ""
     hook_txt = ""
     if isinstance(script_data, dict):
         script_txt = str(script_data.get("script") or "")
         hook_txt = str(script_data.get("hook") or script_data.get("twist") or "")
 
+    # Utamakan copy utuh hasil AI Scene Coder (window.THUMB_META)
+    if isinstance(thumb_meta, dict) and str(thumb_meta.get("line1") or "").strip() and str(thumb_meta.get("line2") or "").strip():
+        l1 = _strip_dangling(_truncate_phrase(str(thumb_meta["line1"]).upper(), 18))
+        l2 = _strip_dangling(_truncate_phrase(str(thumb_meta["line2"]).upper(), 18))
+        mh = str(thumb_meta.get("hook") or hook_txt or "").strip()
+        sub_hook = _strip_dangling(_truncate_phrase(re.sub(r"[^\w\s%.,!?-]", "", mh), 40)) if mh else "TONTON SAMPAI HABIS!"
+        stat_pill = _extract_stat_pill(f"{thumb_meta.get('stat', '')} {title} {topic} {script_txt}", str(thumb_meta.get("stat") or stat_hint))
+        return {
+            "line1": l1 or "FAKTA UNIK",
+            "line2": l2 or "BIKIN KAGET!",
+            "stat_pill": stat_pill,
+            "sub_hook": sub_hook or "TONTON SAMPAI HABIS!",
+        }
+
+    raw = " ".join((title or topic or "FAKTA MENARIK").split()).strip()
+    raw = re.sub(
+        r"^(?:eh,?\s*)?(?:kok\s+bisa\s+ya\s+|pernah\s+kepikiran\s+nggak,?\s*|bagaimana\s+cara\s+kerja\s+|kenapa\s+ya\s+|kenapa\s+|tahukah\s+kamu\s+|apakah\s+|inilah\s+|rahasia\s+di\s+balik\s+)",
+        "",
+        raw,
+        flags=re.IGNORECASE,
+    ).strip()
+    raw = re.sub(r"\b(?:bisa\s+punya\s+lebih\s+dari|punya\s+lebih\s+dari|lebih\s+dari)\b", " ", raw, flags=re.IGNORECASE)
+    raw = " ".join(raw.rstrip("?!.,;:").split())
+
     stat_pill = _extract_stat_pill(f"{title} {topic} {hook_txt} {script_txt}", stat_hint)
-    if hook_txt:
-        sub_hook = _truncate_phrase(re.sub(r"[^\w\s%.,!?-]", "", hook_txt), 34)
+
+    # Jika judul mengandung angka + kata benda (mis. "17.000 pulau"), tampilkan utuh di baris utama!
+    num_m = re.search(r"(\d[\d.,]*\s*[A-Za-z%]+)", raw)
+    if num_m:
+        core_num = num_m.group(1).strip().upper()
+        rest = re.sub(re.escape(num_m.group(1)), "", raw, count=1).strip()
+        rest = _strip_dangling(" ".join(w for w in rest.split() if w.upper() not in _DANGLING_TAIL_WORDS))
+        line1 = _strip_dangling(_truncate_phrase(core_num, 18))
+        line2 = _strip_dangling(_truncate_phrase((f"DI {rest}" if rest and len(rest.split()) == 1 and rest.upper() in {"INDONESIA", "JAKARTA", "JEPANG", "DUNIA", "BUMI"} else (rest or "BIKIN KAGET!")).upper(), 18))
     else:
-        sub_hook = _truncate_phrase(f"Fakta singkat: {title}", 34)
+        words = [w for w in raw.split() if w]
+        if not words:
+            words = ["FAKTA", "MENARIK", "HARI", "INI"]
+        if len(words) <= 2:
+            line1 = words[0].upper()
+            line2 = (words[1] if len(words) > 1 else "BIKIN KAGET!").upper()
+        elif len(words) == 3:
+            line1 = " ".join(words[:2]).upper()
+            line2 = words[2].upper()
+        else:
+            split_at = 2 if len(" ".join(words[:2])) <= 14 else 1
+            line1 = " ".join(words[:split_at]).upper()
+            line2 = " ".join(words[split_at:split_at + 3]).upper()
+        line1 = _strip_dangling(_truncate_phrase(line1, 18))
+        line2 = _strip_dangling(_truncate_phrase(line2, 18))
+
+    if not line2:
+        line2 = "WAJIB CEK!"
+
+    if hook_txt:
+        clean_h = re.sub(r"^(?:eh,?\s*|kok\s+bisa\s+ya\s+)", "", hook_txt.strip(), flags=re.IGNORECASE)
+        sub_hook = _strip_dangling(_truncate_phrase(re.sub(r"[^\w\s%.,!?-]", "", clean_h), 40))
+    else:
+        sub_hook = _strip_dangling(_truncate_phrase(f"Fakta lengkap: {line1} {line2}", 40))
 
     return {
         "line1": line1,
@@ -638,12 +675,13 @@ def generate_viral_thumbnail(
     stat_hint: str = "",
     theme_idx: Optional[int] = None,
     use_browser: bool = True,
+    thumb_meta: Optional[dict] = None,
 ) -> Path:
     """Hasilkan thumbnail 1080x1920 penuh warna gaya YouTube Shorts / TikTok."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     idx, theme = _pick_theme(topic, title, theme_idx=theme_idx)
-    copy_data = _build_thumb_copy(title, topic=topic, script_data=script_data, stat_hint=stat_hint)
+    copy_data = _build_thumb_copy(title, topic=topic, script_data=script_data, stat_hint=stat_hint, thumb_meta=thumb_meta)
 
     node = shutil.which("node")
     if use_browser and node and CAPTURE_SINGLE_SCRIPT.exists():

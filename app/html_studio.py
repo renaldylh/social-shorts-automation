@@ -530,6 +530,7 @@ def plan_html_scenes(
     word_timings: list[dict],
     total_dur: float,
     mode: str = "html_whiteboard",
+    skip_llm: bool = False,
 ) -> dict:
     """Rencanakan beat visual padat tak terbatas + kamera zoom dramatis + objek 3D / SVG kustom."""
     topic = str(draft.get("topic") or draft.get("title") or "Fakta Menarik")
@@ -542,65 +543,66 @@ def plan_html_scenes(
     world_type = _detect_diorama_world(topic + " " + title)
     subtheme = _detect_diorama_subtheme(topic + " " + title)
 
-    # Sutradara Visual Gemini 3 Flash: hasilkan adegan kustom tak terbatas
+    # Sutradara Visual Gemini 3 Flash (dilewati saat require_ai=True karena ai_scene_coder langsung menulis kode HTML penuh)
     ai_meta: list[dict] = []
-    try:
-        scene_brief = "\n".join(f"{s['index'] + 1}. {s['text'][:140]}" for s in base_scenes)
-        if mode == "html_diorama":
-            prompt = (
-                f"Topik video: {topic}\n"
-                f"Daftar {len(base_scenes)} beat narasi (setiap beat butuh 3D visual BERBEDA sesuai kalimatnya!):\n"
-                f"{scene_brief}\n\n"
-                "Keluarkan JSON valid berisi:\n"
-                '{"scenes": [{"index": 1, "label": "2-3 KATA", "accent": "#e4572e", "sky": "#7dd3fc", '
-                '"visual_keyword": "1-2 KATA CONTOH VISUAL", "stat": "angka opsional", '
-                f'"subject_3d": "pilih PALING COCOK dari {DYNAMIC_3D_KITS}", '
-                f'"camera": "pilih dari {DIORAMA_CAM_MODES}", '
-                f'"transition": "pilih dari {TRANSITIONS}", '
-                f'"action": "pilih dari {DIORAMA_ACTIONS}", '
-                '"bullets": ["poin 2-3 kata", "poin 2-3 kata"]}]}\n'
-                "ATURAN WAJIB:\n"
-                "- Pilih subject_3d PALING akurat dengan makna teks beat (contoh: mata->eye_blink, air mata/lembap->tear_film, debu/lindung->shield_protect, kamera/gelap->camera_shutter, otak/saraf->brain_signal, angka/waktu->clock_counter, mesin/proses->gear_system, banding->compare_vs).\n"
-                "- subject_3d, camera, dan transition TIDAK BOLEH sama dengan beat sebelumnya!\n"
-                "- Gunakan warna sky cerah & jenuh seperti #7dd3fc, #fcd34d, #c4b5fd, #6ee7b7, #fda4af, #67e8f9 (jangan putih polos!).\n"
-                "- Selang-seling zoom_in_dramatic / zoom_out_reveal / dive_closeup / orbit_left_zoom agar zoom sangat terasa.\n"
-                "- Tanpa emoticon."
+    if not skip_llm:
+        try:
+            scene_brief = "\n".join(f"{s['index'] + 1}. {s['text'][:140]}" for s in base_scenes)
+            if mode == "html_diorama":
+                prompt = (
+                    f"Topik video: {topic}\n"
+                    f"Daftar {len(base_scenes)} beat narasi (setiap beat butuh 3D visual BERBEDA sesuai kalimatnya!):\n"
+                    f"{scene_brief}\n\n"
+                    "Keluarkan JSON valid berisi:\n"
+                    '{"scenes": [{"index": 1, "label": "2-3 KATA", "accent": "#e4572e", "sky": "#7dd3fc", '
+                    '"visual_keyword": "1-2 KATA CONTOH VISUAL", "stat": "angka opsional", '
+                    f'"subject_3d": "pilih PALING COCOK dari {DYNAMIC_3D_KITS}", '
+                    f'"camera": "pilih dari {DIORAMA_CAM_MODES}", '
+                    f'"transition": "pilih dari {TRANSITIONS}", '
+                    f'"action": "pilih dari {DIORAMA_ACTIONS}", '
+                    '"bullets": ["poin 2-3 kata", "poin 2-3 kata"]}]}\n'
+                    "ATURAN WAJIB:\n"
+                    "- Pilih subject_3d PALING akurat dengan makna teks beat.\n"
+                    "- subject_3d, camera, dan transition TIDAK BOLEH sama dengan beat sebelumnya!\n"
+                    "- Gunakan warna sky cerah & jenuh seperti #7dd3fc, #fcd34d, #c4b5fd, #6ee7b7, #fda4af, #67e8f9.\n"
+                    "- Selang-seling zoom_in_dramatic / zoom_out_reveal / dive_closeup / orbit_left_zoom.\n"
+                    "- Tanpa emoticon."
+                )
+            else:
+                prompt = (
+                    f"Mode: {mode}\nTopik video: {topic}\n"
+                    f"Daftar {len(base_scenes)} beat narasi (setiap beat butuh ilustrasi unik sesuai kalimatnya!):\n"
+                    f"{scene_brief}\n\n"
+                    "Keluarkan JSON valid berisi:\n"
+                    '{"scenes": [{"index": 1, "label": "2-3 KATA", "accent": "#e4572e", '
+                    '"visual_keyword": "1-2 KATA CONTOH VISUAL", "stat": "angka opsional", '
+                    f'"archetype": "pilih PALING COCOK dari {WB_ARCHETYPES}", '
+                    f'"pose": "pilih dari {STICK_POSES}", '
+                    f'"prop": "pilih dari {STICK_PROPS}", '
+                    f'"layout": "pilih dari {INFO_LAYOUTS}", '
+                    f'"camera": "pilih dari {WB_CAMERAS}", '
+                    f'"transition": "pilih dari {TRANSITIONS}", '
+                    '"bullets": ["poin 2-3 kata", "poin 2-3 kata", "poin 2-3 kata"]}]}\n'
+                    "ATURAN WAJIB:\n"
+                    "- Pilih archetype PALING akurat dengan makna teks beat.\n"
+                    "- archetype, camera, dan transition TIDAK BOLEH sama dengan beat sebelumnya!\n"
+                    "- Selalu isi 2-3 bullets singkat sesuai teks beat.\n"
+                    "- Tanpa emoticon."
+                )
+            raw, _lbl = chat_completion(
+                [
+                    {"role": "system", "content": "Kamu sutradara motion graphics 9:16 elit. Balas JSON valid saja tanpa markdown."},
+                    {"role": "user", "content": prompt},
+                ],
+                json_mode=True,
+                temperature=0.5,
+                timeout_base=65,
             )
-        else:
-            prompt = (
-                f"Mode: {mode}\nTopik video: {topic}\n"
-                f"Daftar {len(base_scenes)} beat narasi (setiap beat butuh ilustrasi unik sesuai kalimatnya!):\n"
-                f"{scene_brief}\n\n"
-                "Keluarkan JSON valid berisi:\n"
-                '{"scenes": [{"index": 1, "label": "2-3 KATA", "accent": "#e4572e", '
-                '"visual_keyword": "1-2 KATA CONTOH VISUAL", "stat": "angka opsional", '
-                f'"archetype": "pilih PALING COCOK dari {WB_ARCHETYPES}", '
-                f'"pose": "pilih dari {STICK_POSES}", '
-                f'"prop": "pilih dari {STICK_PROPS}", '
-                f'"layout": "pilih dari {INFO_LAYOUTS}", '
-                f'"camera": "pilih dari {WB_CAMERAS}", '
-                f'"transition": "pilih dari {TRANSITIONS}", '
-                '"bullets": ["poin 2-3 kata", "poin 2-3 kata", "poin 2-3 kata"]}]}\n'
-                "ATURAN WAJIB:\n"
-                "- Pilih archetype PALING akurat dengan makna teks beat (mata->eye_blink, air mata/lembap/kornea->tear_film, debu/lindung->shield_guard, kamera/gelap->camera_lens, otak/saraf->brain_psychology, angka/waktu->clock_timer).\n"
-                "- archetype, camera, dan transition TIDAK BOLEH sama dengan beat sebelumnya!\n"
-                "- Selalu isi 2-3 bullets singkat sesuai teks beat.\n"
-                "- Tanpa emoticon."
-            )
-        raw, _lbl = chat_completion(
-            [
-                {"role": "system", "content": "Kamu sutradara motion graphics 9:16 elit. Balas JSON valid saja tanpa markdown."},
-                {"role": "user", "content": prompt},
-            ],
-            json_mode=True,
-            temperature=0.5,
-            timeout_base=65,
-        )
-        parsed = json.loads(_clean_json_response(raw))
-        if isinstance(parsed.get("scenes"), list):
-            ai_meta = parsed["scenes"]
-    except Exception as exc:
-        print(f"[HTML Studio] Fallback koreografi dinamis lokal ({exc})")
+            parsed = json.loads(_clean_json_response(raw))
+            if isinstance(parsed.get("scenes"), list):
+                ai_meta = parsed["scenes"]
+        except Exception as exc:
+            print(f"[HTML Studio] Fallback koreografi dinamis lokal ({exc})")
 
     used_arch: set[str] = set()
     used_kits: set[str] = set()
@@ -2664,11 +2666,19 @@ def build_html_animation(
     total_dur: float,
     out_html_path: Path,
     mode: str = "html_whiteboard",
+    require_ai: bool = False,
 ) -> tuple[Path, dict]:
-    """Bangun 1 file HTML mandiri untuk salah satu dari 4 mode Studio HTML."""
+    """Bangun 1 file HTML mandiri untuk salah satu dari 13 mode Studio HTML.
+    Jika require_ai=True, wajib dibuat khusus topik oleh AI Scene Coder + validasi Chromium
+    (tanpa silent fallback ke template lokal statis).
+    """
     out_html_path = Path(out_html_path)
     out_html_path.parent.mkdir(parents=True, exist_ok=True)
-    plan = plan_html_scenes(draft, word_timings, total_dur, mode=mode)
+    plan = plan_html_scenes(draft, word_timings, total_dur, mode=mode, skip_llm=require_ai)
+
+    if require_ai:
+        from .ai_scene_coder import generate_validated_bespoke_html
+        return generate_validated_bespoke_html(mode, plan, out_html_path, max_attempts=3)
 
     if mode.startswith("tpl_"):
         from .html_templates import build_template_pack_html
@@ -2734,18 +2744,22 @@ def assemble_html_studio_short(
     total_dur = audio_dur + 0.35
 
     html_path = out_dir / "animation.html"
-    _, plan = build_html_animation(draft, word_timings, total_dur, html_path, mode=mode)
+    _, plan = build_html_animation(draft, word_timings, total_dur, html_path, mode=mode, require_ai=True)
     cover_path = out_dir / "cover.jpg"
     print(
-        f"[HTML Studio] Mode={mode} | world={plan['world']} | {len(plan['scenes'])} beat visual unik | "
+        f"[HTML Studio] Mode={mode} | bespoke_ai={plan.get('bespoke_ai', False)} ({plan.get('ai_coder_model', '-')}) | "
+        f"{len(plan['scenes'])} beat visual | "
         f"{prof['cap_w']}x{prof['cap_h']}@{prof['cap_fps']} -> {prof['out_w']}x{prof['out_h']}@{prof['out_fps']} "
         f"(w={prof['workers']}) | {total_dur:.2f}s",
         flush=True,
     )
 
-    # Pilih momen puncak mid-beat (beat 0 eyeball / beat 1..2 yang kaya detail) untuk hero frame bersih
-    peak_time = min(max(1.0, total_dur * 0.25), max(1.0, total_dur - 1.0))
-    if plan["scenes"]:
+    # Pilih momen puncak mid-beat (utamakan beat 1/2 yang zoom-in bersih pada objek utama) untuk hero frame cover
+    peak_time = min(max(1.0, total_dur * 0.28), max(1.0, total_dur - 1.0))
+    if len(plan["scenes"]) >= 2:
+        mid_sc = plan["scenes"][1]
+        peak_time = min(total_dur - 0.8, float(mid_sc["start"]) + float(mid_sc["dur"]) * 0.55)
+    elif plan["scenes"]:
         mid_sc = plan["scenes"][0]
         peak_time = min(total_dur - 0.5, float(mid_sc["start"]) + float(mid_sc["dur"]) * 0.58)
 
@@ -2804,6 +2818,7 @@ def assemble_html_studio_short(
                 topic=plan["topic"],
                 script_data=draft.get("script_data"),
                 stat_hint=best_stat,
+                thumb_meta=plan.get("thumb_meta"),
             )
             print(f"[HTML Studio] Thumbnail viral dibuat -> {cover_path.name}", flush=True)
         except Exception as thumb_exc:
