@@ -77,6 +77,7 @@ BOT_COMMANDS = [
     ("whiteboard", "Video HTML Whiteboard mewah: /whiteboard <topik>"),
     ("stickman", "Video HTML Stickman dinamis: /stickman <topik>"),
     ("infografis", "Video HTML Infografis modern: /infografis <topik>"),
+    ("carousel", "Buat 6 slide Carousel 3D Diorama: /carousel <topik>"),
     ("gaya", "Pilih semua jenis animasi (HTML dan 3D AI)"),
     ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
     ("diorama", "Video 3D Diorama AI (ZeroGPU): /diorama <topik>"),
@@ -634,6 +635,15 @@ class TelegramShortsAgent:
             self.send_help(chat_id)
         elif cmd == "/html":
             self.show_html_studio_menu(chat_id)
+        elif cmd == "/carousel":
+            if not arg:
+                self.send_message(
+                    chat_id,
+                    "Contoh: <code>/carousel Rahasia baterai HP awet bertahun-tahun</code>\n"
+                    "<i>Menghasilkan 6 slide Carousel 3D Diorama (1080x1920 PNG) + file carousel_3d.html.</i>",
+                )
+                return
+            self.execute_carousel_3d(chat_id, arg)
         elif cmd in ("/gaya", "/style"):
             self.show_style_menu(chat_id)
         elif cmd in ("/htmldiorama", "/infografis", "/stickman", "/whiteboard", "/3d", "/diorama", "/anime"):
@@ -830,7 +840,8 @@ class TelegramShortsAgent:
             "<code>/htmldiorama Tanah bentuk L untuk rumah dan warung</code>\n"
             "<code>/whiteboard Rekor dunia TransJakarta Jakarta</code>\n"
             "<code>/stickman Kenapa otak sering lupa saat lewat pintu</code>\n"
-            "<code>/infografis Perbandingan biaya kos dan kontrakan</code>",
+            "<code>/infografis Perbandingan biaya kos dan kontrakan</code>\n"
+            "<code>/carousel Rahasia baterai HP awet bertahun-tahun</code>",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -1281,10 +1292,11 @@ class TelegramShortsAgent:
             self.send_caption_pack(chat_id, vdir)
         elif action == "vcar":
             slides = sorted((vdir / "carousel").glob("slide_*.png"))
-            if not slides:
-                self.send_message(chat_id, "Slide carousel belum ada untuk video ini.")
+            has_3d = (vdir / "carousel" / "carousel_3d.html").exists()
+            if slides and has_3d:
+                self.send_media_group(chat_id, slides, caption=f"<b>Carousel 3D (6 Slide)</b> — {E(title)}")
                 return
-            self.send_media_group(chat_id, slides, caption=f"📸 <b>Carousel 6 slide</b> — {E(title)}")
+            self._upgrade_and_send_carousel_3d(chat_id, vdir, title)
         elif action == "vaud":
             self.send_audit(chat_id, vdir)
         elif action == "vcom":
@@ -1316,6 +1328,56 @@ class TelegramShortsAgent:
             self.run_upload(chat_id, vdir, live=True)
         elif action == "vseq":
             self._sequel(chat_id, title)
+
+    def _upgrade_and_send_carousel_3d(self, chat_id, vdir: Path, title: str) -> None:
+        from .carousel import generate_carousel_slides
+
+        def _worker():
+            mid = self.send_message(chat_id, f"Merakit ulang <b>Carousel 3D (6 Slide)</b> untuk <i>{E(title[:80])}</i>...")
+            try:
+                meta = {}
+                try:
+                    meta = json.loads(self._read(vdir / "metadata.json", "{}"))
+                except Exception:
+                    meta = {}
+                sd = meta.get("script_data") if isinstance(meta.get("script_data"), dict) else {}
+                if not sd.get("hook"):
+                    sd["hook"] = title
+                if not sd.get("facts"):
+                    sd["facts"] = [title]
+                slides = generate_carousel_slides(vdir, title, sd, use_3d=True)
+                self.edit_message(chat_id, mid, f"<b>Carousel 3D selesai</b> — {len(slides)} slide siap geser.")
+                self.send_media_group(chat_id, slides, caption=f"<b>Carousel 3D (6 Slide)</b> — {E(title)}")
+            except Exception as exc:
+                self.edit_message(chat_id, mid, f"Gagal membuat Carousel 3D: <code>{E(str(exc))[:600]}</code>")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def execute_carousel_3d(self, chat_id, topic: str) -> None:
+        from .carousel import generate_carousel_slides
+        from .prompts import fallback_script
+        from .queue import slugify
+
+        def _worker():
+            mid = self.send_message(chat_id, f"Merakit <b>Carousel 3D (6 Slide)</b>: <i>{E(topic[:90])}</i>...")
+            try:
+                sd = fallback_script(topic, topic)
+                try:
+                    from .ai import generate_script
+                    ai_sd = generate_script(topic, topic, strict=False)
+                    if isinstance(ai_sd, dict) and ai_sd.get("hook"):
+                        sd = ai_sd
+                except Exception:
+                    pass
+                out_dir = OUTPUT_DIR / f"carousel-{slugify(topic)[:40]}"
+                out_dir.mkdir(parents=True, exist_ok=True)
+                slides = generate_carousel_slides(out_dir, topic, sd, use_3d=True)
+                self.edit_message(chat_id, mid, f"<b>Carousel 3D selesai</b> — {len(slides)} slide ({E(out_dir.name)}).")
+                self.send_media_group(chat_id, slides, caption=f"<b>Carousel 3D (6 Slide)</b> — {E(topic)}")
+            except Exception as exc:
+                self.edit_message(chat_id, mid, f"Gagal membuat Carousel 3D: <code>{E(str(exc))[:600]}</code>")
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _sequel(self, chat_id, parent_topic: str) -> None:
         sequel_data = generate_sequel_topic(parent_topic)

@@ -545,13 +545,13 @@ class StudioToolbox:
         script_data.setdefault("twist", "Fakta tak terduga!")
         script_data.setdefault("closing", "Follow untuk fakta seru lainnya!")
 
-        slides = generate_carousel_slides(vdir / "carousel", title, script_data)
+        slides = generate_carousel_slides(vdir, title, script_data)
         pinned, thread = generate_affiliate_and_thread_assets(vdir, title, script_data)
         if send_to_chat and slides:
             self.bot.send_media_group(
                 self.chat_id,
                 slides,
-                caption=f"📸 <b>Carousel 6 Slide</b> — {E(title)}",
+                caption=f"<b>Carousel 3D (6 Slide)</b> — {E(title)}",
             )
             self.bot.send_caption_pack(self.chat_id, vdir)
         return {

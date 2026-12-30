@@ -71,13 +71,22 @@ def _probe_duration(path: Path) -> float:
 
 def _detect_diorama_world(topic: str) -> str:
     low = (topic or "").lower()
-    if any(k in low for k in ("bus", "transjakarta", "jakarta", "jalan", "lalu lintas", "macet", "mrt", "lrt", "kereta", "tol", "motor", "mobil", "ojol", "halte", "traffic")):
-        return "city_traffic"
-    if any(k in low for k in ("baterai", "mesin", "turbo", "hp", "chip", "listrik", "otak", "air", "kloset", "pipa", "sains", "energi", "fisika", "kimia", "robot", "komputer")):
+    if any(k in low for k in ("baterai", "battery", "hp", "smartphone", "ponsel", "cas", "charger", "mengecas", "ngecas", "daya", "gadget", "mesin", "turbo", "chip", "listrik", "otak", "air", "kloset", "pipa", "sains", "energi", "fisika", "kimia", "robot", "komputer")):
         return "science_lab"
+    if any(k in low for k in ("rumah", "kos", "kosan", "tanah", "lahan", "bangunan", "warung", "kafe", "denah", "arsitek", "kamar", "ruko", "kontrakan", "villa", "atap")):
+        return "architecture"
+    if any(k in low for k in ("bus", "transjakarta", "busway", "jakarta", "lalu lintas", "macet", "mrt", "lrt", "kereta", "tol", "motor", "mobil", "ojol", "halte", "traffic", "jalanan")):
+        return "city_traffic"
     if any(k in low for k in ("pulau", "gunung", "laut", "hutan", "amazon", "islandia", "alam", "cuaca", "hujan", "sungai", "indonesia", "bumi", "hewan", "kucing")):
         return "nature_world"
     return "architecture"
+
+
+def _detect_diorama_subtheme(topic: str) -> str:
+    low = (topic or "").lower()
+    if any(k in low for k in ("baterai", "battery", "hp", "smartphone", "ponsel", "cas", "charger", "mengecas", "ngecas", "daya", "gadget")):
+        return "battery"
+    return ""
 
 
 def _guess_archetype_from_text(text: str, idx: int, total: int, used: set[str]) -> str:
@@ -211,6 +220,7 @@ def plan_html_scenes(
     target_n = 7 if total_dur >= 36 else (6 if total_dur >= 24 else 5)
     base_scenes = _split_script_into_scenes(script_text, total_dur, target_n=target_n)
     world_type = _detect_diorama_world(topic + " " + title)
+    subtheme = _detect_diorama_subtheme(topic + " " + title)
 
     # Coba perkaya metadata visual via Gemini 3 Flash (judul pil, arketipe beragam, statistik, kamera)
     ai_meta: list[dict] = []
@@ -336,6 +346,7 @@ def plan_html_scenes(
         "topic": topic,
         "mode": mode,
         "world": world_type,
+        "subtheme": subtheme,
         "duration": round(total_dur, 3),
         "scenes": final_scenes,
         "words": words,
@@ -507,6 +518,475 @@ function isSpeakingAt(t){
 """
 
 
+def build_diorama_world_js() -> str:
+    """Blok JavaScript Three.js bersama (dipakai video HTML 3D Diorama & Carousel 3D)."""
+    return r"""
+var _seed = 1234567;
+function rnd(){ _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646; }
+function pick(a){ return a[Math.floor(rnd() * a.length) % a.length]; }
+
+var IS_RECORD = new URLSearchParams(location.search).get("record")==="1";
+var stage = document.getElementById("stage");
+var renderer = new THREE.WebGLRenderer({ antialias: !IS_RECORD, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.07;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+stage.insertBefore(renderer.domElement, stage.firstChild);
+
+var scene = new THREE.Scene();
+var skyColor = new THREE.Color(0xaee2ff);
+scene.background = skyColor;
+scene.fog = new THREE.Fog(0xaee2ff, 56, 118);
+var camera = new THREE.PerspectiveCamera(42, 9/16, 0.1, 260);
+
+var hemi = new THREE.HemisphereLight(0xcfeaff, 0x7a9a5b, 0.88); scene.add(hemi);
+var sun = new THREE.DirectionalLight(0xfff2d8, 2.35);
+sun.position.set(18, 27, 13); sun.castShadow = true;
+sun.shadow.mapSize.set(768, 768);
+sun.shadow.camera.left = -27; sun.shadow.camera.right = 27;
+sun.shadow.camera.top = 27; sun.shadow.camera.bottom = -27;
+sun.shadow.camera.near = 2; sun.shadow.camera.far = 80;
+sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
+scene.add(sun); scene.add(sun.target);
+var fill = new THREE.DirectionalLight(0xbfe0ff, 0.45); fill.position.set(-16, 14, -10); scene.add(fill);
+var warmLight = new THREE.PointLight(0xffb84d, 0, 18, 2); warmLight.position.set(2.8, 3.6, 5.2); scene.add(warmLight);
+var streetLight = new THREE.PointLight(0xffd9a0, 0, 20, 2); streetLight.position.set(-5, 4.8, 10.2); scene.add(streetLight);
+
+var matCache = {};
+function M(color, rough, flat){
+  var k = color + "|" + (rough==null?0.85:rough) + "|" + (flat?1:0);
+  if (!matCache[k]) matCache[k] = new THREE.MeshStandardMaterial({ color:color, roughness:rough==null?0.85:rough, metalness:0, flatShading:!!flat, side:flat?THREE.DoubleSide:THREE.FrontSide });
+  return matCache[k];
+}
+var glassMat = new THREE.MeshStandardMaterial({ color:0x9fd4e8, roughness:0.16, metalness:0.12, emissive:0xffb84d, emissiveIntensity:0.06, transparent:true, opacity:0.92 });
+var bulbMat = new THREE.MeshStandardMaterial({ color:0xfff3cf, emissive:0xffc978, emissiveIntensity:0.3, roughness:0.35 });
+var signMats = [];
+var batteryMats = [];
+var batteryCellColors = [0x10b981, 0x38bdf8, 0x22c55e, 0xf59e0b];
+
+function add(parent, mesh, x, y, z, o){
+  o = o || {};
+  mesh.position.set(x||0, y||0, z||0);
+  if (o.rx) mesh.rotation.x = o.rx;
+  if (o.ry) mesh.rotation.y = o.ry;
+  if (o.rz) mesh.rotation.z = o.rz;
+  mesh.castShadow = o.cast !== false;
+  mesh.receiveShadow = o.recv !== false;
+  parent.add(mesh); return mesh;
+}
+function box(p,w,h,d,x,y,z,c,o){ o=o||{}; return add(p, new THREE.Mesh(new THREE.BoxGeometry(w,h,d), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }
+function cyl(p,rt,rb,h,x,y,z,c,o){ o=o||{}; return add(p, new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,o.seg||14), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }
+function sph(p,r,x,y,z,c,o){ o=o||{}; var m=add(p, new THREE.Mesh(new THREE.IcosahedronGeometry(r,o.detail==null?1:o.detail), o.mat||M(c,o.rough,o.flat)), x,y,z,o); m.scale.set(o.sx||1,o.sy||1,o.sz||1); return m; }
+function cone(p,r,h,x,y,z,c,o){ o=o||{}; return add(p, new THREE.Mesh(new THREE.ConeGeometry(r,h,o.seg||14), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }
+
+function roundRect(ctx,x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function speckleTex(base, dots, rep){
+  var cv=document.createElement("canvas"); cv.width=cv.height=256;
+  var ctx=cv.getContext("2d"); ctx.fillStyle=base; ctx.fillRect(0,0,256,256);
+  for (var i=0;i<2200;i++){ ctx.fillStyle=dots[i%dots.length]; ctx.globalAlpha=0.18+rnd()*0.28; ctx.fillRect(rnd()*256,rnd()*256,3,3); }
+  var t=new THREE.CanvasTexture(cv); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(rep,rep); t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+function stripesTex(c1,c2){
+  var cv=document.createElement("canvas"); cv.width=256; cv.height=64;
+  var ctx=cv.getContext("2d"); for (var i=0;i<8;i++){ ctx.fillStyle=i%2?c1:c2; ctx.fillRect(i*32,0,32,64); }
+  var t=new THREE.CanvasTexture(cv); t.wrapS=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+function sign3D(p,txt,w,h,x,y,z,ry,bg,fg){
+  var g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry||0; p.add(g);
+  box(g,w,h,0.1,0,0,0,0x2e2a27);
+  var cv=document.createElement("canvas"); cv.width=640; cv.height=160;
+  var ctx=cv.getContext("2d"); roundRect(ctx,8,8,624,144,32); ctx.fillStyle=bg||"#0e9594"; ctx.fill();
+  ctx.lineWidth=8; ctx.strokeStyle="#ffffff"; ctx.stroke();
+  var fs = Math.min(76, Math.floor(540 / Math.max(5, txt.length * 0.62)));
+  ctx.fillStyle=fg||"#ffffff"; ctx.font="800 " + fs + "px Arial, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+  ctx.fillText(txt,320,86,560);
+  var tex=new THREE.CanvasTexture(cv); tex.colorSpace=THREE.SRGBColorSpace;
+  var mat=new THREE.MeshStandardMaterial({ map:tex, emissive:0xffffff, emissiveMap:tex, emissiveIntensity:0.10, roughness:0.45 });
+  signMats.push(mat);
+  add(g, new THREE.Mesh(new THREE.PlaneGeometry(w-0.06,h-0.06), mat), 0,0,0.06,{cast:false});
+  return g;
+}
+function phoneScreenTex(){
+  var cv=document.createElement("canvas"); cv.width=640; cv.height=360;
+  var ctx=cv.getContext("2d");
+  var bg=ctx.createLinearGradient(0,0,640,360);
+  bg.addColorStop(0,"#0f172a"); bg.addColorStop(1,"#1e3a5f");
+  ctx.fillStyle=bg; ctx.fillRect(0,0,640,360);
+  // Ikon baterai utama
+  roundRect(ctx,105,92,380,176,28); ctx.strokeStyle="#e2e8f0"; ctx.lineWidth=14; ctx.stroke();
+  roundRect(ctx,492,140,30,80,10); ctx.fillStyle="#e2e8f0"; ctx.fill();
+  // 4 bar hijau/biru (80% optimal) + 1 bar oranye transparan (100% berisiko)
+  var cols=["#10b981","#22c55e","#38bdf8","#38bdf8"];
+  for (var i=0;i<4;i++){
+    roundRect(ctx,124+i*70,112,58,136,12); ctx.fillStyle=cols[i]; ctx.fill();
+  }
+  roundRect(ctx,404,112,58,136,12); ctx.fillStyle="rgba(249,115,22,0.38)"; ctx.fill();
+  ctx.strokeStyle="#f97316"; ctx.lineWidth=4; ctx.stroke();
+  ctx.fillStyle="#ffffff"; ctx.font="900 44px Arial, sans-serif"; ctx.textAlign="center";
+  ctx.fillText("80% OPTIMAL",320,56);
+  ctx.fillStyle="#fbbf24"; ctx.font="800 30px Arial, sans-serif";
+  ctx.fillText("HINDARI CAS 100%",320,318);
+  var t=new THREE.CanvasTexture(cv); t.colorSpace=THREE.SRGBColorSpace; return t;
+}
+function gableRoof(p,w,d,h,x,y,z,c){
+  var g=new THREE.Group(); g.position.set(x,y,z); p.add(g);
+  var a=[-w/2,0,-d/2], b=[w/2,0,-d/2], cc=[w/2,0,d/2], dd=[-w/2,0,d/2], e=[-w/2,h,0], f=[w/2,h,0];
+  var pts=[a,b,f,a,f,e,dd,e,f,dd,f,cc,a,e,dd,b,cc,f,a,dd,cc,a,cc,b], flat=[];
+  pts.forEach(function(q){ flat.push(q[0],q[1],q[2]); });
+  var geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.Float32BufferAttribute(flat,3)); geo.computeVertexNormals();
+  var m=new THREE.Mesh(geo, M(c,0.9,true)); m.castShadow=true; m.receiveShadow=true; g.add(m);
+  cyl(g,0.09,0.09,w+0.12,0,h+0.02,0,c,{rz:Math.PI/2});
+  box(g,w+0.14,0.12,0.1,0,0.02,-d/2-0.02,0xffffff);
+  box(g,w+0.14,0.12,0.1,0,0.02,d/2+0.02,0xffffff);
+  return g;
+}
+
+var swayTrees=[], clouds=[], birds=[], vehicles=[], pathDots=[], heroParts=[], liftRoofs=[], glowRings=[];
+
+function tree(p,x,z,s,col){
+  var g=new THREE.Group(); g.position.set(x,0,z); g.scale.setScalar(s||1); p.add(g);
+  cyl(g,0.1,0.15,1.2,0,0.6,0,0x7a4a2b);
+  var cr=new THREE.Group(); cr.position.y=1.15; g.add(cr);
+  var lc=col||pick([0x4e9b47,0x5cab4e,0x3f8f4f,0x6ab04c]);
+  sph(cr,0.8,0,0.72,0,lc,{flat:true}); sph(cr,0.56,-0.5,0.38,0.16,lc,{flat:true});
+  sph(cr,0.58,0.5,0.4,-0.15,lc,{flat:true}); sph(cr,0.44,0.06,1.2,-0.1,lc,{flat:true});
+  swayTrees.push({ g:cr, phase:rnd()*6.28, amp:0.04 });
+  return g;
+}
+function pottedPlant(p,x,y,z,s){
+  var g=new THREE.Group(); g.position.set(x,y,z); g.scale.setScalar(s||1); p.add(g);
+  cyl(g,0.42,0.32,0.58,0,0.29,0,0xc8553d,{seg:10});
+  cyl(g,0.38,0.38,0.08,0,0.58,0,0x5c3a21,{seg:10});
+  sph(g,0.46,0,0.95,0,0x2a9d8f,{flat:true});
+  sph(g,0.32,-0.25,1.18,0.15,0x4e9b47,{flat:true});
+  sph(g,0.3,0.25,1.12,-0.12,0x6ab04c,{flat:true});
+  return g;
+}
+function car(p,c,len,isBus){
+  len = len || (isBus ? 7.6 : 3.4);
+  var g = new THREE.Group(); p.add(g);
+  if (isBus){
+    box(g,len,1.55,1.95,0,1.15,0,0xf8fafc,{rough:0.32});
+    box(g,len+0.03,0.45,1.98,0,0.65,0,0x1d4ed8,{rough:0.35});
+    box(g,len*0.86,0.58,2.0,0,1.42,0,0,{mat:glassMat,cast:false});
+    box(g,len*0.5,0.18,1.96,0,1.98,0,0x0284c7);
+    [-len*0.32,len*0.32].forEach(function(wx){
+      cyl(g,0.42,0.42,0.28,wx,0.42,0.92,0x1e293b,{rx:Math.PI/2});
+      cyl(g,0.42,0.42,0.28,wx,0.42,-0.92,0x1e293b,{rx:Math.PI/2});
+    });
+    sph(g,0.13,len/2+0.02,0.72,0.65,0,{mat:bulbMat,cast:false});
+    sph(g,0.13,len/2+0.02,0.72,-0.65,0,{mat:bulbMat,cast:false});
+    return g;
+  }
+  box(g,len,0.62,1.62,0,0.58,0,c,{rough:0.35});
+  box(g,len*0.52,0.55,1.42,-len*0.04,1.12,0,c,{rough:0.35});
+  box(g,len*0.54,0.38,1.48,-len*0.04,1.14,0,0,{mat:glassMat,cast:false});
+  [[-len*0.33,0.82],[len*0.33,0.82],[-len*0.33,-0.82],[len*0.33,-0.82]].forEach(function(q){
+    cyl(g,0.35,0.35,0.24,q[0],0.35,q[1],0x212b31,{rx:Math.PI/2});
+  });
+  sph(g,0.1,len/2+0.02,0.66,0.52,0,{mat:bulbMat,cast:false});
+  sph(g,0.1,len/2+0.02,0.66,-0.52,0,{mat:bulbMat,cast:false});
+  return g;
+}
+
+// Langit, matahari, bulan, bintang, awan, burung
+var sunBall = sph(scene,2.2,-28,25,-42,0,{detail:2,cast:false,recv:false,mat:new THREE.MeshBasicMaterial({color:0xffdf7e,transparent:true,fog:false})});
+var moonBall = sph(scene,1.5,26,24,-42,0,{detail:2,cast:false,recv:false,mat:new THREE.MeshBasicMaterial({color:0xf4f1de,transparent:true,opacity:0,fog:false})});
+var starPos=[]; for (var si=0;si<320;si++){ var sa=rnd()*6.28, se=0.25+rnd()*1.15; starPos.push(Math.cos(sa)*Math.cos(se)*90,Math.sin(se)*90,Math.sin(sa)*Math.cos(se)*90-16); }
+var starGeo=new THREE.BufferGeometry(); starGeo.setAttribute("position",new THREE.Float32BufferAttribute(starPos,3));
+var starMat=new THREE.PointsMaterial({color:0xffffff,size:0.55,transparent:true,opacity:0,fog:false,depthWrite:false});
+scene.add(new THREE.Points(starGeo,starMat));
+var cloudMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,transparent:true,opacity:0.95,flatShading:true});
+for (var ci=0;ci<7;ci++){
+  var cg=new THREE.Group();
+  sph(cg,1.2,0,0,0,0,{mat:cloudMat,flat:true,sy:0.52,cast:false});
+  sph(cg,0.9,-1.05,-0.1,0.12,0,{mat:cloudMat,flat:true,sy:0.48,cast:false});
+  sph(cg,0.95,1.05,-0.1,-0.1,0,{mat:cloudMat,flat:true,sy:0.5,cast:false});
+  cg.scale.setScalar(1.4+rnd()*1.5); cg.position.set(-30+rnd()*60,15.5+rnd()*5,-26+rnd()*28);
+  scene.add(cg); clouds.push({g:cg,speed:0.35+rnd()*0.4,x0:cg.position.x});
+}
+var birdMat=new THREE.MeshBasicMaterial({color:0x475569,transparent:true,opacity:0.72});
+for (var bi=0;bi<6;bi++){
+  var bg2=new THREE.Group(); scene.add(bg2);
+  var wl=box(bg2,0.55,0.03,0.14,-0.27,0,0,0,{mat:birdMat,cast:false});
+  var wr=box(bg2,0.55,0.03,0.14,0.27,0,0,0,{mat:birdMat,cast:false});
+  birds.push({g:bg2,wl:wl,wr:wr,phase:bi*1.1,r:11+bi*1.1,h:12.5+(bi%3)*1.2});
+}
+
+// Alas diorama + jalan raya
+var world=new THREE.Group(); scene.add(world);
+var isBattery = (WORLD === "science_lab" && SUBTHEME === "battery");
+box(world,58,1.5,50,0,-0.76,-1, WORLD==="nature_world"?0x1d4ed8:(isBattery?0x475569:0x8a5a3b));
+var groundTex = WORLD==="nature_world"
+  ? speckleTex("#0ea5e9",["#38bdf8","#0284c7","#7dd3fc"],14)
+  : (isBattery
+      ? speckleTex("#cbd5e1",["#e2e8f0","#94a3b8","#bae6fd"],10)
+      : speckleTex("#79b657",["#5da24a","#93c96e","#6cab52"],16));
+add(world,new THREE.Mesh(new THREE.PlaneGeometry(58,50),new THREE.MeshStandardMaterial({map:groundTex,roughness:WORLD==="nature_world"?0.25:0.95})),0,0.01,-1,{rx:-Math.PI/2,cast:false});
+
+var asphaltTex=speckleTex("#3d4450",["#2f3540","#4c5563"],10);
+if (WORLD !== "nature_world" && !isBattery){
+  add(world,new THREE.Mesh(new THREE.PlaneGeometry(58,5.2),new THREE.MeshStandardMaterial({map:asphaltTex,roughness:0.95})),0,0.03,10.6,{rx:-Math.PI/2,cast:false});
+  box(world,58,0.14,1.3,0,0.07,7.5,0xd9d9d2);
+  for (var dx=-26;dx<=26;dx+=3.2) box(world,1.6,0.025,0.2,dx,0.05,10.6,0xffffff,{cast:false});
+}
+
+var pathCurve=new THREE.CatmullRomCurve3([new THREE.Vector3(-3.2,0.8,8.5),new THREE.Vector3(-0.6,0.8,6.2),new THREE.Vector3(1.2,0.8,2.2),new THREE.Vector3(2.4,0.8,-2.5)]);
+
+// Bangun Dunia Sesuai Topik
+var hero = new THREE.Group(); scene.add(hero);
+if (WORLD === "city_traffic"){
+  box(world,58,0.06,2.8,0,0.035,8.9,0x991b1b,{cast:false});
+  var halte = new THREE.Group(); halte.position.set(0,0.14,6.4); hero.add(halte);
+  box(halte,8.6,0.35,2.6,0,0.18,0,0xe2e8f0);
+  box(halte,8.4,0.22,2.8,0,3.05,0,0x1d4ed8);
+  box(halte,8.1,2.6,0.12,0,1.65,-1.1,0,{mat:glassMat,cast:false});
+  [-3.8,-1.2,1.2,3.8].forEach(function(px){ box(halte,0.18,2.8,0.18,px,1.5,1.1,0x334155); });
+  sign3D(halte,"HALTE BRT",3.8,0.72,0,3.58,1.3,0,"#1d4ed8","#ffffff");
+  heroParts.push({g:halte, delay:0.2});
+  [[-10.5,-3,4.8,9.5,4.8,0xdbeafe],[-5.2,-4.5,4.6,12.5,4.6,0xfde68a],[0.8,-5.2,5.6,15.5,5.2,0xcffafe],[7.2,-4.2,5.0,11.0,4.8,0xfce7f3],[13,-2.5,4.6,8.5,4.6,0xd8f3dc]].forEach(function(b,idx){
+    var gg=new THREE.Group(); gg.position.set(b[0],0,b[1]); hero.add(gg);
+    box(gg,b[2],b[3],b[4],0,b[3]/2,0,b[5],{rough:0.65});
+    for (var wy=1.6; wy<b[3]-1.0; wy+=1.8){
+      box(gg,b[2]*0.72,0.75,0.08,0,wy,b[4]/2+0.05,0,{mat:glassMat,cast:false});
+    }
+    heroParts.push({g:gg, delay:0.12*idx});
+  });
+  [-12,-6,6,12].forEach(function(tx){ tree(world,tx,6.8,0.95); });
+  var bus1=car(world,0x1d4ed8,7.4,true); vehicles.push({g:bus1,lane:8.9,dir:1,speed:4.2,offset:-6});
+  var bus2=car(world,0x1d4ed8,7.4,true); vehicles.push({g:bus2,lane:8.9,dir:1,speed:4.2,offset:18});
+  var c1=car(world,0xe4572e,3.4,false); vehicles.push({g:c1,lane:11.6,dir:-1,speed:3.4,offset:8});
+  var c2=car(world,0xffc53d,3.4,false); vehicles.push({g:c2,lane:11.6,dir:-1,speed:3.4,offset:-14});
+} else if (WORLD === "science_lab" && SUBTHEME === "battery"){
+  // DIORAMA 3D SMARTPHONE & CUTAWAY BATERAI LITHIUM-ION (Meja Studio Isometric)
+  var desk=new THREE.Group(); hero.add(desk);
+  box(desk,18.0,0.65,12.6,-0.2,0.32,-0.5,0xf1f5f9,{rough:0.55});
+  box(desk,18.4,0.28,13.0,-0.2,0.02,-0.5,0x334155,{rough:0.45});
+  // Karpet desk mat biru lembut
+  box(desk,14.8,0.08,9.6,0.2,0.68,-0.2,0xe0f2fe,{rough:0.85,cast:false});
+
+  // Bodi Smartphone Berongga (cutaway)
+  var phone=new THREE.Group(); phone.position.set(1.2,0.72,-0.2); hero.add(phone);
+  // Lantai casing aluminium bawah + 4 dinding tipis
+  box(phone,10.6,0.22,6.0,0,0.11,0,0x1e293b,{rough:0.35});
+  box(phone,10.6,0.78,0.28,0,0.50,-2.86,0x334155,{rough:0.32});
+  box(phone,10.6,0.78,0.28,0,0.50,2.86,0x334155,{rough:0.32});
+  box(phone,0.28,0.78,5.44,-5.16,0.50,0,0x334155,{rough:0.32});
+  box(phone,0.28,0.78,5.44,5.16,0.50,0,0x334155,{rough:0.32});
+  // Port USB-C
+  box(phone,0.22,0.26,0.86,-5.32,0.44,0.3,0x0f172a);
+  // Modul kamera menonjol di sisi kanan belakang
+  box(phone,1.65,0.26,1.65,4.1,0.35,-1.85,0x0f172a);
+  cyl(phone,0.34,0.34,0.22,3.75,0.52,-2.2,0x38bdf8,{seg:18});
+  cyl(phone,0.34,0.34,0.22,4.45,0.52,-1.5,0x38bdf8,{seg:18});
+
+  // Baterai Lithium-Ion 4 Sel Bercahaya (terlihat penuh saat cover diangkat!)
+  box(phone,5.8,0.22,4.6,-1.65,0.33,0,0x0f172a,{rough:0.5});
+  var cellXs=[-3.55,-2.28,-1.02,0.25];
+  cellXs.forEach(function(cx,ci){
+    var bCol=batteryCellColors[ci];
+    var bm=new THREE.MeshStandardMaterial({color:bCol,emissive:bCol,emissiveIntensity:0.55,roughness:0.25,metalness:0.15});
+    batteryMats.push(bm);
+    box(phone,1.08,0.48,3.9,cx,0.62,0,0,{mat:bm});
+    box(phone,0.42,0.16,0.28,cx,0.58,-2.08,0xe2e8f0);
+  });
+  // Busbar perak pengikat sel
+  box(phone,5.3,0.08,0.24,-1.65,0.89,-1.35,0xe2e8f0);
+  box(phone,5.3,0.08,0.24,-1.65,0.89,1.35,0xe2e8f0);
+
+  // Kumparan Copper Wireless Charging + PCB Microchip
+  var coilMat=new THREE.MeshStandardMaterial({color:0xd97706,emissive:0xb45309,emissiveIntensity:0.28,roughness:0.28,metalness:0.65});
+  add(phone,new THREE.Mesh(new THREE.TorusGeometry(1.18,0.16,12,32),coilMat),2.8,0.56,0.2,{rx:Math.PI/2});
+  add(phone,new THREE.Mesh(new THREE.TorusGeometry(0.78,0.12,10,28),coilMat),2.8,0.56,0.2,{rx:Math.PI/2});
+  box(phone,2.6,0.18,1.5,2.8,0.34,1.85,0x0f766e,{rough:0.4});
+  box(phone,1.0,0.24,0.85,2.8,0.49,1.85,0x0f172a);
+  [-0.3,0,0.3].forEach(function(px){ box(phone,0.12,0.08,1.08,2.8+px,0.44,1.85,0xfacc15); });
+
+  // Cover Layar Smartphone yang Terangkat saat Cutaway (liftRoofs)
+  var coverG=new THREE.Group(); coverG.position.set(0,0.92,0); phone.add(coverG);
+  box(coverG,10.55,0.16,5.95,0,0.08,0,0x0f172a,{rough:0.22});
+  var scrMat=new THREE.MeshStandardMaterial({map:phoneScreenTex(),emissive:0xffffff,emissiveMap:phoneScreenTex(),emissiveIntensity:0.28,roughness:0.15,transparent:true,opacity:0.93});
+  signMats.push(scrMat);
+  add(coverG,new THREE.Mesh(new THREE.PlaneGeometry(9.6,5.1),scrMat),0,0.17,0,{rx:-Math.PI/2,cast:false});
+  liftRoofs.push({g:coverG, baseY:0.92});
+  heroParts.push({g:phone, delay:0.12});
+
+  // Adapter Charger 20W + Kabel Melengkung ke USB-C
+  var charger=new THREE.Group(); charger.position.set(-7.1,0.68,2.3); hero.add(charger);
+  box(charger,2.0,1.65,1.5,0,0.82,0,0xf8fafc,{rough:0.3});
+  box(charger,0.18,0.18,0.5,-1.05,0.82,-0.32,0x94a3b8);
+  box(charger,0.18,0.18,0.5,-1.05,0.82,0.32,0x94a3b8);
+  cyl(charger,0.2,0.2,0.35,1.12,0.62,0,0x0e9594,{rz:Math.PI/2});
+  sign3D(charger,"20W",1.5,0.52,0,1.02,0.82,0.18,"#0e9594","#ffffff");
+  heroParts.push({g:charger, delay:0.25});
+
+  pathCurve=new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-6.0,1.25,2.3),
+    new THREE.Vector3(-5.5,0.95,1.8),
+    new THREE.Vector3(-5.1,1.02,0.6),
+    new THREE.Vector3(-4.1,1.20,0.1),
+    new THREE.Vector3(-1.6,1.34,0.0),
+    new THREE.Vector3(0.4,1.34,-0.2)
+  ]);
+  var cableMat=new THREE.MeshStandardMaterial({color:0x0f172a,roughness:0.45});
+  add(hero,new THREE.Mesh(new THREE.TubeGeometry(pathCurve,32,0.12,10,false),cableMat),0,0,0,{cast:true});
+
+  // Papan Info 3D (tanpa kepotong!) + Tanaman Mini + Lampu Meja
+  sign3D(hero,"BATAS 80% AWET",3.8,0.72,-1.1,2.65,-4.3,0,"#10b981","#ffffff");
+  sign3D(hero,"STOP 100%",3.0,0.66,3.4,2.35,-4.3,0,"#e4572e","#ffffff");
+  pottedPlant(hero,-6.8,0.68,-3.9,1.25);
+  pottedPlant(hero,7.2,0.68,-3.6,1.15);
+  var lamp=new THREE.Group(); lamp.position.set(6.9,0.68,2.8); hero.add(lamp);
+  cyl(lamp,0.75,0.85,0.22,0,0.11,0,0x334155);
+  cyl(lamp,0.09,0.09,2.8,0,1.55,0,0x475569);
+  cone(lamp,0.95,0.85,0,2.95,0,0xfef3c7,{mat:bulbMat});
+  heroParts.push({g:lamp, delay:0.35});
+  warmLight.position.set(6.9,3.5,2.8);
+  streetLight.position.set(-1.0,4.2,1.5);
+} else if (WORLD === "science_lab"){
+  box(hero,12,0.6,12,0,0.3,0,0xe2e8f0);
+  var shell=new THREE.Group(); shell.position.set(0,0.6,0); hero.add(shell);
+  box(shell,6.8,4.2,6.8,0,2.1,0,0x334155,{rough:0.4});
+  box(shell,6.2,3.6,0.2,0,2.1,3.38,0,{mat:glassMat,cast:false});
+  var coreMat=new THREE.MeshStandardMaterial({color:0x38bdf8,emissive:0x0ea5e9,emissiveIntensity:0.9,roughness:0.25});
+  batteryMats.push(coreMat);
+  cyl(shell,1.45,1.45,3.0,0,2.0,0,0x38bdf8,{mat:coreMat});
+  var lid=new THREE.Group(); lid.position.set(0,4.25,0); shell.add(lid);
+  box(lid,7.2,0.45,7.2,0,0.22,0,0x0f172a);
+  cyl(lid,1.6,1.6,0.35,0,0.55,0,0xf59e0b);
+  liftRoofs.push({g:lid, baseY:4.25});
+  [-4.2,4.2].forEach(function(px){
+    var pod=new THREE.Group(); pod.position.set(px,0.6,0); hero.add(pod);
+    cyl(pod,1.2,1.3,2.4,0,1.2,0,0x2a9d8f);
+    sph(pod,0.9,0,2.6,0,0xffd93b,{detail:2});
+    heroParts.push({g:pod,delay:0.35});
+  });
+  [[-10,-5],[10,-5],[-10,4],[10,4]].forEach(function(q){ tree(world,q[0],q[1],1.1); });
+  var c1=car(world,0x2563eb,3.5,false); vehicles.push({g:c1,lane:10.6,dir:1,speed:3.1,offset:-5});
+} else if (WORLD === "nature_world"){
+  cyl(hero,7.5,9.0,1.6,0,0.6,-1,0x6cab52,{seg:10});
+  cone(hero,3.4,4.8,-2.2,3.6,-2.5,0x4d7c0f,{seg:9,flat:true});
+  cone(hero,1.3,1.6,-2.2,5.6,-2.5,0xe2e8f0,{seg:9,flat:true});
+  [[-4.2,1.2],[3.5,1.5],[4.2,-2.2],[-1.5,3.2],[1.2,-3.8]].forEach(function(q){
+    var t=tree(hero,q[0],q[1],0.9+rnd()*0.4); t.position.y=1.4;
+  });
+  var hut=new THREE.Group(); hut.position.set(2.2,1.4,0.6); hero.add(hut);
+  box(hut,2.6,1.6,2.2,0,0.8,0,0xffe5d9); gableRoof(hut,3.1,2.7,1.1,0,1.6,0,0xc8553d);
+  heroParts.push({g:hut,delay:0.25});
+  var boat=car(world,0xd97706,3.2,false); boat.position.y=0.05; vehicles.push({g:boat,lane:9.8,dir:1,speed:2.2,offset:0});
+} else {
+  // ARCHITECTURE (Persis DNA diorama tanah bentuk L milik pengguna!)
+  var lot=new THREE.Shape(); [[-5,7.2],[5,7.2],[5,-7.6],[0.5,-7.6],[0.5,3.2],[-5,3.2]].forEach(function(p,i){ if(i===0)lot.moveTo(p[0],-p[1]); else lot.lineTo(p[0],-p[1]); });
+  var lotM=new THREE.Mesh(new THREE.ExtrudeGeometry(lot,{depth:0.25,bevelEnabled:false}),new THREE.MeshStandardMaterial({map:speckleTex("#e8d8ae",["#d9c48f","#cbb37e"],6),roughness:1}));
+  lotM.rotation.x=-Math.PI/2; lotM.position.y=0.02; lotM.receiveShadow=true; scene.add(lotM);
+
+  var warung=new THREE.Group(); warung.position.set(2.8,0.27,5.2); hero.add(warung);
+  box(warung,3.9,2.2,3.1,0,1.1,0,0xfff3d6);
+  box(warung,4.1,0.08,1.2,0,1.95,1.85,0,{mat:new THREE.MeshStandardMaterial({map:stripesTex("#0e9594","#ffffff"),side:THREE.DoubleSide}),rx:0.3});
+  box(warung,2.8,0.85,0.6,0,0.45,0.9,0x9c6644);
+  sign3D(warung,"KOPI & USAHA",3.0,0.58,0,1.65,2.38,0,"#0b6e6d");
+  heroParts.push({g:warung,delay:0.1});
+
+  var kf=new THREE.Group(); kf.position.set(2.8,2.55,5.2); hero.add(kf);
+  box(kf,3.8,0.16,3.1,0,0.08,0,0xe2e8f0);
+  box(kf,3.8,2.0,0.18,0,1.0,-1.46,0xffd166);
+  box(kf,0.18,2.0,3.1,-1.81,1.0,0,0xffd166);
+  box(kf,0.18,2.0,3.1,1.81,1.0,0,0xffd166);
+  box(kf,0.14,1.85,2.74,0,0.98,0,0xfff3d6);
+  box(kf,1.15,2.0,0.18,-1.22,1.0,1.46,0xffd166);
+  box(kf,1.15,2.0,0.18,1.22,1.0,1.46,0xffd166);
+  box(kf,1.3,1.2,0.18,0,1.4,1.46,0xffd166);
+  box(kf,0.95,1.25,0.08,-0.92,0.78,1.58,0,{mat:glassMat,cast:false});
+  box(kf,0.95,1.25,0.08,0.92,0.78,1.58,0,{mat:glassMat,cast:false});
+  box(kf,1.0,0.34,1.75,-0.98,0.33,-0.25,0x4cc9f0);
+  box(kf,0.82,0.16,0.42,-0.98,0.56,-0.88,0xffffff);
+  box(kf,1.0,0.34,1.75,0.98,0.33,-0.25,0xff8fab);
+  box(kf,0.82,0.16,0.42,0.98,0.56,-0.88,0xffffff);
+  var kfRoof=new THREE.Group(); kfRoof.position.y=2.0; kf.add(kfRoof);
+  gableRoof(kfRoof,4.3,3.6,1.15,0,0,0,0xc8553d);
+  liftRoofs.push({g:kfRoof,baseY:2.0});
+  heroParts.push({g:kf,delay:0.35});
+
+  var rm=new THREE.Group(); rm.position.set(2.75,0.27,-4.6); hero.add(rm);
+  box(rm,4.0,2.2,3.6,0,1.1,0,0xffe5d9);
+  box(rm,1.2,1.2,0.1,-1.0,1.15,1.84,0,{mat:glassMat,cast:false});
+  box(rm,1.2,1.2,0.1,1.0,1.15,1.84,0,{mat:glassMat,cast:false});
+  sign3D(rm,"RUMAH PRIVAT",2.8,0.52,0,2.0,1.9,0,"#c8553d");
+  var rmTop=new THREE.Group(); rmTop.position.y=2.25; rm.add(rmTop);
+  box(rmTop,4.0,0.16,3.6,0,0.08,0,0xf1f5f9);
+  box(rmTop,4.0,2.0,0.18,0,1.0,-1.71,0xfde68a);
+  box(rmTop,4.0,2.0,0.18,0,1.0,1.71,0xfde68a);
+  box(rmTop,0.18,2.0,3.6,-1.91,1.0,0,0xfde68a);
+  box(rmTop,0.18,2.0,3.6,1.91,1.0,0,0xfde68a);
+  box(rmTop,0.14,1.85,3.24,0,0.98,0,0xfffbeb);
+  box(rmTop,1.05,0.36,1.9,-1.0,0.34,-0.22,0x2a9d8f);
+  box(rmTop,0.84,0.16,0.44,-1.0,0.58,-0.92,0xffffff);
+  box(rmTop,1.05,0.36,1.9,1.0,0.34,-0.22,0x4361ee);
+  box(rmTop,0.84,0.16,0.44,1.0,0.58,-0.92,0xffffff);
+  box(rmTop,0.55,0.34,0.55,-1.25,0.33,1.08,0x9c6644);
+  box(rmTop,0.55,0.34,0.55,1.25,0.33,1.08,0x9c6644);
+  var rmRoof=new THREE.Group(); rmRoof.position.y=2.0; rmTop.add(rmRoof);
+  gableRoof(rmRoof,4.4,4.0,1.2,0,0,0,0x2a9d8f);
+  liftRoofs.push({g:rmRoof,baseY:2.0});
+  heroParts.push({g:rm,delay:0.55});
+
+  box(world,2.6,0.12,4.4,2.4,0.28,0.3,0x6cab52);
+  tree(world,2.4,-0.2,1.1);
+  [[-2.5,-4.4,4.4,4.0,0xfff3b0,0xc8553d],[-11,-2,4.5,4.2,0xdbeafe,0x546e7a],[11,-1.5,4.5,4.2,0xfce7f3,0x8d6e63],[-10,4.2,4.4,3.8,0xd8f3dc,0x2a9d8f],[10.8,4.6,4.4,3.8,0xffe5d9,0xb3543f]].forEach(function(n){
+    var ng=new THREE.Group(); ng.position.set(n[0],0,n[1]); world.add(ng);
+    box(ng,n[2],2.35,n[3],0,1.17,0,n[4]); gableRoof(ng,n[2]+0.5,n[3]+0.5,1.1,0,2.35,0,n[5]);
+  });
+  [-7.5,7.5,13,-13].forEach(function(tx){ tree(world,tx,6.4,1.0); });
+  var c1=car(world,0xd64545,3.5,false); vehicles.push({g:c1,lane:9.8,dir:1,speed:2.8,offset:0});
+  var c2=car(world,0xffc53d,4.1,false); vehicles.push({g:c2,lane:9.8,dir:1,speed:2.8,offset:-22});
+  var c3=car(world,0x4361ee,3.4,false); vehicles.push({g:c3,lane:11.6,dir:-1,speed:3.1,offset:11});
+}
+
+// Panah sorot oranye + cincin kuning berdenyut + jalur titik mengalir
+var arrowG=new THREE.Group(); scene.add(arrowG);
+var aMat=new THREE.MeshStandardMaterial({color:0xff8c42,emissive:0xe4572e,emissiveIntensity:0.65});
+cyl(arrowG,0.18,0.18,0.9,0,0.85,0,0,{mat:aMat});
+cone(arrowG,0.48,0.85,0,0.05,0,0,{mat:aMat,rx:Math.PI});
+var ringMat=new THREE.MeshStandardMaterial({color:0xffd93b,emissive:0xffb703,emissiveIntensity:0.85,transparent:true,opacity:0.88});
+var ringMesh=add(scene,new THREE.Mesh(new THREE.TorusGeometry(1,0.06,10,42),ringMat),0,0.38,0,{rx:Math.PI/2,cast:false});
+
+var pMat=new THREE.MeshStandardMaterial({color:0x38bdf8,emissive:0x0ea5e9,emissiveIntensity:0.95,transparent:true,opacity:0.96});
+for (var pi=0;pi<14;pi++){ pathDots.push(sph(scene,0.16,0,-10,0,0,{mat:pMat,cast:false})); }
+
+var daySky=new THREE.Color(0xaee2ff), duskSky=new THREE.Color(0xff9e64), nightSky=new THREE.Color(0x16264d);
+var sunDay=new THREE.Color(0xfff2d8), sunNight=new THREE.Color(0x8fb4e8);
+var _cc=new THREE.Color(), _target=new THREE.Vector3();
+var _okCol=new THREE.Color(0x10b981), _warnCol=new THREE.Color(0xf97316);
+
+function setBatteryWarning(w){
+  if (!batteryMats.length) return;
+  for (var bi=0; bi<batteryMats.length; bi++){
+    var base=new THREE.Color(batteryCellColors[bi % batteryCellColors.length]);
+    var mixed=base.lerp(_warnCol, w);
+    batteryMats[bi].color.copy(mixed);
+    batteryMats[bi].emissive.copy(mixed);
+    batteryMats[bi].emissiveIntensity = lerp(0.55, 1.35, w);
+  }
+}
+
+function applyNight(n){
+  if (n<0.5) _cc.copy(daySky).lerp(duskSky,n*2); else _cc.copy(duskSky).lerp(nightSky,(n-0.5)*2);
+  skyColor.copy(_cc); scene.fog.color.copy(_cc);
+  hemi.intensity=lerp(0.88,0.34,n); sun.intensity=lerp(2.35,0.42,n);
+  sun.color.copy(sunDay).lerp(sunNight,n);
+  glassMat.emissiveIntensity=lerp(0.06,1.8,n);
+  bulbMat.emissiveIntensity=lerp(0.3,2.8,n);
+  signMats.forEach(function(m){ m.emissiveIntensity=lerp(0.10,0.85,n); });
+  warmLight.intensity=28*n; streetLight.intensity=22*n;
+  starMat.opacity=0.95*n; moonBall.material.opacity=n; sunBall.material.opacity=1-n;
+  birdMat.opacity=0.72*(1-n);
+}
+"""
+
+
 def _build_html_diorama(plan: dict) -> str:
     three_code = THREE_JS_PATH.read_text(encoding="utf-8") if THREE_JS_PATH.exists() else ""
     data_json = json.dumps(plan, ensure_ascii=False).replace("</", "<\\/")
@@ -514,6 +994,7 @@ def _build_html_diorama(plan: dict) -> str:
     safe_label = _html.escape(str(plan['scenes'][0]['label']))
     css = _shared_shell_css("background: #aee2ff;")
     sub_js = _shared_subtitle_js()
+    world_js = build_diorama_world_js()
 
     return f"""<!doctype html>
 <html lang="id">
@@ -541,345 +1022,11 @@ def _build_html_diorama(plan: dict) -> str:
 var DATA = {data_json};
 var DURATION = DATA.duration;
 var WORLD = DATA.world || "architecture";
+var SUBTHEME = DATA.subtheme || "";
 window.__animReady = false;
 window.__dioramaReady = false;
 {sub_js}
-
-var _seed = 1234567;
-function rnd(){{ _seed = (_seed * 16807) % 2147483647; return (_seed - 1) / 2147483646; }}
-function pick(a){{ return a[Math.floor(rnd() * a.length) % a.length]; }}
-
-var IS_RECORD = new URLSearchParams(location.search).get("record")==="1";
-var stage = document.getElementById("stage");
-var renderer = new THREE.WebGLRenderer({{ antialias: !IS_RECORD, preserveDrawingBuffer: true }});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.07;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-stage.insertBefore(renderer.domElement, stage.firstChild);
-
-var scene = new THREE.Scene();
-var skyColor = new THREE.Color(0xaee2ff);
-scene.background = skyColor;
-scene.fog = new THREE.Fog(0xaee2ff, 56, 118);
-var camera = new THREE.PerspectiveCamera(42, 9/16, 0.1, 260);
-
-var hemi = new THREE.HemisphereLight(0xcfeaff, 0x7a9a5b, 0.85); scene.add(hemi);
-var sun = new THREE.DirectionalLight(0xfff2d8, 2.35);
-sun.position.set(18, 27, 13); sun.castShadow = true;
-sun.shadow.mapSize.set(768, 768);
-sun.shadow.camera.left = -27; sun.shadow.camera.right = 27;
-sun.shadow.camera.top = 27; sun.shadow.camera.bottom = -27;
-sun.shadow.camera.near = 2; sun.shadow.camera.far = 80;
-sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.03;
-scene.add(sun); scene.add(sun.target);
-var fill = new THREE.DirectionalLight(0xbfe0ff, 0.4); fill.position.set(-16, 14, -10); scene.add(fill);
-var warmLight = new THREE.PointLight(0xffb84d, 0, 16, 2); warmLight.position.set(2.8, 3.0, 6.2); scene.add(warmLight);
-var streetLight = new THREE.PointLight(0xffd9a0, 0, 18, 2); streetLight.position.set(-5, 4.8, 10.2); scene.add(streetLight);
-
-var matCache = {{}};
-function M(color, rough, flat){{
-  var k = color + "|" + (rough==null?0.85:rough) + "|" + (flat?1:0);
-  if (!matCache[k]) matCache[k] = new THREE.MeshStandardMaterial({{ color:color, roughness:rough==null?0.85:rough, metalness:0, flatShading:!!flat, side:flat?THREE.DoubleSide:THREE.FrontSide }});
-  return matCache[k];
-}}
-var glassMat = new THREE.MeshStandardMaterial({{ color:0x9fd4e8, roughness:0.16, metalness:0.12, emissive:0xffb84d, emissiveIntensity:0.06, transparent:true, opacity:0.92 }});
-var bulbMat = new THREE.MeshStandardMaterial({{ color:0xfff3cf, emissive:0xffc978, emissiveIntensity:0.3, roughness:0.35 }});
-var signMats = [];
-
-function add(parent, mesh, x, y, z, o){{
-  o = o || {{}};
-  mesh.position.set(x||0, y||0, z||0);
-  if (o.rx) mesh.rotation.x = o.rx;
-  if (o.ry) mesh.rotation.y = o.ry;
-  if (o.rz) mesh.rotation.z = o.rz;
-  mesh.castShadow = o.cast !== false;
-  mesh.receiveShadow = o.recv !== false;
-  parent.add(mesh); return mesh;
-}}
-function box(p,w,h,d,x,y,z,c,o){{ o=o||{{}}; return add(p, new THREE.Mesh(new THREE.BoxGeometry(w,h,d), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }}
-function cyl(p,rt,rb,h,x,y,z,c,o){{ o=o||{{}}; return add(p, new THREE.Mesh(new THREE.CylinderGeometry(rt,rb,h,o.seg||14), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }}
-function sph(p,r,x,y,z,c,o){{ o=o||{{}}; var m=add(p, new THREE.Mesh(new THREE.IcosahedronGeometry(r,o.detail==null?1:o.detail), o.mat||M(c,o.rough,o.flat)), x,y,z,o); m.scale.set(o.sx||1,o.sy||1,o.sz||1); return m; }}
-function cone(p,r,h,x,y,z,c,o){{ o=o||{{}}; return add(p, new THREE.Mesh(new THREE.ConeGeometry(r,h,o.seg||14), o.mat||M(c,o.rough,o.flat)), x,y,z,o); }}
-
-function roundRect(ctx,x,y,w,h,r){{ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }}
-function speckleTex(base, dots, rep){{
-  var cv=document.createElement("canvas"); cv.width=cv.height=256;
-  var ctx=cv.getContext("2d"); ctx.fillStyle=base; ctx.fillRect(0,0,256,256);
-  for (var i=0;i<2200;i++){{ ctx.fillStyle=dots[i%dots.length]; ctx.globalAlpha=0.18+rnd()*0.28; ctx.fillRect(rnd()*256,rnd()*256,3,3); }}
-  var t=new THREE.CanvasTexture(cv); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(rep,rep); t.colorSpace=THREE.SRGBColorSpace; return t;
-}}
-function stripesTex(c1,c2){{
-  var cv=document.createElement("canvas"); cv.width=256; cv.height=64;
-  var ctx=cv.getContext("2d"); for (var i=0;i<8;i++){{ ctx.fillStyle=i%2?c1:c2; ctx.fillRect(i*32,0,32,64); }}
-  var t=new THREE.CanvasTexture(cv); t.wrapS=THREE.RepeatWrapping; t.colorSpace=THREE.SRGBColorSpace; return t;
-}}
-function sign3D(p,txt,w,h,x,y,z,ry,bg,fg){{
-  var g=new THREE.Group(); g.position.set(x,y,z); g.rotation.y=ry||0; p.add(g);
-  box(g,w,h,0.1,0,0,0,0x2e2a27);
-  var cv=document.createElement("canvas"); cv.width=640; cv.height=160;
-  var ctx=cv.getContext("2d"); roundRect(ctx,8,8,624,144,32); ctx.fillStyle=bg||"#0e9594"; ctx.fill();
-  ctx.lineWidth=8; ctx.strokeStyle="#ffffff"; ctx.stroke();
-  var fs = Math.min(76, Math.floor(540 / Math.max(5, txt.length * 0.62)));
-  ctx.fillStyle=fg||"#ffffff"; ctx.font="800 " + fs + "px Arial, sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
-  ctx.fillText(txt,320,86,560);
-  var tex=new THREE.CanvasTexture(cv); tex.colorSpace=THREE.SRGBColorSpace;
-  var mat=new THREE.MeshStandardMaterial({{ map:tex, emissive:0xffffff, emissiveMap:tex, emissiveIntensity:0.08, roughness:0.5 }});
-  signMats.push(mat);
-  add(g, new THREE.Mesh(new THREE.PlaneGeometry(w-0.06,h-0.06), mat), 0,0,0.06,{{cast:false}});
-  return g;
-}}
-function gableRoof(p,w,d,h,x,y,z,c){{
-  var g=new THREE.Group(); g.position.set(x,y,z); p.add(g);
-  var a=[-w/2,0,-d/2], b=[w/2,0,-d/2], cc=[w/2,0,d/2], dd=[-w/2,0,d/2], e=[-w/2,h,0], f=[w/2,h,0];
-  var pts=[a,b,f,a,f,e,dd,e,f,dd,f,cc,a,e,dd,b,cc,f,a,dd,cc,a,cc,b], flat=[];
-  pts.forEach(function(q){{ flat.push(q[0],q[1],q[2]); }});
-  var geo=new THREE.BufferGeometry(); geo.setAttribute("position",new THREE.Float32BufferAttribute(flat,3)); geo.computeVertexNormals();
-  var m=new THREE.Mesh(geo, M(c,0.9,true)); m.castShadow=true; m.receiveShadow=true; g.add(m);
-  cyl(g,0.09,0.09,w+0.12,0,h+0.02,0,c,{{rz:Math.PI/2}});
-  box(g,w+0.14,0.12,0.1,0,0.02,-d/2-0.02,0xffffff);
-  box(g,w+0.14,0.12,0.1,0,0.02,d/2+0.02,0xffffff);
-  return g;
-}}
-
-var swayTrees=[], clouds=[], birds=[], vehicles=[], pathDots=[], heroParts=[], liftRoofs=[], glowRings=[];
-
-function tree(p,x,z,s,col){{
-  var g=new THREE.Group(); g.position.set(x,0,z); g.scale.setScalar(s||1); p.add(g);
-  cyl(g,0.1,0.15,1.2,0,0.6,0,0x7a4a2b);
-  var cr=new THREE.Group(); cr.position.y=1.15; g.add(cr);
-  var lc=col||pick([0x4e9b47,0x5cab4e,0x3f8f4f,0x6ab04c]);
-  sph(cr,0.8,0,0.72,0,lc,{{flat:true}}); sph(cr,0.56,-0.5,0.38,0.16,lc,{{flat:true}});
-  sph(cr,0.58,0.5,0.4,-0.15,lc,{{flat:true}}); sph(cr,0.44,0.06,1.2,-0.1,lc,{{flat:true}});
-  swayTrees.push({{ g:cr, phase:rnd()*6.28, amp:0.04 }});
-  return g;
-}}
-function car(p,c,len,isBus){{
-  len = len || (isBus ? 7.6 : 3.4);
-  var g = new THREE.Group(); p.add(g);
-  if (isBus){{
-    box(g,len,1.55,1.95,0,1.15,0,0xf8fafc,{{rough:0.32}});
-    box(g,len+0.03,0.45,1.98,0,0.65,0,0x1d4ed8,{{rough:0.35}});
-    box(g,len*0.86,0.58,2.0,0,1.42,0,0,{{mat:glassMat,cast:false}});
-    box(g,len*0.5,0.18,1.96,0,1.98,0,0x0284c7);
-    [-len*0.32,len*0.32].forEach(function(wx){{
-      cyl(g,0.42,0.42,0.28,wx,0.42,0.92,0x1e293b,{{rx:Math.PI/2}});
-      cyl(g,0.42,0.42,0.28,wx,0.42,-0.92,0x1e293b,{{rx:Math.PI/2}});
-    }});
-    sph(g,0.13,len/2+0.02,0.72,0.65,0,{{mat:bulbMat,cast:false}});
-    sph(g,0.13,len/2+0.02,0.72,-0.65,0,{{mat:bulbMat,cast:false}});
-    return g;
-  }}
-  box(g,len,0.62,1.62,0,0.58,0,c,{{rough:0.35}});
-  box(g,len*0.52,0.55,1.42,-len*0.04,1.12,0,c,{{rough:0.35}});
-  box(g,len*0.54,0.38,1.48,-len*0.04,1.14,0,0,{{mat:glassMat,cast:false}});
-  [[-len*0.33,0.82],[len*0.33,0.82],[-len*0.33,-0.82],[len*0.33,-0.82]].forEach(function(q){{
-    cyl(g,0.35,0.35,0.24,q[0],0.35,q[1],0x212b31,{{rx:Math.PI/2}});
-  }});
-  sph(g,0.1,len/2+0.02,0.66,0.52,0,{{mat:bulbMat,cast:false}});
-  sph(g,0.1,len/2+0.02,0.66,-0.52,0,{{mat:bulbMat,cast:false}});
-  return g;
-}}
-
-// Langit, matahari, bulan, bintang, awan, burung
-var sunBall = sph(scene,2.2,-28,25,-42,0,{{detail:2,cast:false,recv:false,mat:new THREE.MeshBasicMaterial({{color:0xffdf7e,transparent:true,fog:false}})}});
-var moonBall = sph(scene,1.5,26,24,-42,0,{{detail:2,cast:false,recv:false,mat:new THREE.MeshBasicMaterial({{color:0xf4f1de,transparent:true,opacity:0,fog:false}})}});
-var starPos=[]; for (var si=0;si<320;si++){{ var sa=rnd()*6.28, se=0.25+rnd()*1.15; starPos.push(Math.cos(sa)*Math.cos(se)*90,Math.sin(se)*90,Math.sin(sa)*Math.cos(se)*90-16); }}
-var starGeo=new THREE.BufferGeometry(); starGeo.setAttribute("position",new THREE.Float32BufferAttribute(starPos,3));
-var starMat=new THREE.PointsMaterial({{color:0xffffff,size:0.55,transparent:true,opacity:0,fog:false,depthWrite:false}});
-scene.add(new THREE.Points(starGeo,starMat));
-var cloudMat=new THREE.MeshStandardMaterial({{color:0xffffff,roughness:1,transparent:true,opacity:0.95,flatShading:true}});
-for (var ci=0;ci<7;ci++){{
-  var cg=new THREE.Group();
-  sph(cg,1.2,0,0,0,0,{{mat:cloudMat,flat:true,sy:0.52,cast:false}});
-  sph(cg,0.9,-1.05,-0.1,0.12,0,{{mat:cloudMat,flat:true,sy:0.48,cast:false}});
-  sph(cg,0.95,1.05,-0.1,-0.1,0,{{mat:cloudMat,flat:true,sy:0.5,cast:false}});
-  cg.scale.setScalar(1.4+rnd()*1.5); cg.position.set(-30+rnd()*60,15.5+rnd()*5,-26+rnd()*28);
-  scene.add(cg); clouds.push({{g:cg,speed:0.35+rnd()*0.4,x0:cg.position.x}});
-}}
-var birdMat=new THREE.MeshBasicMaterial({{color:0x475569,transparent:true,opacity:0.72}});
-for (var bi=0;bi<6;bi++){{
-  var bg2=new THREE.Group(); scene.add(bg2);
-  var wl=box(bg2,0.55,0.03,0.14,-0.27,0,0,0,{{mat:birdMat,cast:false}});
-  var wr=box(bg2,0.55,0.03,0.14,0.27,0,0,0,{{mat:birdMat,cast:false}});
-  birds.push({{g:bg2,wl:wl,wr:wr,phase:bi*1.1,r:11+bi*1.1,h:12.5+(bi%3)*1.2}});
-}}
-
-// Alas diorama + jalan raya
-var world=new THREE.Group(); scene.add(world);
-box(world,58,1.5,50,0,-0.76,-1, WORLD==="nature_world"?0x1d4ed8:0x8a5a3b);
-var groundTex = WORLD==="nature_world"
-  ? speckleTex("#0ea5e9",["#38bdf8","#0284c7","#7dd3fc"],14)
-  : speckleTex("#79b657",["#5da24a","#93c96e","#6cab52"],16);
-add(world,new THREE.Mesh(new THREE.PlaneGeometry(58,50),new THREE.MeshStandardMaterial({{map:groundTex,roughness:WORLD==="nature_world"?0.25:1}})),0,0.01,-1,{{rx:-Math.PI/2,cast:false}});
-
-var asphaltTex=speckleTex("#3d4450",["#2f3540","#4c5563"],10);
-if (WORLD !== "nature_world"){{
-  add(world,new THREE.Mesh(new THREE.PlaneGeometry(58,5.2),new THREE.MeshStandardMaterial({{map:asphaltTex,roughness:0.95}})),0,0.03,10.6,{{rx:-Math.PI/2,cast:false}});
-  box(world,58,0.14,1.3,0,0.07,7.5,0xd9d9d2);
-  for (var dx=-26;dx<=26;dx+=3.2) box(world,1.6,0.025,0.2,dx,0.05,10.6,0xffffff,{{cast:false}});
-}}
-
-// Bangun Dunia Sesuai Topik
-var hero = new THREE.Group(); scene.add(hero);
-if (WORLD === "city_traffic"){{
-  // Koridor Bus TransJakarta + Halte Kaca + Gedung Kota + Flyover
-  box(world,58,0.06,2.8,0,0.035,8.9,0x991b1b,{{cast:false}}); // jalur busway merah
-  var halte = new THREE.Group(); halte.position.set(0,0.14,6.4); hero.add(halte);
-  box(halte,8.6,0.35,2.6,0,0.18,0,0xe2e8f0);
-  box(halte,8.4,0.22,2.8,0,3.05,0,0x1d4ed8);
-  box(halte,8.1,2.6,0.12,0,1.65,-1.1,0,{{mat:glassMat,cast:false}});
-  [-3.8,-1.2,1.2,3.8].forEach(function(px){{ box(halte,0.18,2.8,0.18,px,1.5,1.1,0x334155); }});
-  sign3D(halte,"HALTE BRT",3.8,0.72,0,3.58,1.3,0,"#1d4ed8","#ffffff");
-  heroParts.push({{g:halte, delay:0.2}});
-
-  // Gedung kota kanan kiri belakang
-  [[-10.5,-3,4.8,9.5,4.8,0xdbeafe],[-5.2,-4.5,4.6,12.5,4.6,0xfde68a],[0.8,-5.2,5.6,15.5,5.2,0xcffafe],[7.2,-4.2,5.0,11.0,4.8,0xfce7f3],[13,-2.5,4.6,8.5,4.6,0xd8f3dc]].forEach(function(b,idx){{
-    var gg=new THREE.Group(); gg.position.set(b[0],0,b[1]); hero.add(gg);
-    box(gg,b[2],b[3],b[4],0,b[3]/2,0,b[5],{{rough:0.65}});
-    for (var wy=1.6; wy<b[3]-1.0; wy+=1.8){{
-      box(gg,b[2]*0.72,0.75,0.08,0,wy,b[4]/2+0.05,0,{{mat:glassMat,cast:false}});
-    }}
-    heroParts.push({{g:gg, delay:0.12*idx}});
-  }});
-  [-12,-6,6,12].forEach(function(tx){{ tree(world,tx,6.8,0.95); }});
-  var bus1=car(world,0x1d4ed8,7.4,true); vehicles.push({{g:bus1,lane:8.9,dir:1,speed:4.2,offset:-6}});
-  var bus2=car(world,0x1d4ed8,7.4,true); vehicles.push({{g:bus2,lane:8.9,dir:1,speed:4.2,offset:18}});
-  var c1=car(world,0xe4572e,3.4,false); vehicles.push({{g:c1,lane:11.6,dir:-1,speed:3.6,offset:8}});
-  var c2=car(world,0xffc53d,3.4,false); vehicles.push({{g:c2,lane:11.6,dir:-1,speed:3.2,offset:-12}});
-}} else if (WORLD === "science_lab"){{
-  // Panggung Cutaway Sains / Mesin / Energi
-  box(hero,12,0.6,12,0,0.3,0,0xe2e8f0);
-  var shell=new THREE.Group(); shell.position.set(0,0.6,0); hero.add(shell);
-  box(shell,6.8,4.2,6.8,0,2.1,0,0x334155,{{rough:0.4}});
-  box(shell,6.2,3.6,0.2,0,2.1,3.38,0,{{mat:glassMat,cast:false}});
-  var core=cyl(shell,1.45,1.45,3.0,0,2.0,0,0x38bdf8,{{mat:new THREE.MeshStandardMaterial({{color:0x38bdf8,emissive:0x0ea5e9,emissiveIntensity:0.9,roughness:0.25}})}});
-  var lid=new THREE.Group(); lid.position.set(0,4.25,0); shell.add(lid);
-  box(lid,7.2,0.45,7.2,0,0.22,0,0x0f172a);
-  cyl(lid,1.6,1.6,0.35,0,0.55,0,0xf59e0b);
-  liftRoofs.push({{g:lid, baseY:4.25}});
-  [-4.2,4.2].forEach(function(px){{
-    var pod=new THREE.Group(); pod.position.set(px,0.6,0); hero.add(pod);
-    cyl(pod,1.2,1.3,2.4,0,1.2,0,0x2a9d8f);
-    sph(pod,0.9,0,2.6,0,0xffd93b,{{detail:2}});
-    heroParts.push({{g:pod,delay:0.35}});
-  }});
-  [[-10,-5],[10,-5],[-10,4],[10,4]].forEach(function(q){{ tree(world,q[0],q[1],1.1); }});
-  var c1=car(world,0x2563eb,3.5,false); vehicles.push({{g:c1,lane:10.6,dir:1,speed:3.1,offset:-5}});
-}} else if (WORLD === "nature_world"){{
-  // Kepulauan Nusantara Tropis
-  var isl1=cyl(hero,7.5,9.0,1.6,0,0.6,-1,0x6cab52,{{seg:10}});
-  cone(hero,3.4,4.8,-2.2,3.6,-2.5,0x4d7c0f,{{seg:9,flat:true}});
-  cone(hero,1.3,1.6,-2.2,5.6,-2.5,0xe2e8f0,{{seg:9,flat:true}});
-  [[-4.2,1.2],[3.5,1.5],[4.2,-2.2],[-1.5,3.2],[1.2,-3.8]].forEach(function(q){{
-    var t=tree(hero,q[0],q[1],0.9+rnd()*0.4); t.position.y=1.4;
-  }});
-  var hut=new THREE.Group(); hut.position.set(2.2,1.4,0.6); hero.add(hut);
-  box(hut,2.6,1.6,2.2,0,0.8,0,0xffe5d9); gableRoof(hut,3.1,2.7,1.1,0,1.6,0,0xc8553d);
-  heroParts.push({{g:hut,delay:0.25}});
-  var boat=car(world,0xd97706,3.2,false); boat.position.y=0.05; vehicles.push({{g:boat,lane:9.8,dir:1,speed:2.2,offset:0}});
-}} else {{
-  // ARCHITECTURE (Persis DNA diorama tanah bentuk L milik pengguna!)
-  var lot=new THREE.Shape(); [[-5,7.2],[5,7.2],[5,-7.6],[0.5,-7.6],[0.5,3.2],[-5,3.2]].forEach(function(p,i){{ if(i===0)lot.moveTo(p[0],-p[1]); else lot.lineTo(p[0],-p[1]); }});
-  var lotM=new THREE.Mesh(new THREE.ExtrudeGeometry(lot,{{depth:0.25,bevelEnabled:false}}),new THREE.MeshStandardMaterial({{map:speckleTex("#e8d8ae",["#d9c48f","#cbb37e"],6),roughness:1}}));
-  lotM.rotation.x=-Math.PI/2; lotM.position.y=0.02; lotM.receiveShadow=true; scene.add(lotM);
-
-  // Warung / Kafe depan + awning garis
-  var warung=new THREE.Group(); warung.position.set(2.8,0.27,5.2); hero.add(warung);
-  box(warung,3.9,2.2,3.1,0,1.1,0,0xfff3d6);
-  box(warung,4.1,0.08,1.2,0,1.95,1.85,0,{{mat:new THREE.MeshStandardMaterial({{map:stripesTex("#0e9594","#ffffff"),side:THREE.DoubleSide}}),rx:0.3}});
-  box(warung,2.8,0.85,0.6,0,0.45,0.9,0x9c6644);
-  sign3D(warung,"KOPI & USAHA",3.0,0.58,0,1.65,2.38,0,"#0b6e6d");
-  heroParts.push({{g:warung,delay:0.1}});
-
-  // Lantai 2 Kosan depan berongga + interior kasur + atap terangkat (cutaway)
-  var kf=new THREE.Group(); kf.position.set(2.8,2.55,5.2); hero.add(kf);
-  box(kf,3.8,0.16,3.1,0,0.08,0,0xe2e8f0);
-  box(kf,3.8,2.0,0.18,0,1.0,-1.46,0xffd166);
-  box(kf,0.18,2.0,3.1,-1.81,1.0,0,0xffd166);
-  box(kf,0.18,2.0,3.1,1.81,1.0,0,0xffd166);
-  box(kf,0.14,1.85,2.74,0,0.98,0,0xfff3d6);
-  box(kf,1.15,2.0,0.18,-1.22,1.0,1.46,0xffd166);
-  box(kf,1.15,2.0,0.18,1.22,1.0,1.46,0xffd166);
-  box(kf,1.3,1.2,0.18,0,1.4,1.46,0xffd166);
-  box(kf,0.95,1.25,0.08,-0.92,0.78,1.58,0,{{mat:glassMat,cast:false}});
-  box(kf,0.95,1.25,0.08,0.92,0.78,1.58,0,{{mat:glassMat,cast:false}});
-  box(kf,1.0,0.34,1.75,-0.98,0.33,-0.25,0x4cc9f0); // kasur kiri
-  box(kf,0.82,0.16,0.42,-0.98,0.56,-0.88,0xffffff); // bantal kiri
-  box(kf,1.0,0.34,1.75,0.98,0.33,-0.25,0xff8fab); // kasur kanan
-  box(kf,0.82,0.16,0.42,0.98,0.56,-0.88,0xffffff); // bantal kanan
-  var kfRoof=new THREE.Group(); kfRoof.position.y=2.0; kf.add(kfRoof);
-  gableRoof(kfRoof,4.3,3.6,1.15,0,0,0,0xc8553d);
-  liftRoofs.push({{g:kfRoof,baseY:2.0}});
-  heroParts.push({{g:kf,delay:0.35}});
-
-  // Rumah utama belakang + 2 kamar kos atas berongga (interior tampak saat atap diangkat)
-  var rm=new THREE.Group(); rm.position.set(2.75,0.27,-4.6); hero.add(rm);
-  box(rm,4.0,2.2,3.6,0,1.1,0,0xffe5d9);
-  box(rm,1.2,1.2,0.1,-1.0,1.15,1.84,0,{{mat:glassMat,cast:false}});
-  box(rm,1.2,1.2,0.1,1.0,1.15,1.84,0,{{mat:glassMat,cast:false}});
-  sign3D(rm,"RUMAH PRIVAT",2.8,0.52,0,2.0,1.9,0,"#c8553d");
-  var rmTop=new THREE.Group(); rmTop.position.y=2.25; rm.add(rmTop);
-  box(rmTop,4.0,0.16,3.6,0,0.08,0,0xf1f5f9);
-  box(rmTop,4.0,2.0,0.18,0,1.0,-1.71,0xfde68a);
-  box(rmTop,4.0,2.0,0.18,0,1.0,1.71,0xfde68a);
-  box(rmTop,0.18,2.0,3.6,-1.91,1.0,0,0xfde68a);
-  box(rmTop,0.18,2.0,3.6,1.91,1.0,0,0xfde68a);
-  box(rmTop,0.14,1.85,3.24,0,0.98,0,0xfffbeb);
-  box(rmTop,1.05,0.36,1.9,-1.0,0.34,-0.22,0x2a9d8f);
-  box(rmTop,0.84,0.16,0.44,-1.0,0.58,-0.92,0xffffff);
-  box(rmTop,1.05,0.36,1.9,1.0,0.34,-0.22,0x4361ee);
-  box(rmTop,0.84,0.16,0.44,1.0,0.58,-0.92,0xffffff);
-  box(rmTop,0.55,0.34,0.55,-1.25,0.33,1.08,0x9c6644);
-  box(rmTop,0.55,0.34,0.55,1.25,0.33,1.08,0x9c6644);
-  var rmRoof=new THREE.Group(); rmRoof.position.y=2.0; rmTop.add(rmRoof);
-  gableRoof(rmRoof,4.4,4.0,1.2,0,0,0,0x2a9d8f);
-  liftRoofs.push({{g:rmRoof,baseY:2.0}});
-  heroParts.push({{g:rm,delay:0.55}});
-
-  // Taman tengah + rumah tetangga di sisi L
-  box(world,2.6,0.12,4.4,2.4,0.28,0.3,0x6cab52);
-  tree(world,2.4,-0.2,1.1);
-  [[-2.5,-4.4,4.4,4.0,0xfff3b0,0xc8553d],[-11,-2,4.5,4.2,0xdbeafe,0x546e7a],[11,-1.5,4.5,4.2,0xfce7f3,0x8d6e63],[-10,4.2,4.4,3.8,0xd8f3dc,0x2a9d8f],[10.8,4.6,4.4,3.8,0xffe5d9,0xb3543f]].forEach(function(n){{
-    var ng=new THREE.Group(); ng.position.set(n[0],0,n[1]); world.add(ng);
-    box(ng,n[2],2.35,n[3],0,1.17,0,n[4]); gableRoof(ng,n[2]+0.5,n[3]+0.5,1.1,0,2.35,0,n[5]);
-  }});
-  [-7.5,7.5,13,-13].forEach(function(tx){{ tree(world,tx,6.4,1.0); }});
-  var c1=car(world,0xd64545,3.5,false); vehicles.push({{g:c1,lane:9.8,dir:1,speed:2.8,offset:0}});
-  var c2=car(world,0xffc53d,4.1,false); vehicles.push({{g:c2,lane:9.8,dir:1,speed:2.8,offset:-22}});
-  var c3=car(world,0x4361ee,3.4,false); vehicles.push({{g:c3,lane:11.6,dir:-1,speed:3.1,offset:11}});
-}}
-
-// Panah sorot oranye + cincin kuning berdenyut + jalur titik mengalir
-var arrowG=new THREE.Group(); scene.add(arrowG);
-var aMat=new THREE.MeshStandardMaterial({{color:0xff8c42,emissive:0xe4572e,emissiveIntensity:0.65}});
-cyl(arrowG,0.18,0.18,0.9,0,0.85,0,0,{{mat:aMat}});
-cone(arrowG,0.48,0.85,0,0.05,0,0,{{mat:aMat,rx:Math.PI}});
-var ringMat=new THREE.MeshStandardMaterial({{color:0xffd93b,emissive:0xffb703,emissiveIntensity:0.85,transparent:true,opacity:0.88}});
-var ringMesh=add(scene,new THREE.Mesh(new THREE.TorusGeometry(1,0.06,10,42),ringMat),0,0.38,0,{{rx:Math.PI/2,cast:false}});
-
-var pathCurve=new THREE.CatmullRomCurve3([new THREE.Vector3(-3.2,0.8,8.5),new THREE.Vector3(-0.6,0.8,6.2),new THREE.Vector3(1.2,0.8,2.2),new THREE.Vector3(2.4,0.8,-2.5)]);
-var pMat=new THREE.MeshStandardMaterial({{color:0x38bdf8,emissive:0x0ea5e9,emissiveIntensity:0.9,transparent:true,opacity:0.95}});
-for (var pi=0;pi<14;pi++){{ pathDots.push(sph(scene,0.14,0,-10,0,0,{{mat:pMat,cast:false}})); }}
-
-var daySky=new THREE.Color(0xaee2ff), duskSky=new THREE.Color(0xff9e64), nightSky=new THREE.Color(0x16264d);
-var sunDay=new THREE.Color(0xfff2d8), sunNight=new THREE.Color(0x8fb4e8);
-var _cc=new THREE.Color(), _target=new THREE.Vector3();
-
-function applyNight(n){{
-  if (n<0.5) _cc.copy(daySky).lerp(duskSky,n*2); else _cc.copy(duskSky).lerp(nightSky,(n-0.5)*2);
-  skyColor.copy(_cc); scene.fog.color.copy(_cc);
-  hemi.intensity=lerp(0.85,0.32,n); sun.intensity=lerp(2.35,0.4,n);
-  sun.color.copy(sunDay).lerp(sunNight,n);
-  glassMat.emissiveIntensity=lerp(0.06,1.8,n);
-  bulbMat.emissiveIntensity=lerp(0.3,2.8,n);
-  signMats.forEach(function(m){{ m.emissiveIntensity=lerp(0.08,0.85,n); }});
-  warmLight.intensity=24*n; streetLight.intensity=18*n;
-  starMat.opacity=0.95*n; moonBall.material.opacity=n; sunBall.material.opacity=1-n;
-  birdMat.opacity=0.72*(1-n);
-}}
+{world_js}
 
 function applyCamera(t){{
   var sc=DATA.scenes, idx=sceneIndexAt(t);
@@ -906,6 +1053,7 @@ function applyTime(t){{
     lr.g.position.y=lr.baseY + liftAmt*2.05;
     lr.g.rotation.x=-0.18*liftAmt;
   }});
+  if (typeof setBatteryWarning === "function") setBatteryWarning(liftAmt * 0.85);
   var fc=sc.focus;
   arrowG.visible=!!fc; ringMesh.visible=!!fc;
   if (fc){{

@@ -201,12 +201,13 @@ def test_new_pro_features():
         fb = fallback_script("Kenapa kloset tidak habis?", "Kenapa kloset?")
         assert "..." in fb["closing"] or "alasan" in fb["closing"].lower() or "rahasia" in fb["closing"].lower()
 
-        # 8. Test Carousel Slide Generation
+        # 8. Test Carousel Slide Generation (fast fallback inside smoke test; 3D HTML tested in test_3d_carousel_upgrade)
         from app.carousel import generate_carousel_slides
         slides = generate_carousel_slides(
             test_dir / "carousel",
             "Kenapa Kloset Disisain Air?",
-            {"hook": "Kenapa kloset ada airnya?", "facts": ["Mencegah bau got", "Menahan gas metana"], "twist": "Ditemukan abad 18", "closing": "Jangan dikuras!"}
+            {"hook": "Kenapa kloset ada airnya?", "facts": ["Mencegah bau got", "Menahan gas metana"], "twist": "Ditemukan abad 18", "closing": "Jangan dikuras!"},
+            use_3d=False,
         )
         assert len(slides) == 6
         assert all(s.exists() for s in slides)
@@ -904,6 +905,7 @@ def test_html_studio_and_clean_menus():
 
     # 2. World detection for HTML 3D Diorama
     assert _detect_diorama_world("Tanah bentuk L untuk rumah, kosan, dan warung kopi") == "architecture"
+    assert _detect_diorama_world("Tanah bentuk L di pinggir jalan untuk rumah, kosan, dan warung kopi") == "architecture"
     assert _detect_diorama_world("Rekor dunia bus TransJakarta Jakarta") == "city_traffic"
     assert _detect_diorama_world("Cara kerja baterai HP dan listrik") == "science_lab"
     assert _detect_diorama_world("Kenapa Indonesia punya ribuan pulau") == "nature_world"
@@ -984,6 +986,62 @@ def test_html_studio_and_clean_menus():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_3d_carousel_upgrade():
+    import shutil
+    from unittest.mock import patch
+    from app.carousel import _resolve_carousel_dir, build_carousel_3d_html, generate_carousel_slides
+    from app.html_studio import _detect_diorama_subtheme
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+
+    # 1. Subtheme battery detection
+    assert _detect_diorama_subtheme("Rahasia baterai HP awet bertahun-tahun: Stop ngecas sampai 100%") == "battery"
+    assert _detect_diorama_subtheme("Tanah bentuk L untuk rumah, kosan, dan warung kopi") == ""
+
+    tmp_dir = ROOT / "data" / "output" / "_test_3d_carousel"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        # 2. Non-nested directory resolution for both out_dir and out_dir/carousel
+        d1 = _resolve_carousel_dir(tmp_dir)
+        d2 = _resolve_carousel_dir(tmp_dir / "carousel")
+        assert d1 == d2 == (tmp_dir / "carousel")
+
+        # 3. Standalone 3D HTML validation (Three.js embedded + showSlide + battery cutaway)
+        sd = {
+            "hook": "Berhenti mengecas HP sampai 100%!",
+            "facts": ["Tegangan tinggi menekan sel baterai.", "Charger 20W mengalir lewat kumparan daya."],
+            "twist": "Cas 100% justru mempercepat degradasi.",
+            "closing": "Cabut di kisaran 80% agar awet.",
+        }
+        html_p = build_carousel_3d_html(d1 / "carousel_3d.html", "Rahasia baterai HP awet", sd)
+        assert html_p.exists() and html_p.stat().st_size >= 600000
+        src = html_p.read_text(encoding="utf-8")
+        assert "window.showSlide" in src and "__carouselReady" in src
+        assert '"subtheme": "battery"' in src
+        assert "80% OPTIMAL" in src
+
+        # 4. Pillow bright fallback returns 6 PNGs cleanly when use_3d=False
+        pngs = generate_carousel_slides(tmp_dir, "Rahasia baterai HP awet", sd, use_3d=False)
+        assert len(pngs) == 6 and all(p.exists() and p.stat().st_size > 10000 for p in pngs)
+        assert not (d1 / "carousel").exists()
+
+        # 5. Telegram /carousel command wired cleanly
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
+        tg.handle_message(12345, "/carousel")
+        assert any("/carousel" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        with patch.object(tg, "execute_carousel_3d") as mock_exec:
+            tg.handle_message(12345, "/carousel Rahasia baterai HP awet")
+            assert mock_exec.called
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1001,4 +1059,5 @@ if __name__ == "__main__":
     test_muse_autonomous_agent()
     test_blender_cinema_and_human_voice()
     test_html_studio_and_clean_menus()
+    test_3d_carousel_upgrade()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")
