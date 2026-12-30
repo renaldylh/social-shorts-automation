@@ -1413,6 +1413,10 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "barChart3D: function(" in html_3d
             and "drivePath: function(" in html_3d
             and "nalaChar: function(" in html_3d
+            and "gableRoof: function(" in html_3d
+            and "flowPath: function(" in html_3d
+            and "wrongX: function(" in html_3d
+            and "skyDome" in html_3d
         )
 
         # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack

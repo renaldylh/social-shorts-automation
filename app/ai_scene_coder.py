@@ -308,8 +308,15 @@ stage.insertBefore(renderer.domElement, stage.firstChild);
 
 var scene = new THREE.Scene();
 scene.background = new THREE.Color(0xaee2ff);
-scene.fog = new THREE.Fog(0xaee2ff, 48, 150);
+scene.fog = new THREE.Fog(0xaee2ff, 62, 145);
 var camera = new THREE.PerspectiveCamera(42, 9 / 16, 0.1, 400);
+var skyUniforms = { top: { value: new THREE.Color(0x5db9f5) }, mid: { value: new THREE.Color(0xaee2ff) }, bot: { value: new THREE.Color(0xeaf7ff) } };
+var skyDome = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 14), new THREE.ShaderMaterial({
+  side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUniforms,
+  vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+  fragmentShader: "uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.75, h)) : mix(bot, mid, smoothstep(-0.25, 0.12, h)); gl_FragColor = vec4(c, 1.0); }"
+}));
+scene.add(skyDome);
 
 var hemi = new THREE.HemisphereLight(0xdff4ff, 0x7ab356, 1.05); scene.add(hemi);
 var sun = new THREE.DirectionalLight(0xfff4d8, 2.35);
@@ -370,6 +377,63 @@ function _liftSkyColor(hex){
   return c;
 }
 
+function _makeCanvasTex(size, draw, rx, ry){
+  var cv = document.createElement("canvas"); cv.width = cv.height = size;
+  draw(cv.getContext("2d"), size);
+  var tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(rx || 1, ry || 1);
+  tex.colorSpace = THREE.SRGBColorSpace; return tex;
+}
+var _plasterTex = _makeCanvasTex(128, function(ctx, s){
+  ctx.fillStyle = "#f4f1ea"; ctx.fillRect(0, 0, s, s);
+  for (var i = 0; i < 1800; i++){
+    var g = 218 + Math.floor(_srnd() * 37);
+    ctx.fillStyle = "rgb(" + g + "," + (g - 4) + "," + (g - 12) + ")";
+    ctx.globalAlpha = 0.22 + _srnd() * 0.36;
+    ctx.fillRect(_srnd() * s, _srnd() * s, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+}, 2, 2);
+var _tileTex = _makeCanvasTex(128, function(ctx, s){
+  ctx.fillStyle = "#cfcfcf"; ctx.fillRect(0, 0, s, s);
+  var rows = 6, cols = 5, rh = s / rows, cw = s / cols;
+  for (var r = 0; r < rows; r++) for (var c = -1; c < cols + 1; c++){
+    var x = c * cw + (r % 2 ? cw / 2 : 0), y = r * rh;
+    var gr = ctx.createLinearGradient(x, y, x + cw, y);
+    gr.addColorStop(0, "#9a9a9a"); gr.addColorStop(0.35, "#ffffff"); gr.addColorStop(0.75, "#d9d9d9"); gr.addColorStop(1, "#8c8c8c");
+    ctx.fillStyle = gr; ctx.beginPath();
+    ctx.moveTo(x + 1, y + rh); ctx.quadraticCurveTo(x + cw / 2, y - rh * 0.32, x + cw - 1, y + rh); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = "rgba(0,0,0,.28)"; ctx.fillRect(x, y + rh - 3, cw, 3);
+  }
+}, 5, 3);
+var _woodTex = _makeCanvasTex(128, function(ctx, s){
+  ctx.fillStyle = "#e6d7c3"; ctx.fillRect(0, 0, s, s);
+  for (var i = 0; i < 28; i++){
+    var y = _srnd() * s; ctx.strokeStyle = "rgba(122,82,48," + (0.16 + _srnd() * 0.28) + ")";
+    ctx.lineWidth = 1 + _srnd() * 1.8; ctx.beginPath(); ctx.moveTo(0, y);
+    for (var x = 0; x <= s; x += 24) ctx.lineTo(x, y + Math.sin(x * 0.06 + i) * 2.5);
+    ctx.stroke();
+  }
+  for (var p = 0; p < 4; p++){ ctx.fillStyle = "rgba(90,58,32,.48)"; ctx.fillRect(p * s / 4, 0, 2, s); }
+}, 1, 1);
+var _pavingTex = _makeCanvasTex(128, function(ctx, s){
+  ctx.fillStyle = "#b9b4a6"; ctx.fillRect(0, 0, s, s);
+  var n = 4, cell = s / n;
+  for (var y = 0; y < n; y++) for (var x = 0; x < n; x++){
+    var g = 196 + Math.floor(_srnd() * 34);
+    ctx.fillStyle = "rgb(" + g + "," + (g - 4) + "," + (g - 16) + ")";
+    ctx.fillRect(x * cell + 2, y * cell + 2, cell - 4, cell - 4);
+  }
+}, 10, 2);
+var _blobTex = _makeCanvasTex(64, function(ctx, s){
+  var gr = ctx.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
+  gr.addColorStop(0, "rgba(20,30,18,.48)"); gr.addColorStop(0.65, "rgba(20,30,18,.24)"); gr.addColorStop(1, "rgba(20,30,18,0)");
+  ctx.fillStyle = gr; ctx.fillRect(0, 0, s, s);
+}, 1, 1);
+var _blobMat = new THREE.MeshBasicMaterial({ map: _blobTex, transparent: true, depthWrite: false });
+var _glassMatV4 = new THREE.MeshStandardMaterial({ color: 0x9fd4e8, roughness: 0.18, metalness: 0.12, emissive: 0xffb84d, emissiveIntensity: 0.08, transparent: true, opacity: 0.92 });
+var _bulbMatV4 = new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xffc978, emissiveIntensity: 0.65, roughness: 0.35 });
+
 var H = {
   THREE: THREE, scene: scene, camera: camera, renderer: renderer,
   sun: sun, hemi: hemi, fill: fill, world: world, _envBuilt: false,
@@ -379,8 +443,16 @@ var H = {
   setSky: function(hex, near, far){
     var col = _liftSkyColor(hex);
     scene.background = col.clone();
-    scene.fog = new THREE.Fog(col.clone(), near == null ? 48 : Math.max(24, near), far == null ? 150 : Math.max(95, far));
+    scene.fog = new THREE.Fog(col.clone(), near == null ? 62 : Math.max(28, near), far == null ? 150 : Math.max(105, far));
     stage.style.background = "#" + col.getHexString();
+    skyUniforms.mid.value.copy(col);
+    skyUniforms.top.value.copy(col).lerp(new THREE.Color(0x2f7fd0), _isSpaceTopic() ? 0.2 : 0.45);
+    skyUniforms.bot.value.copy(col).lerp(new THREE.Color(0xffffff), _isSpaceTopic() ? 0.08 : 0.55);
+  },
+  contactShadow: function(p, w, d, x, z, y){
+    var m = new THREE.Mesh(new THREE.PlaneGeometry(w || 2.2, d || 2.2), _blobMat);
+    m.rotation.x = -Math.PI / 2; m.position.set(x || 0, y == null ? 0.035 : y, z || 0);
+    m.renderOrder = 1; _parent(p).add(m); return m;
   },
   speckleTex: function(base, dots, rep){
     var cv = document.createElement("canvas"); cv.width = cv.height = 256;
@@ -415,12 +487,13 @@ var H = {
     o = o || {};
     var cfg = {
       color: _col(color),
-      roughness: o.roughness == null ? (o.rough == null ? 0.65 : o.rough) : o.roughness,
-      metalness: o.metalness == null ? 0.08 : o.metalness,
+      roughness: o.roughness == null ? (o.rough == null ? 0.78 : o.rough) : o.roughness,
+      metalness: o.metalness == null ? 0.04 : o.metalness,
       flatShading: !!o.flatShading,
       side: o.doubleSide ? THREE.DoubleSide : THREE.FrontSide
     };
     if (o.map) cfg.map = o.map;
+    else if (!o.plain && o.emissive == null && !o.transparent) cfg.map = _plasterTex;
     if (o.emissive != null) { cfg.emissive = _col(o.emissive); cfg.emissiveIntensity = o.emissiveIntensity == null ? 0.55 : o.emissiveIntensity; }
     if (o.transparent || (o.opacity != null && o.opacity < 0.99)) { cfg.transparent = true; cfg.opacity = o.opacity == null ? 0.75 : o.opacity; }
     return new THREE.MeshStandardMaterial(cfg);
@@ -524,16 +597,68 @@ var H = {
   },
   tree: function(p, x, y, z, s, leafCol){
     var g = H.group(p, x, y || 0, z); g.scale.setScalar(s || 1);
-    H.cyl(g, 0.12, 0.18, 1.4, 0, 0.7, 0, 0x7c4a2d, { seg: 8 });
-    H.sphere(g, 0.95, 0, 1.9, 0, leafCol || 0x22c55e, { seg: 9, segY: 7, flatShading: true });
-    H.sphere(g, 0.65, -0.55, 1.65, 0.2, leafCol || 0x16a34a, { seg: 8, segY: 6, flatShading: true });
+    H.contactShadow(g, 2.2, 2.2, 0.14, 0.14, 0.03);
+    H.cyl(g, 0.09, 0.15, 1.2, 0, 0.6, 0, 0x7a4a2b, { seg: 9 });
+    var crown = H.group(g, 0, 1.15, 0);
+    var c = leafCol || 0x4e9b47;
+    var cm = H.mat(c, { flatShading: true, roughness: 0.95 });
+    _place(crown, new THREE.Mesh(new THREE.IcosahedronGeometry(0.80, 1), cm), 0, 0.72, 0, {});
+    _place(crown, new THREE.Mesh(new THREE.IcosahedronGeometry(0.56, 1), cm), -0.52, 0.38, 0.18, {});
+    _place(crown, new THREE.Mesh(new THREE.IcosahedronGeometry(0.58, 1), cm), 0.50, 0.42, -0.15, {});
+    _place(crown, new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), cm), 0.08, 1.18, -0.10, {});
+    var ph = (x || 0) * 0.7 + (z || 0) * 0.5;
+    _autoUpdaters.push(function(t){ crown.rotation.z = Math.sin(t * 1.6 + ph) * 0.045; crown.rotation.x = Math.cos(t * 1.3 + ph) * 0.03; });
     return g;
+  },
+  birds: function(p, count){
+    var n = count || 5, list = [];
+    var bm = new THREE.MeshBasicMaterial({ color: 0x546e7a, transparent: true, opacity: 0.75 });
+    for (var i = 0; i < n; i++){
+      var bg = H.group(p || world, 0, 13 + (i % 3) * 1.3, -7);
+      var wl = _place(bg, new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.15), bm), -0.28, 0, 0, { cast: false, recv: false });
+      var wr = _place(bg, new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.15), bm), 0.28, 0, 0, { cast: false, recv: false });
+      list.push({ g: bg, wl: wl, wr: wr, ph: i * 1.18, r: 10 + i * 1.2, h: 12.8 + (i % 3) * 1.4 });
+    }
+    _autoUpdaters.push(function(t){
+      list.forEach(function(b){
+        var a = t * 0.13 + b.ph;
+        b.g.position.set(Math.cos(a) * b.r, b.h + Math.sin(t * 0.9 + b.ph) * 0.48, -6 + Math.sin(a) * b.r * 0.72);
+        b.g.rotation.y = -a;
+        var fl = Math.sin(t * 9 + b.ph) * 0.55; b.wl.rotation.z = fl; b.wr.rotation.z = -fl;
+      });
+    });
+    return list;
+  },
+  lampPost: function(p, x, y, z, ry){
+    var g = H.group(p, x || 0, y || 0, z || 0); g.rotation.y = ry || 0;
+    H.cyl(g, 0.06, 0.09, 4.3, 0, 2.15, 0, 0x455a64, { roughness: 0.6, plain: true });
+    H.box(g, 0.08, 0.08, 0.92, 0, 4.35, 0.42, 0x455a64, { plain: true });
+    H.box(g, 0.36, 0.14, 0.60, 0, 4.46, 0.96, 0x37474f, { plain: true });
+    H.sphere(g, 0.16, 0, 4.36, 1.0, 0xfff3cf, { mat: _bulbMatV4, cast: false, sy: 0.75 });
+    return g;
+  },
+  flowerBed: function(p, x, y, z, w, d, n){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    var fw = w || 3.2, fd = d || 0.85, cnt = n || 14;
+    H.box(g, fw, 0.16, fd, 0, 0.08, 0, 0x6b4a30, { roughness: 1 });
+    var cols = [0xff5d8f, 0xffd93b, 0xff8c42, 0xffffff, 0xc77dff, 0xff6b6b];
+    var stems = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 5), H.mat(0x3f8f4f, { plain: true }), cnt);
+    var heads = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshStandardMaterial({ roughness: 0.7, flatShading: true }), cnt);
+    var dummy = new THREE.Object3D(), col = new THREE.Color();
+    for (var i = 0; i < cnt; i++){
+      var fx = (_srnd() - 0.5) * (fw - 0.25), fz = (_srnd() - 0.5) * (fd - 0.22);
+      dummy.position.set(fx, 0.28, fz); dummy.updateMatrix(); stems.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(fx, 0.46, fz); dummy.updateMatrix(); heads.setMatrixAt(i, dummy.matrix);
+      heads.setColorAt(i, col.setHex(cols[i % cols.length]));
+    }
+    stems.castShadow = heads.castShadow = false; stems.receiveShadow = heads.receiveShadow = true;
+    g.add(stems); g.add(heads); return g;
   },
   cloud: function(p, x, y, z, s){
     var g = H.group(p, x, y, z); g.scale.setScalar(s || 1);
-    H.sphere(g, 1.3, 0, 0, 0, 0xffffff, { sy: 0.56, cast: false, recv: false, roughness: 0.95 });
-    H.sphere(g, 0.95, -1.1, -0.1, 0.1, 0xffffff, { sy: 0.52, cast: false, recv: false, roughness: 0.95 });
-    H.sphere(g, 1.0, 1.15, -0.08, -0.1, 0xffffff, { sy: 0.52, cast: false, recv: false, roughness: 0.95 });
+    H.sphere(g, 1.3, 0, 0, 0, 0xffffff, { sy: 0.55, cast: false, recv: false, roughness: 1, plain: true, flatShading: true, seg: 9, segY: 7 });
+    H.sphere(g, 0.95, -1.1, -0.1, 0.1, 0xffffff, { sy: 0.50, cast: false, recv: false, roughness: 1, plain: true, flatShading: true, seg: 8, segY: 6 });
+    H.sphere(g, 1.0, 1.15, -0.08, -0.1, 0xffffff, { sy: 0.52, cast: false, recv: false, roughness: 1, plain: true, flatShading: true, seg: 8, segY: 6 });
     return g;
   },
   env: function(theme, o){
@@ -542,17 +667,16 @@ var H = {
     H._envBuilt = true;
     var g = H.group(world, 0, 0, 0);
     var skyHex = th === "ocean" || th === "archipelago" ? 0x7dd3fc : (th === "room" ? 0xfff3d6 : (th === "mountain" ? 0x99d9ff : 0xaee2ff));
-    H.setSky(o.sky || skyHex, 52, 165);
-    var sunBall = new THREE.Mesh(new THREE.SphereGeometry(2.6, 18, 14), new THREE.MeshBasicMaterial({ color: 0xffdf7e, fog: false }));
-    sunBall.position.set(-24, 24, -40);
-    g.add(sunBall);
+    H.setSky(o.sky || skyHex, 62, 165);
+    var sunBall = new THREE.Mesh(new THREE.SphereGeometry(2.4, 18, 14), new THREE.MeshBasicMaterial({ color: 0xffdf7e, fog: false }));
+    sunBall.position.set(-28, 25, -42); g.add(sunBall);
     var clouds = [];
-    for (var ci = 0; ci < 6; ci++){
-      var cx = -30 + ci * 12 + (_srnd() - 0.5) * 4;
-      var cy = 14 + (ci % 3) * 2.8;
-      var cz = -28 + (ci % 2) * 14;
-      var cg = H.cloud(g, cx, cy, cz, 1.2 + (ci % 3) * 0.45);
-      clouds.push({ g: cg, x0: cx, spd: 0.55 + (ci % 3) * 0.25 });
+    for (var ci = 0; ci < 7; ci++){
+      var cx = -32 + ci * 11 + (_srnd() - 0.5) * 4;
+      var cy = 15 + (ci % 3) * 2.5;
+      var cz = -26 + (ci % 2) * 14;
+      var cg = H.cloud(g, cx, cy, cz, 1.4 + (ci % 3) * 0.55);
+      clouds.push({ g: cg, x0: cx, spd: 0.42 + (ci % 3) * 0.22 });
     }
     var water = null;
     if (th === "ocean" || th === "archipelago"){
@@ -561,7 +685,7 @@ var H = {
       water = H.plane(g, 140, 140, 0, 0, 0, 0x22b8cf, { mat: wMat });
       for (var ri = 0; ri < 14; ri++){
         var rx = -24 + (ri % 5) * 12, rz = -22 + Math.floor(ri / 5) * 16;
-        H.box(g, 2.8, 0.04, 0.22, rx, 0.03, rz, 0xe0f7ff, { cast: false, recv: false, transparent: true, opacity: 0.65 });
+        H.box(g, 2.8, 0.04, 0.22, rx, 0.03, rz, 0xe0f7ff, { cast: false, recv: false, transparent: true, opacity: 0.65, plain: true });
       }
       var waveObj = [];
       g.children.forEach(function(ch){ if (ch.isMesh && ch.geometry && ch.geometry.type === "BoxGeometry") waveObj.push({ m: ch, x0: ch.position.x }); });
@@ -571,6 +695,7 @@ var H = {
         wTex.offset.x = (t * 0.03) % 1; wTex.offset.y = (t * 0.015) % 1;
       };
       _autoUpdaters.push(updOcean);
+      H.birds(g, 5);
       return { group: g, clouds: clouds, water: water, update: updOcean };
     }
     if (th === "room"){
@@ -578,7 +703,7 @@ var H = {
       H.plane(g, 80, 80, 0, 0, 0, 0xe8d8ae, { mat: new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.78 }) });
       H.box(g, 42, 16, 0.6, 0, 8, -14, 0xfff8eb, { cast: false, roughness: 0.92 });
       H.box(g, 42, 0.6, 0.75, 0, 0.3, -13.7, 0xc8a27a, { cast: false });
-      H.box(g, 6.2, 5.2, 0.16, 0, 7.5, -13.65, 0x87ceeb, { cast: false, emissive: 0xbae6fd, emissiveIntensity: 0.35 });
+      H.box(g, 6.2, 5.2, 0.16, 0, 7.5, -13.65, 0x87ceeb, { cast: false, emissive: 0xbae6fd, emissiveIntensity: 0.35, plain: true });
       H.box(g, 6.6, 0.25, 0.35, 0, 4.9, -13.55, 0xffffff, { cast: false });
       H.box(g, 6.6, 0.25, 0.35, 0, 10.1, -13.55, 0xffffff, { cast: false });
       H.box(g, 0.22, 5.2, 0.3, 0, 7.5, -13.55, 0xffffff, { cast: false });
@@ -586,20 +711,32 @@ var H = {
       _autoUpdaters.push(updRoom);
       return { group: g, clouds: clouds, water: null, update: updRoom };
     }
+    H.box(g, 56, 1.5, 48, 0, -0.76, -1, 0x8a5a3b, { roughness: 1, cast: false });
     var gTex = H.speckleTex(th === "city" ? "#88c468" : "#79b657", ["#5da24a", "#93c96e", "#6cab52"], 16);
-    H.plane(g, 140, 140, 0, 0, 0, 0x79b657, { mat: new THREE.MeshStandardMaterial({ map: gTex, roughness: 0.95 }) });
+    H.plane(g, 56, 48, 0, 0.005, -1, 0x79b657, { mat: new THREE.MeshStandardMaterial({ map: gTex, roughness: 1 }) });
     if (th === "city"){
-      var aTex = H.speckleTex("#434b57", ["#374151", "#525c6b", "#64748b"], 10);
-      H.plane(g, 12, 140, 0, 0.03, 0, 0x3d4450, { mat: new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.92 }) });
-      H.box(g, 2.2, 0.16, 140, -7.1, 0.08, 0, 0xe2e8f0, { cast: false });
-      H.box(g, 2.2, 0.16, 140, 7.1, 0.08, 0, 0xe2e8f0, { cast: false });
-      for (var zi = -60; zi <= 60; zi += 6){
-        H.box(g, 0.32, 0.03, 2.8, 0, 0.05, zi, 0xffffff, { cast: false });
+      var aTex = H.speckleTex("#3d4450", ["#2f3540", "#4c5563", "#59636f"], 10);
+      H.plane(g, 56, 4.6, 0, 0.03, 11.2, 0x3d4450, { mat: new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.95 }) });
+      var pvMat = new THREE.MeshStandardMaterial({ map: _pavingTex, roughness: 0.95 });
+      H.box(g, 56, 0.14, 1.25, 0, 0.07, 8.4, 0xffffff, { mat: pvMat, cast: false });
+      H.box(g, 56, 0.16, 0.22, 0, 0.08, 9.0, 0xb9beb4, { cast: false });
+      for (var dx = -24; dx <= 24; dx += 3.4){ H.box(g, 1.5, 0.03, 0.2, dx, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
+      for (var cx2 = 0; cx2 < 5; cx2++){ H.box(g, 0.55, 0.03, 3.6, 6.2 + cx2 * 0.92, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
+      [-12.5, -4, 5.5, 14].forEach(function(lx){ H.lampPost(g, lx, 0, 8.7, 0); });
+      [-16, -8, 0, 8, 16].forEach(function(px){
+        H.cyl(g, 0.09, 0.12, 6.2, px, 3.1, 8.85, 0x6d4c41, { roughness: 0.95 });
+        H.box(g, 1.6, 0.12, 0.12, px, 5.7, 8.85, 0x6d4c41);
+      });
+      for (var wi = -16; wi < 16; wi += 8){
+        H.tube(g, [[wi, 5.7, 8.85], [wi + 4, 5.15, 8.85], [wi + 8, 5.7, 8.85]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
       }
+      H.flowerBed(g, -8.2, 0, 8.35, 3.2, 0.8, 14);
+      H.flowerBed(g, 9.2, 0, 8.35, 3.4, 0.8, 14);
     }
-    [[-34, -36, 14, 0x6aa84f], [0, -46, 18, 0x5d9c52], [32, -34, 15, 0x74b35e], [-40, -4, 13, 0x649e50], [42, -6, 13, 0x6aa84f]].forEach(function(h){
-      H.sphere(g, h[2], h[0], -h[2] * 0.68, h[1], h[3], { flatShading: true, seg: 10, segY: 8, sy: 0.62, cast: false });
+    [[-30, -30, 15, 0x6aa84f], [4, -38, 19, 0x5d9c52], [32, -28, 14, 0x74b35e], [-36, -6, 12, 0x649e50], [36, 2, 12, 0x6aa84f]].forEach(function(h){
+      H.sphere(g, h[2], h[0], -h[2] * 0.72, h[1], h[3], { flatShading: true, seg: 10, segY: 8, sy: 0.62, cast: false });
     });
+    H.birds(g, 5);
     var updLand = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
     _autoUpdaters.push(updLand);
     return { group: g, clouds: clouds, water: null, update: updLand };
@@ -800,21 +937,122 @@ var H = {
     }
     return g;
   },
+  gableRoof: function(p, w, d, h, x, y, z, color, ridgeZ){
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    var W = ridgeZ ? d : w, D = ridgeZ ? w : d, Hh = h || 1.25;
+    var a = [-W/2, 0, -D/2], b = [W/2, 0, -D/2], c = [W/2, 0, D/2], dd = [-W/2, 0, D/2], e = [-W/2, Hh, 0], f = [W/2, Hh, 0];
+    var tris = [a,b,f, a,f,e, dd,e,f, dd,f,c, a,e,dd, b,c,f, a,dd,c, a,c,b];
+    var pos = [], uvs = [];
+    tris.forEach(function(pt){ pos.push(pt[0], pt[1], pt[2]); uvs.push((pt[0]/W + 0.5) * 1.6, (pt[2]/D + 0.5) * 1.1 + pt[1] * 0.55); });
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    var rMat = new THREE.MeshStandardMaterial({ color: _col(color || 0xc8553d), map: _tileTex, roughness: 0.92, flatShading: true, side: THREE.DoubleSide });
+    var roof = new THREE.Mesh(geo, rMat); roof.castShadow = true; roof.receiveShadow = true; g.add(roof);
+    H.cyl(g, 0.1, 0.1, W + 0.14, 0, Hh + 0.02, 0, color || 0xc8553d, { rz: Math.PI / 2, mat: rMat });
+    H.box(g, W + 0.16, 0.12, 0.1, 0, 0.02, -D/2 - 0.02, 0xffffff, { cast: false });
+    H.box(g, W + 0.16, 0.12, 0.1, 0, 0.02, D/2 + 0.02, 0xffffff, { cast: false });
+    if (ridgeZ) g.rotation.y = Math.PI / 2;
+    return g;
+  },
+  windowUnit: function(p, x, y, z, ry, w, h){
+    var ww = w || 0.72, wh = h || 0.88;
+    var g = H.group(p, x || 0, y || 0, z || 0); g.rotation.y = ry || 0;
+    H.box(g, ww + 0.16, wh + 0.16, 0.09, 0, 0, 0, 0xffffff, { cast: false });
+    H.box(g, ww, wh, 0.1, 0, 0, 0.012, 0x9fd4e8, { mat: _glassMatV4, cast: false });
+    H.box(g, 0.05, wh, 0.05, 0, 0, 0.07, 0xffffff, { cast: false });
+    H.box(g, ww + 0.26, 0.09, 0.2, 0, -wh / 2 - 0.1, 0.04, 0xffffff, { cast: false });
+    return g;
+  },
+  doorUnit: function(p, x, y, z, ry, color, w, h){
+    var dw = w || 0.82, dh = h || 1.72;
+    var g = H.group(p, x || 0, y || 0, z || 0); g.rotation.y = ry || 0;
+    H.box(g, dw + 0.16, dh + 0.12, 0.1, 0, 0.03, 0, 0xffffff, { cast: false });
+    H.box(g, dw, dh, 0.11, 0, 0, 0.015, color || 0x8a5a33, { map: _woodTex, roughness: 0.8, cast: false });
+    H.box(g, dw * 0.62, dh * 0.34, 0.04, 0, dh * 0.2, 0.08, 0x9fd4e8, { mat: _glassMatV4, cast: false });
+    H.sphere(g, 0.055, dw * 0.34, -0.05, 0.11, 0xffd93b, { roughness: 0.35, cast: false, plain: true });
+    return g;
+  },
+  motorbike: function(p, x, y, z, ry, color){
+    var g = H.group(p, x || 0, y || 0, z || 0); g.rotation.y = ry || 0;
+    var col = color || 0xd64545;
+    [-0.44, 0.44].forEach(function(wx){
+      H.torus(g, 0.27, 0.075, wx, 0.27, 0, 0x263238, { seg: 14, plain: true });
+      H.cyl(g, 0.09, 0.09, 0.09, wx, 0.27, 0, 0xb0bec5, { rx: Math.PI / 2, plain: true });
+    });
+    H.box(g, 0.95, 0.24, 0.34, -0.02, 0.52, 0, col, { rz: 0.06, roughness: 0.45, plain: true });
+    H.box(g, 0.62, 0.13, 0.36, -0.28, 0.78, 0, 0x263238, { roughness: 0.8, plain: true });
+    H.box(g, 0.16, 0.62, 0.44, 0.48, 0.72, 0, col, { rz: -0.28, roughness: 0.45, plain: true });
+    H.box(g, 0.06, 0.06, 0.62, 0.55, 1.02, 0, 0x37474f, { plain: true });
+    H.sphere(g, 0.09, 0.62, 0.88, 0, 0xfff3cf, { mat: _bulbMatV4, cast: false });
+    return g;
+  },
+  wrongX: function(p, x, y, z, scale){
+    var g = H.group(p, x || 0, y || 2.0, z || 0); g.scale.setScalar(scale || 1);
+    var xMat = H.mat(0xe63946, { emissive: 0xc1121f, emissiveIntensity: 0.55, roughness: 0.45, plain: true });
+    H.box(g, 5.2, 0.48, 0.18, 0, 0, 0, 0xe63946, { mat: xMat, rz: 0.62 });
+    H.box(g, 5.2, 0.48, 0.18, 0, 0, 0, 0xe63946, { mat: xMat, rz: -0.62 });
+    H.sphere(g, 0.38, 0, 0, 0.05, 0xe63946, { mat: xMat });
+    _autoUpdaters.push(function(t){ g.rotation.z = Math.sin(t * 4) * 0.05; });
+    return g;
+  },
+  flowPath: function(p, pts, color, count){
+    var vecs = (pts || [[-4,0.8,8],[0,0.8,3],[3,0.8,-2]]).map(function(q){ return Array.isArray(q) ? new THREE.Vector3(q[0], q[1], q[2]) : q; });
+    var curve = new THREE.CatmullRomCurve3(vecs);
+    var dm = H.mat(color || 0x37d67a, { emissive: color || 0x37d67a, emissiveIntensity: 0.8, roughness: 0.35, plain: true });
+    var g = H.group(p || world, 0, 0, 0), dots = [], n = Math.max(5, count || 12);
+    for (var i = 0; i < n; i++){
+      dots.push(_place(g, new THREE.Mesh(new THREE.IcosahedronGeometry(0.16, 1), dm), 0, 0, 0, { cast: false, recv: false }));
+    }
+    _autoUpdaters.push(function(t){
+      for (var i = 0; i < dots.length; i++){
+        var u = ((t * 0.2) + i / dots.length) % 1;
+        dots[i].position.copy(curve.getPointAt(u));
+        dots[i].scale.setScalar(1 + 0.28 * Math.sin(t * 7 + i * 1.3));
+      }
+    });
+    return g;
+  },
+  dimLabel: function(p, p1, p2, text){
+    var a = Array.isArray(p1) ? new THREE.Vector3(p1[0], p1[1], p1[2]) : p1;
+    var b = Array.isArray(p2) ? new THREE.Vector3(p2[0], p2[1], p2[2]) : p2;
+    var g = H.group(p || world, 0, 0, 0);
+    var lm = H.mat(0xffd93b, { emissive: 0xffb703, emissiveIntensity: 0.7, plain: true });
+    H.tube(g, [[a.x, a.y, a.z], [b.x, b.y, b.z]], 0.055, 0xffd93b, { mat: lm, segs: 4, cast: false });
+    H.box(g, 0.08, 0.7, 0.08, a.x, a.y, a.z, 0xffd93b, { mat: lm, cast: false });
+    H.box(g, 0.08, 0.7, 0.08, b.x, b.y, b.z, 0xffd93b, { mat: lm, cast: false });
+    var cv = document.createElement("canvas"); cv.width = 384; cv.height = 160;
+    var ctx = cv.getContext("2d");
+    ctx.beginPath(); ctx.roundRect(10, 26, 364, 108, 54); ctx.fillStyle = "#ffffff"; ctx.fill();
+    ctx.lineWidth = 6; ctx.strokeStyle = "rgba(20,40,50,.28)"; ctx.stroke();
+    ctx.fillStyle = "#17303c"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.font = "900 72px Arial, sans-serif"; ctx.fillText(String(text || "10 m"), 192, 84);
+    var tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    var sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+    sp.scale.set(2.5, 2.5 * 160 / 384, 1);
+    sp.position.set((a.x + b.x) / 2, Math.max(a.y, b.y) + 0.85, (a.z + b.z) / 2);
+    g.add(sp); return g;
+  },
   building: function(p, x, y, z, o){
     o = o || {};
     var g = H.group(p, x || 0, y || 0, z || 0);
     g.rotation.y = o.ry || 0;
-    var w = o.w || 4.0, d = o.d || 3.4, h = o.h || 2.8;
+    var w = o.w || 4.4, d = o.d || 3.8, h = o.h || 2.55;
     var wall = o.wall || 0xfff3d6, roof = o.roof || 0xc8553d;
-    H.box(g, w, h, d, 0, h / 2, 0, wall, { roughness: 0.86 });
-    H.box(g, w + 0.24, 0.24, d + 0.24, 0, 0.12, 0, 0xffffff);
-    var roofGeo = new THREE.ConeGeometry(Math.max(w, d) * 0.78, o.roofH || 1.7, 4);
-    var rMesh = new THREE.Mesh(roofGeo, H.mat(roof, { roughness: 0.82, flatShading: true }));
-    rMesh.rotation.y = Math.PI / 4; rMesh.position.y = h + (o.roofH || 1.7) / 2;
-    rMesh.castShadow = true; rMesh.receiveShadow = true; g.add(rMesh);
-    H.box(g, 0.92, 1.7, 0.12, -w * 0.22, 0.85, d / 2 + 0.03, 0x0e9594);
-    H.box(g, 1.05, 0.95, 0.12, w * 0.22, 1.5, d / 2 + 0.03, 0x93c5fd, { emissive: 0x60a5fa, emissiveIntensity: 0.15, cast: false });
-    if (o.signText) H.sign(g, o.signText, Math.min(2.8, w * 0.8), 0.56, 0, h - 0.18, d / 2 + 0.14, o.signBg || "#0e9594", "#ffffff");
+    H.contactShadow(g, w + 1.4, d + 1.6, 0, 0.25, 0.03);
+    H.box(g, w, h, d, 0, h / 2, 0, wall, { roughness: 0.9 });
+    H.box(g, w + 0.24, 0.22, d + 0.24, 0, 0.11, 0, 0xffffff, { cast: false });
+    H.gableRoof(g, w + 0.65, d + 0.65, o.roofH || 1.25, 0, h, 0, roof, false);
+    H.doorUnit(g, -w * 0.24, 0.86, d / 2 + 0.03, 0, 0x8a5a33);
+    H.windowUnit(g, w * 0.24, 1.42, d / 2 + 0.03, 0, 0.78, 0.9);
+    H.windowUnit(g, w / 2 + 0.03, 1.42, 0, Math.PI / 2, 0.66, 0.85);
+    H.box(g, w * 0.72, 0.14, 1.0, 0, 0.07, d / 2 + 0.52, 0xd9d2c2, { cast: false });
+    H.box(g, w * 0.78, 0.1, 1.15, 0, 2.08, d / 2 + 0.55, roof, { rx: 0.1 });
+    H.cyl(g, 0.055, 0.055, 2.0, -w * 0.34, 1.0, d / 2 + 1.0, 0xffffff);
+    H.cyl(g, 0.055, 0.055, 2.0, w * 0.34, 1.0, d / 2 + 1.0, 0xffffff);
+    H.box(g, 0.68, 0.52, 0.28, w / 2 + 0.15, 1.65, -d * 0.2, 0xdfe7ea, { roughness: 0.5, cast: false });
+    if (o.signText) H.sign(g, o.signText, Math.min(2.8, w * 0.8), 0.58, 0, 2.48, d / 2 + 0.68, o.signBg || "#0e9594", "#ffffff");
     return g;
   },
   boat: function(p, x, y, z, color){
@@ -1276,7 +1514,10 @@ function updateOverlayUI(t){
 """
 
 _BESPOKE_3D_BOOT_JS = r"""
+var __frameNo = 0;
+if (IS_RECORD) renderer.shadowMap.autoUpdate = false;
 function applyTime(t){
+  if (IS_RECORD) renderer.shadowMap.needsUpdate = (__frameNo++ % 2 === 0);
   t = Math.max(0, Math.min(DURATION, t));
   var si = sceneIndexAt(t), sc = DATA.scenes[si];
   var p = clamp01((t - sc.start) / Math.max(0.4, sc.dur));
@@ -1324,6 +1565,22 @@ if (typeof window.buildWorld === "function"){ window.buildWorld(H, DATA); }
     H.env(autoTheme);
   }
 })();
+if (IS_RECORD){
+  var _lamCache = new Map();
+  scene.traverse(function(o){
+    if (o.isMesh && o.material && o.material.isMeshStandardMaterial){
+      if (!_lamCache.has(o.material)){
+        var m = o.material;
+        _lamCache.set(m, new THREE.MeshLambertMaterial({
+          color: m.color, map: m.map || null, emissive: m.emissive,
+          emissiveIntensity: m.emissiveIntensity, emissiveMap: m.emissiveMap || null,
+          transparent: m.transparent, opacity: m.opacity, side: m.side, flatShading: m.flatShading
+        }));
+      }
+      o.material = _lamCache.get(o.material);
+    }
+  });
+}
 resize(); applyTime(0);
 window.__animReady = true; window.__dioramaReady = true;
 var last = performance.now();
@@ -2048,7 +2305,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(H.world, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
         "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(H.world, color, isBus)` yang melaju dengan roda berputar, `H.building`, pohon di `|x| >= 18` agar TIDAK menghalangi kamera!\n"
         "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Jalan pertigaan otomatis menusuk tepat ke kaveling di `(0, 0, 1.5)` lengkap rumah tetangga kiri-kanan & batas lahan. Tampilkan mobil `H.car` melaju di jalan pertigaan, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop(H.world, 0, 0, 1.5, {name:'KEDAI KOPI'})`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
-        "   - Topik **properti (lahan sempit, bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB gunakan `H.env('city')`, `H.lotOutline`, `H.shop`, `H.building`, `H.person` (pemilik & pelanggan), `H.car`, dan `H.coinStack`!\n"
+        "   - Topik **properti (lahan sempit, bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB bangun diorama miniatur arsitektur ala v4: `H.env('city')` (sudah lengkap alas tanah tebal, trotoar paving, tiang listrik+kabel, lampu jalan, burung, bunga), `H.building` (sudah atap genteng `gableRoof`, jendela, teras, AC!), `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, **`H.dimLabel`** untuk ukuran lahan (`'10 m'`, `'16 m'`), **`H.wrongX`** saat menunjukkan kesalahan tata letak, dan **`H.flowPath`** untuk titik aliran pelanggan/akses!\n"
         "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
         "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
         "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
@@ -2061,6 +2318,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "- `H.nalaChar(p, x, y, z, {scale, nala, head, body, shoe, dress, glasses, expr, talking})` -> `{group, setExpr(expr, isTalk)}` (karakter 3D Pixar berkedip & bicara!)\n"
         "- Animasi & pergantian beat: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
         "- Properti & grafik: `H.prop(p, 'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`\n"
+        "- Diorama arsitektur v4: `H.gableRoof(p, w, d, h, x, y, z, color, ridgeZ)`, `H.windowUnit(p, x, y, z, ry, w, h)`, `H.doorUnit(p, x, y, z, ry, color, w, h)`, `H.motorbike(p, x, y, z, ry, color)`, `H.lampPost(p, x, y, z, ry)`, `H.flowerBed(p, x, y, z, w, d, n)`, `H.contactShadow(p, w, d, x, z, y)`, `H.wrongX(p, x, y, z, scale)`, `H.flowPath(p, pts, color, count)`, `H.dimLabel(p, p1, p2, text)`\n"
         "- `H.tJunction(p)` -> `{group, lotPos:{x:0,y:0,z:1.5}}` | `H.lotOutline(p, w, d, x, z, color)` | `H.shop(p, x, y, z, {w, d, h, wall, stripe, name, signBg})` | `H.coinStack(p, x, y, z, count)`\n"
         "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})` -> `{group, body, head, leftArm, rightArm, leftLeg, rightLeg, pose(t, 'walk'|'wave'|'talk'|'cheer'|'point'|'think')}`\n"
         "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})` (default Merah Putih Indonesia, auto-waving!)\n"
