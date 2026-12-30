@@ -258,21 +258,52 @@ def cmd_auto(args):
 
     configured_rate = env("EDGE_TTS_RATE").strip()
     rate_override = None
-    if style in (6, 7, 8, 9) and configured_rate in ("", "+0%", "0%"):
-        rate_override = env("EXPLAINER_TTS_RATE").strip() or "+15%"
+    if style in (6, 7, 8) and configured_rate in ("", "+0%", "0%"):
+        rate_override = env("EXPLAINER_TTS_RATE").strip() or "+12%"
 
-    print("[Langkah 3/5] Menyiapkan paket output & memproses suara Edge TTS...")
+    print("[Langkah 3/5] Menyiapkan paket output & memproses suara natural Indonesia (Gemini Native TTS / Edge id-ID)...")
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
-        generate_pil_cover=(style not in (6, 7, 8, 9)),
+        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9)),
     )
 
     final_video = out_dir / "video-final.mp4"
     narration_path = out_dir / "voiceover.mp3"
     script_text = draft["script_data"]["script"]
 
-    if style == 6:
+    if style in (1, 2, 9):
+        from .blender_cinema import assemble_blender_cinema_short
+        from .remotion_bridge import assemble_engineering_3d_short, resolve_preset
+        preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
+        forced_theme = "diorama" if style == 1 else ("anime" if style == 2 else "auto")
+        print(f"\n[Langkah 4/5 & 5/5] Merender 3D Blender Cinema (ZeroGPU H200, theme={forced_theme}, preset={preset})...")
+        try:
+            info = assemble_blender_cinema_short(
+                draft=draft,
+                out_dir=out_dir,
+                narration_path=narration_path,
+                word_timings=word_timings,
+                final_video_path=final_video,
+                style=style,
+                preset=preset,
+                theme=forced_theme,
+            )
+        except Exception as cinema_exc:
+            if style == 9:
+                print(f"[Blender Cinema] Fallback ke Three.js 3D lokal ({cinema_exc})")
+                info = assemble_engineering_3d_short(
+                    draft=draft,
+                    out_dir=out_dir,
+                    narration_path=narration_path,
+                    word_timings=word_timings,
+                    final_video_path=final_video,
+                    scale=1.0,
+                    preset=preset,
+                )
+            else:
+                raise
+    elif style == 6:
         from .remotion_bridge import assemble_explainer_short, resolve_preset
         preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
         label = "720p @ 24fps (FAST)" if preset == "fast" else f"1080p @ 30fps ({preset.upper()})"
@@ -300,19 +331,6 @@ def cmd_auto(args):
             word_timings=word_timings,
             final_video_path=final_video,
             mode=mode,
-            preset=preset,
-        )
-    elif style == 9:
-        from .remotion_bridge import assemble_engineering_3d_short, resolve_preset
-        preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
-        print(f"\n[Langkah 4/5 & 5/5] Merender 3D Engineering Cutaway Studio (Three.js + BT.709, preset={preset})...")
-        info = assemble_engineering_3d_short(
-            draft=draft,
-            out_dir=out_dir,
-            narration_path=narration_path,
-            word_timings=word_timings,
-            final_video_path=final_video,
-            scale=1.0,
             preset=preset,
         )
     elif style == 5:

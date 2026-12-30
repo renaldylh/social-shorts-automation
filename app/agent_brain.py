@@ -50,11 +50,11 @@ MAX_HISTORY_CHARS = 600
 MAX_AGENT_STEPS = 6
 
 STYLE_NAMES = {
-    9: "3D Cutaway & Diorama (Three.js $0)",
-    1: "3D Diorama AI (Kalau Boleh Tau)",
+    9: "3D Blender Studio (Kalau Boleh Tau & kilas60detik, Gratis)",
+    1: "3D Diorama Blender (Kalau Boleh Tau)",
     8: "Stickman Director (B1 $0)",
     7: "Whiteboard Live-Sketch (B9 $0)",
-    2: "Anime 2D AI (SFW)",
+    2: "Anime 2D AI (ZeroGPU H200 SFW)",
     6: "Momo Motion Graphics 2D (Remotion)",
 }
 
@@ -357,6 +357,7 @@ class StudioToolbox:
         used_demo = False
         try:
             self._emit(f"🎬 Merakit video ({STYLE_NAMES[chosen_style]}, {chosen_preset.upper()}): {topic[:55]}")
+            allow_fb = chosen_style not in (1, 2, 9)
             try:
                 out_dir = Path(
                     cmd_auto(
@@ -365,12 +366,14 @@ class StudioToolbox:
                             style=chosen_style,
                             demo=False,
                             preset=chosen_preset,
-                            allow_image_fallback=True,
+                            allow_image_fallback=allow_fb,
                             custom_instructions=merged_instr,
                         )
                     )
                 )
             except Exception as first_exc:
+                if chosen_style in (1, 2, 9):
+                    raise
                 print(f"[Muse Agent] AI cloud gagal ({first_exc}), fallback demo...")
                 used_demo = True
                 out_dir = Path(
@@ -380,7 +383,7 @@ class StudioToolbox:
                             style=chosen_style,
                             demo=True,
                             preset=chosen_preset,
-                            allow_image_fallback=True,
+                            allow_image_fallback=allow_fb,
                             custom_instructions=merged_instr,
                         )
                     )

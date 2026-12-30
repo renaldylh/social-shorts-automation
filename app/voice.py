@@ -24,9 +24,18 @@ from .config import env
 
 
 HUMAN_VOICE_PRESETS: dict[str, tuple[str, str]] = {
-    "emma": ("en-US-EmmaMultilingualNeural", "Emma — Ceria & Natural (Default)"),
-    "ava": ("en-US-AvaMultilingualNeural", "Ava — Hangat & Dongeng"),
-    "thalita": ("pt-BR-ThalitaMultilingualNeural", "Thalita — Lembut & Elegan"),
+    "ardi": ("id-ID-ArdiNeural", "Ardi — Cowok Indonesia Natural (Default)"),
+    "gadis": ("id-ID-GadisNeural", "Gadis — Cewek Indonesia Hangat"),
+    "emma": ("en-US-EmmaMultilingualNeural", "Emma — Multilingual Ceria"),
+    "ava": ("en-US-AvaMultilingualNeural", "Ava — Multilingual Hangat"),
+    "thalita": ("pt-BR-ThalitaMultilingualNeural", "Thalita — Multilingual Lembut"),
+}
+
+GEMINI_TTS_VOICE_PRESETS: dict[str, tuple[str, str]] = {
+    "puck": ("Puck", "Puck — Cowok Indonesia Santai & Seru (Default)"),
+    "fenrir": ("Fenrir", "Fenrir — Cowok Tegas & Berwibawa"),
+    "aoede": ("Aoede", "Aoede — Cewek Hangat & Storytelling"),
+    "kore": ("Kore", "Kore — Cewek Jernih & Ceria"),
 }
 
 DEFAULT_ELEVENLABS_VOICE_ID = "EXAVITQu4vr4xnSDxMaL"  # Sarah (premade multilingual, tersedia di akun Free)
@@ -44,13 +53,17 @@ def get_voice_status() -> dict:
     """Ringkasan status mesin suara aktif tanpa pernah mengembalikan nilai API key."""
     el_key = bool(env("ELEVENLABS_API_KEY").strip())
     gemini_key = bool(env("GEMINI_API_KEY").strip())
+    gemini_flag = env("GEMINI_TTS_ENABLED").strip().lower()
+    gemini_enabled = gemini_key and gemini_flag not in ("0", "false", "off", "no", "tidak")
     return {
         "provider": (env("VOICE_PROVIDER") or "auto").strip().lower(),
         "elevenlabs_ready": el_key,
         "elevenlabs_model": env("ELEVENLABS_MODEL").strip() or DEFAULT_ELEVENLABS_MODEL,
         "elevenlabs_voice_id": env("ELEVENLABS_VOICE_ID").strip() or DEFAULT_ELEVENLABS_VOICE_ID,
         "gemini_tts_ready": gemini_key,
-        "edge_voice": env("EDGE_TTS_VOICE").strip() or "en-US-EmmaMultilingualNeural",
+        "gemini_tts_enabled": gemini_enabled,
+        "gemini_tts_voice": env("GEMINI_TTS_VOICE").strip() or "Puck",
+        "edge_voice": env("EDGE_TTS_VOICE").strip() or "id-ID-ArdiNeural",
     }
 
 
@@ -277,150 +290,176 @@ def _elevenlabs(text: str, out_path: Path) -> str:
 
 
 def _gemini_tts(text: str, out_path: Path) -> str:
-    """TTS ekspresif gratis via Gemini Native Audio REST API dengan fallback multi-model."""
+    """TTS ekspresif manusiawi 100% Bahasa Indonesia via Gemini Native Audio REST API."""
     api_key = env("GEMINI_API_KEY").strip()
     if not api_key:
         raise ValueError("gemini_tts_not_configured")
 
-    voice_name = env("GEMINI_TTS_VOICE").strip() or "Aoede"
+    voice_name = env("GEMINI_TTS_VOICE").strip() or "Puck"
     raw_models = [
         env("GEMINI_TTS_MODEL").strip(),
-        "gemini-3.8-flash-tts",
         "gemini-3.8-flash-lite-tts",
         "gemini-2.5-flash-preview-tts",
+        "gemini-3.8-flash-tts",
     ]
     models: list[str] = []
     for m in raw_models:
         if m and m not in models:
             models.append(m)
 
-    prompt = (
-        "Bacakan naskah berikut dengan suara pendongeng animasi keluarga Indonesia "
-        "yang hangat, ceria, ramah, dan ekspresif seperti bercerita langsung kepada anak "
-        "dan orang dewasa:\n\n"
-        f"{text}"
-    )
-
-    data = None
-    used_model = models[0]
-    last_err = ""
-    for model in models:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        try:
-            resp = requests.post(
-                url,
-                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-                json={
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "responseModalities": ["AUDIO"],
-                        "speechConfig": {
-                            "voiceConfig": {
-                                "prebuiltVoiceConfig": {"voiceName": voice_name}
-                            }
-                        },
-                    },
-                },
-                timeout=120,
-            )
-            if resp.status_code in (401, 403):
-                raise ValueError(f"quota: Gemini TTS HTTP {resp.status_code}")
-            if resp.status_code in (404, 429, 503):
-                last_err = f"{model} HTTP {resp.status_code}"
-                continue
-            resp.raise_for_status()
-            data = resp.json()
-            used_model = model
-            break
-        except ValueError:
-            raise
-        except Exception as exc:
-            last_err = f"{model}: {exc}"
-            continue
-
-    if data is None:
-        raise ValueError(f"quota: Gemini TTS semua model gagal ({last_err})")
-
-    audio_bytes = b""
-    mime = ""
-    for cand in data.get("candidates") or []:
-        for part in (cand.get("content") or {}).get("parts") or []:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                raw_data = inline["data"]
-                audio_bytes = base64.b64decode(raw_data) if isinstance(raw_data, str) else raw_data
-                mime = inline.get("mimeType") or inline.get("mime_type") or ""
-                break
-        if audio_bytes:
-            break
-
-    if not audio_bytes:
-        raise ValueError("gemini_tts_empty_audio")
-
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg diperlukan untuk konversi audio Gemini TTS.")
 
+    chunks = split_text(text, max_chars=650)
+    used_model = models[0]
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
     with tempfile.TemporaryDirectory() as tmp:
-        raw_wav = Path(tmp) / "gemini_raw.wav"
-        if "pcm" in mime.lower() or "l16" in mime.lower() or not mime:
-            with wave.open(str(raw_wav), "wb") as wf:
-                wf.setnchannels(1)
-                wf.setsampwidth(2)
-                wf.setframerate(24000)
-                wf.writeframes(audio_bytes)
-        else:
-            raw_wav.write_bytes(audio_bytes)
+        mp3_parts: list[Path] = []
+        for ci, chunk in enumerate(chunks):
+            clean_text = re.sub(r"\s+", " ", chunk or "").strip()
+            prompt = (
+                "Say enthusiastically in warm, natural, conversational Indonesian YouTube Shorts "
+                "host style (brisk engaging pace, natural human intonation, no extra words): "
+                f"{clean_text}"
+            )
+            data = None
+            last_err = ""
+            for model in models:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+                try:
+                    resp = requests.post(
+                        url,
+                        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                        json={
+                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "generationConfig": {
+                                "responseModalities": ["AUDIO"],
+                                "speechConfig": {
+                                    "voiceConfig": {
+                                        "prebuiltVoiceConfig": {"voiceName": voice_name}
+                                    }
+                                },
+                            },
+                        },
+                        timeout=90,
+                    )
+                    if resp.status_code in (401, 403):
+                        raise ValueError(f"quota: Gemini TTS HTTP {resp.status_code}")
+                    if resp.status_code in (404, 429, 503):
+                        last_err = f"{model} HTTP {resp.status_code}"
+                        continue
+                    resp.raise_for_status()
+                    data = resp.json()
+                    used_model = model
+                    break
+                except ValueError:
+                    raise
+                except Exception as exc:
+                    last_err = f"{model}: {exc}"
+                    continue
 
-        subprocess.run(
-            [ffmpeg, "-y", "-i", str(raw_wav), "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(out_path)],
-            check=True,
-            capture_output=True,
-        )
+            if data is None:
+                raise ValueError(f"quota: Gemini TTS semua model gagal ({last_err})")
 
-    return f"saved via Gemini Native TTS ({used_model}, {voice_name}): {out_path.name}"
+            audio_bytes = b""
+            mime = ""
+            for cand in data.get("candidates") or []:
+                for part in (cand.get("content") or {}).get("parts") or []:
+                    inline = part.get("inlineData") or part.get("inline_data")
+                    if inline and inline.get("data"):
+                        raw_data = inline["data"]
+                        audio_bytes = base64.b64decode(raw_data) if isinstance(raw_data, str) else raw_data
+                        mime = inline.get("mimeType") or inline.get("mime_type") or ""
+                        break
+                if audio_bytes:
+                    break
+            if not audio_bytes:
+                raise ValueError("gemini_tts_empty_audio")
+
+            raw_wav = Path(tmp) / f"gemini_raw_{ci}.wav"
+            # Deteksi header RIFF WAV asli agar tidak double-wrap!
+            if audio_bytes[:4] == b"RIFF":
+                raw_wav.write_bytes(audio_bytes)
+            elif "pcm" in mime.lower() or "l16" in mime.lower() or not mime:
+                with wave.open(str(raw_wav), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(24000)
+                    wf.writeframes(audio_bytes)
+            else:
+                raw_wav.write_bytes(audio_bytes)
+
+            part_mp3 = Path(tmp) / f"gemini_part_{ci}.mp3"
+            af_chain = (
+                "silenceremove=start_periods=1:start_threshold=-42dB:"
+                "stop_periods=-1:stop_duration=0.42:stop_threshold=-42dB,"
+                "highpass=f=80,"
+                "acompressor=threshold=-18dB:ratio=2.5:attack=15:release=120,"
+                "loudnorm=I=-15:TP=-1.5:LRA=9"
+            )
+            subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-i", str(raw_wav), "-af", af_chain,
+                 "-ar", "44100", "-ac", "2", "-c:a", "libmp3lame", "-b:a", "192k", str(part_mp3)],
+                check=True,
+                capture_output=True,
+            )
+            mp3_parts.append(part_mp3)
+
+        _concat_mp3(mp3_parts, out_path)
+
+    return f"saved via Gemini Native TTS ({used_model}, {voice_name}, {len(chunks)} bagian): {out_path.name}"
 
 
 def _edge_tts(text: str, out_path: Path, timings_path: Path | None = None,
               rate_override: str | None = None,
               beat_speakers: list[str] | None = None) -> tuple[str, list[dict]]:
-    """TTS gratis V2 MultilingualNeural manusiawi (Emma & Brian) + WordBoundary."""
+    """TTS gratis Bahasa Indonesia asli (id-ID-ArdiNeural / id-ID-GadisNeural) mengalir natural + WordBoundary."""
     try:
         import edge_tts
     except ImportError as exc:
         raise ValueError("edge_tts_not_installed: jalankan pip install edge-tts") from exc
 
-    voice_narrator = env("EDGE_TTS_VOICE") or "en-US-EmmaMultilingualNeural"
-    voice_momo = env("EDGE_TTS_MOMO_VOICE") or "en-US-BrianMultilingualNeural"
-    dialogue_flag = (env("VOICE_DIALOGUE") or "true").strip().lower()
-    dialogue_enabled = dialogue_flag not in ("0", "false", "off", "no", "tidak")
+    voice_narrator = env("EDGE_TTS_VOICE").strip() or "id-ID-ArdiNeural"
+    voice_momo = env("EDGE_TTS_MOMO_VOICE").strip() or "id-ID-GadisNeural"
+    dialogue_flag = (env("VOICE_DIALOGUE") or "false").strip().lower()
+    dialogue_enabled = dialogue_flag in ("1", "true", "on", "yes", "ya")
 
-    rate = rate_override or env("EDGE_TTS_RATE") or "+15%"
-    base_rate_pct = _parse_rate_pct(rate, default=15)
-    sentences = _split_sentences_for_tts(text, max_chars=900)
-    speakers = _resolve_sentence_speakers(sentences, beat_speakers, dialogue_enabled)
+    rate = rate_override or env("EDGE_TTS_RATE").strip() or "+6%"
+    base_rate_pct = _parse_rate_pct(rate, default=6)
+    if dialogue_enabled:
+        sentences = _split_sentences_for_tts(text, max_chars=900)
+        speakers = _resolve_sentence_speakers(sentences, beat_speakers, True)
+    else:
+        # Mode solo: kirim paragraf mengalir utuh agar intonasi natural tidak patah-patah!
+        sentences = split_text(text, max_chars=1200)
+        speakers = ["narrator"] * len(sentences)
     target_timings = timings_path or (out_path.parent / "word_timings.json")
     ffmpeg = shutil.which("ffmpeg")
 
     async def _synth_one(i: int, sent: str, speaker: str, tmp: str, sem: asyncio.Semaphore,
                          total_sents: int) -> tuple[int, Path, list[dict], float, str]:
-        """Sintesis 1 kalimat (paralel, dibatasi semaphore). Timing relatif terhadap awal kalimat."""
-        s_rate, s_pitch, pause_sec = _classify_sentence_prosody(sent, i, total_sents, base_rate_pct)
-        sent_voice = voice_momo if speaker == "momo" else voice_narrator
+        """Sintesis 1 chunk/kalimat (paralel, dibatasi semaphore). Timing relatif terhadap awal chunk."""
+        if dialogue_enabled:
+            s_rate, s_pitch, pause_sec = _classify_sentence_prosody(sent, i, total_sents, base_rate_pct)
+            sent_voice = voice_momo if speaker == "momo" else voice_narrator
+        else:
+            s_rate = f"{max(-5, min(14, base_rate_pct)):+d}%"
+            s_pitch = "+0Hz"
+            pause_sec = 0.08
+            sent_voice = voice_narrator
         is_v2 = "multilingualneural" in sent_voice.lower()
         if is_v2:
-            # Paksa +0Hz agar model V2 MultilingualNeural membentuk intonasi alami tanpa distorsi PSOLA
-            adj_rate = _parse_rate_pct(s_rate, base_rate_pct) + (2 if speaker == "momo" else 0)
-            adj_rate = max(10, min(22, adj_rate))
+            # Paksa +0Hz agar model MultilingualNeural membentuk intonasi alami tanpa distorsi PSOLA
+            adj_rate = max(0, min(16, _parse_rate_pct(s_rate, base_rate_pct) + (2 if speaker == "momo" else 0)))
             s_rate = f"{adj_rate:+d}%"
             s_pitch = "+0Hz"
-        elif speaker == "momo":
-            momo_rate = max(-10, min(15, _parse_rate_pct(s_rate, base_rate_pct) + 3))
-            pitch_val = _parse_rate_pct(s_pitch, 0) + 4
+        elif dialogue_enabled and speaker == "momo":
+            momo_rate = max(-5, min(12, _parse_rate_pct(s_rate, base_rate_pct) + 2))
             s_rate = f"{momo_rate:+d}%"
-            s_pitch = f"{pitch_val:+d}Hz"
+            s_pitch = "+0Hz"
 
         raw_part = Path(tmp) / f"part_raw_{i}.mp3"
         proxy = os.environ.get("https_proxy") or os.environ.get("http_proxy")
@@ -603,7 +642,9 @@ def make_voiceover_with_timings(
             if reason != "elevenlabs_not_configured":
                 print(f"[Voice] ElevenLabs tidak dapat digunakan ({reason}), beralih ke Edge TTS...")
 
-    if provider == "gemini" or (provider == "auto" and (env("GEMINI_TTS_ENABLED") or "").lower() == "true"):
+    gemini_flag = env("GEMINI_TTS_ENABLED").strip().lower()
+    use_gemini_auto = bool(env("GEMINI_API_KEY").strip()) and gemini_flag not in ("0", "false", "off", "no", "tidak")
+    if provider == "gemini" or (provider == "auto" and use_gemini_auto):
         try:
             status = _gemini_tts(text, out_path)
             from .subtitles import extract_word_timestamps
@@ -612,7 +653,7 @@ def make_voiceover_with_timings(
             target_timings.write_text(json.dumps(words, ensure_ascii=False, indent=2), encoding="utf-8")
             return status, words
         except Exception as exc:
-            print(f"[Voice] Gemini TTS tidak tersedia ({exc}), beralih ke Edge TTS...")
+            print(f"[Voice] Gemini TTS tidak tersedia ({exc}), beralih ke Edge TTS Indonesia...")
 
     if provider in ("edge", "auto", "gemini"):
         try:

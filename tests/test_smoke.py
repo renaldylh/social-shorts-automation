@@ -769,6 +769,124 @@ def test_muse_autonomous_agent():
             ab.CALENDAR_FILE.write_bytes(old_cal)
 
 
+def test_blender_cinema_and_human_voice():
+    import os
+    import shutil
+    from pathlib import Path
+    from unittest.mock import MagicMock, patch
+    from PIL import Image
+    from app.blender_cinema import (
+        detect_blender_theme,
+        render_viral_cover,
+        render_viral_header_overlay,
+    )
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    import app.voice as voice_mod
+
+    # 1. Deteksi tema otomatis Kalau Boleh Tau (diorama) vs kilas60detik (street)
+    assert detect_blender_theme("Tanah segitiga di tikungan buat rumah & 7 kamar kos", style=9) == "diorama"
+    assert detect_blender_theme("Trik baju kusut rapi tanpa setrika", style=9) == "diorama"
+    assert detect_blender_theme("Cara bikin ulang game nyelip jalanan Jakarta", style=9) == "street"
+    assert detect_blender_theme("Apapun", style=1) == "diorama"
+    assert detect_blender_theme("Apapun", style=2) == "anime"
+
+    # 2. Header Viral & Cover asli di atas gambar 3D (tema diorama & street)
+    tmp_dir = ROOT / "data" / "output" / "_test_blender_cinema"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    env_keys = ["VOICE_PROVIDER", "GEMINI_API_KEY", "GEMINI_TTS_ENABLED", "GEMINI_TTS_VOICE", "ELEVENLABS_API_KEY", "EDGE_TTS_VOICE", "VOICE_DIALOGUE"]
+    old_env = {k: os.environ.get(k) for k in env_keys}
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        scene_img = tmp_dir / "scene_01.jpg"
+        Image.new("RGB", (768, 1344), (120, 180, 230)).save(scene_img, quality=90)
+        for th, l1, l2, l3 in [
+            ("diorama", "Tanah segitiga,", "dibangun apa?", ""),
+            ("street", "BIKIN ULANG", "GAME NYELIP", "PAKAI AI"),
+        ]:
+            hdr = tmp_dir / f"hdr_{th}.png"
+            cov = tmp_dir / f"cov_{th}.jpg"
+            render_viral_header_overlay(hdr, l1, l2, l3, theme=th, width=720, height=1280)
+            render_viral_cover(scene_img, hdr, cov, width=720, height=1280)
+            assert hdr.exists() and hdr.stat().st_size > 5000
+            assert cov.exists() and cov.stat().st_size > 8000
+
+        # 3. Preset suara Indonesia asli & Gemini Native TTS aktif
+        assert "ardi" in voice_mod.HUMAN_VOICE_PRESETS
+        assert voice_mod.HUMAN_VOICE_PRESETS["ardi"][0] == "id-ID-ArdiNeural"
+        assert "gadis" in voice_mod.HUMAN_VOICE_PRESETS
+        assert voice_mod.HUMAN_VOICE_PRESETS["gadis"][0] == "id-ID-GadisNeural"
+        assert "puck" in voice_mod.GEMINI_TTS_VOICE_PRESETS
+
+        # Mode auto memanggil _gemini_tts otomatis saat GEMINI_API_KEY terisi & ELEVENLABS kosong
+        os.environ["VOICE_PROVIDER"] = "auto"
+        os.environ["ELEVENLABS_API_KEY"] = ""
+        os.environ["GEMINI_API_KEY"] = "AIza_dummy_voice_test"
+        os.environ["GEMINI_TTS_ENABLED"] = "true"
+        fake_mp3 = tmp_dir / "gm_test.mp3"
+        with patch.object(voice_mod, "_gemini_tts", return_value="saved via Gemini Native TTS mock") as mock_gm, \
+             patch.object(voice_mod, "_probe_audio_duration", return_value=5.0):
+            status, words = voice_mod.make_voiceover_with_timings("Halo dunia edukasi Indonesia!", fake_mp3)
+            assert mock_gm.called
+            assert "Gemini Native TTS" in status
+            assert len(words) == 4
+
+        # 4. _gemini_tts menangani header RIFF WAV asli & raw PCM 24kHz tanpa double-wrap
+        import base64
+        for is_riff, sample_bytes in [
+            (True, b"RIFF\x24\x00\x00\x00WAVEfmt " + b"\x00" * 40),
+            (False, b"\x00\x00" * 4800),
+        ]:
+            mock_r = MagicMock()
+            mock_r.status_code = 200
+            mock_r.json.return_value = {
+                "candidates": [{
+                    "content": {
+                        "parts": [{
+                            "inlineData": {
+                                "mimeType": "audio/wav" if is_riff else "audio/L16;codec=pcm;rate=24000",
+                                "data": base64.b64encode(sample_bytes).decode("ascii"),
+                            }
+                        }]
+                    }
+                }]
+            }
+            captured_wav = {}
+
+            def _fake_ff(cmd, check=True, capture_output=True):
+                in_idx = cmd.index("-i") + 1
+                captured_wav["bytes"] = Path(cmd[in_idx]).read_bytes()
+                Path(cmd[-1]).write_bytes(b"ID3" + b"\x00" * 600)
+
+            with patch.object(voice_mod.requests, "post", return_value=mock_r), \
+                 patch.object(voice_mod.subprocess, "run", side_effect=_fake_ff):
+                st = voice_mod._gemini_tts("Tes suara Indonesia.", tmp_dir / f"out_{int(is_riff)}.mp3")
+                assert "Gemini Native TTS" in st
+                assert captured_wav["bytes"][:4] == b"RIFF"
+                if is_riff:
+                    assert captured_wav["bytes"] == sample_bytes
+
+        # 5. Callback Telegram gmvoice_puck & voice_ardi
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        tg.api_call = lambda method, data=None, files=None, timeout=None: {"message_id": 1}
+        tg.handle_callback(12345, "gmvoice_puck")
+        assert tg.state["gemini_voice"] == "puck"
+        assert os.environ.get("GEMINI_TTS_VOICE") == "Puck"
+        tg.handle_callback(12345, "voice_ardi")
+        assert tg.state["voice"] == "ardi"
+        assert os.environ.get("EDGE_TTS_VOICE") == "id-ID-ArdiNeural"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -784,4 +902,5 @@ if __name__ == "__main__":
     test_director_engines_upgrade()
     test_free_gemini_pro_and_elevenlabs_stack()
     test_muse_autonomous_agent()
+    test_blender_cinema_and_human_voice()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

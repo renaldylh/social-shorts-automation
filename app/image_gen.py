@@ -1,16 +1,21 @@
-"""Generator Visual AI & Motion Slide Siap Produksi (100% SFW & Character-Locked).
+"""Generator Visual AI 3D Blender Cycles & Anime SFW (100% Gratis via ZeroGPU H200).
+
 Urutan prioritas provider:
-  1. Gemini Image API (`GEMINI_API_KEY` — gemini-2.5-flash-image, konsisten & cepat).
-  2. APIMart (`APIMART_API_KEY` — gpt-image-2 / nano-banana-2 murah ~$0.0085/gambar).
-  3. fal.ai (`FAL_KEY` — FLUX.1 schnell berkecepatan tinggi).
-  4. Hugging Face Inference API (`HF_TOKEN` — FLUX.1-schnell / animagine-xl-3.1).
-  5. Pollinations AI (`POLLINATIONS_API_KEY` atau endpoint publik).
-  6. Fallback Built-in Procedural Canvas (Pillow) jika `allow_fallback=True`.
+  1. Hugging Face ZeroGPU H200 Spaces (`HF_TOKEN` — Z-Image-Turbo & FLUX.1-schnell/dev, 0 watermark!).
+  2. APIMart (`APIMART_API_KEY` — opsional).
+  3. fal.ai (`FAL_KEY` — opsional).
+  4. Gemini Image API (`GEMINI_API_KEY` — cepat skip bila limit 429).
+  5. Pollinations FLUX (fallback darurat dengan auto-crop watermark tepi bawah).
+  6. Fallback Built-in Canvas hanya jika `allow_fallback=True` eksplisit.
 """
 
 import base64
+from concurrent.futures import ThreadPoolExecutor, as_completed
+import io
+import json
 import math
 import os
+import random
 import urllib.parse
 from pathlib import Path
 
@@ -20,26 +25,65 @@ from PIL import Image, ImageDraw, ImageFont
 from .config import env
 from .video import find_font
 
-# Character & Diorama Consistency Locks (mengikuti praktik terbaik `stickman-video-director`, 100% SFW)
+# Style Lock Prefixes (100% SFW, kualitas Blender Cycles / Unreal Engine 5, tanpa syntax `--no`!)
 SFW_DIORAMA_LOCK_PREFIX = (
-    "3D isometric miniature architectural diorama render, Blender Cycles daylight studio lighting, "
-    "tilt-shift miniature aesthetic, lush tropical Indonesian neighborhood greenery, warm glowing interiors, "
-    "clean crisp PBR textures, 9:16 vertical composition, family-friendly SFW, safe for YouTube monetization, "
+    "Photorealistic 3D Blender Cycles isometric miniature architectural diorama render, "
+    "bright sunlit daylight sky, tilt-shift miniature depth of field, lush green tropical trees "
+    "and warm glowing furnished interiors, ultra detailed PBR materials, soft raytraced shadows, "
+    "vertical 9:16 composition, family-friendly SFW, "
+)
+SFW_STREET_3D_LOCK_PREFIX = (
+    "Photorealistic 3D Blender Cycles Unreal Engine 5 cinematic render, dusk urban Indonesian street "
+    "with wet reflective asphalt, glossy vehicles, glowing warm lights, dramatic rim lighting "
+    "and subtle golden wireframe holographic detail, vertical 9:16 composition, family-friendly SFW, "
+)
+SFW_BLENDER_CUTAWAY_LOCK_PREFIX = (
+    "Photorealistic 3D Blender Cycles studio cutaway cross-section render, ultra detailed PBR materials, "
+    "soft global illumination, glowing warm internal mechanism details, shallow depth of field, "
+    "vertical 9:16 composition, family-friendly SFW, "
 )
 SFW_ANIME_LOCK_PREFIX = (
     "Clean modern 2D Japanese anime cel-shaded art, Studio Ghibli and Makoto Shinkai inspired warm lighting, "
     "consistent friendly Indonesian young narrator wearing a bright blue jacket over a white shirt, "
-    "9:16 vertical composition, crisp linework, family-friendly SFW, safe for YouTube monetization, "
+    "vertical 9:16 composition, crisp linework, family-friendly SFW, "
 )
-SFW_NEGATIVE_SUFFIX = " --no text, watermark, logo, nsfw, explicit, nudity, suggestive, gore, blurry, deformed"
+SFW_CLEAN_SUFFIX = ", crisp sharp focus, no text, no letters, no watermark, no logo"
 
 
-def _build_locked_prompt(prompt: str, style: int = 2) -> str:
-    if int(style) == 1:
-        return f"{SFW_DIORAMA_LOCK_PREFIX}{prompt}{SFW_NEGATIVE_SUFFIX}"
-    if int(style) == 2:
-        return f"{SFW_ANIME_LOCK_PREFIX}{prompt}{SFW_NEGATIVE_SUFFIX}"
-    return f"family-friendly SFW vertical 9:16 editorial visual, crisp lighting, {prompt}{SFW_NEGATIVE_SUFFIX}"
+def _build_locked_prompt(prompt: str, style: int = 1) -> str:
+    clean = (prompt or "").strip().rstrip(".")
+    s = int(style)
+    if s == 1:
+        return f"{SFW_DIORAMA_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
+    if s == 10:
+        return f"{SFW_STREET_3D_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
+    if s == 9:
+        return f"{SFW_BLENDER_CUTAWAY_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
+    if s == 2:
+        return f"{SFW_ANIME_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
+    return f"Photorealistic 3D Blender Cycles studio render, soft daylight, vertical 9:16, family-friendly SFW, {clean}{SFW_CLEAN_SUFFIX}"
+
+
+def _save_validated_image(raw_bytes: bytes, out_path: Path, crop_bottom_ratio: float = 0.0) -> bool:
+    """Validasi bytes gambar >= 400x600 dan simpan RGB bersih ke out_path."""
+    if not raw_bytes or len(raw_bytes) < 5000:
+        return False
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        w, h = img.size
+        if w < 400 or h < 600:
+            return False
+        if crop_bottom_ratio > 0.0:
+            cut_h = int(h * (1.0 - crop_bottom_ratio))
+            if cut_h >= 600:
+                img = img.crop((0, 0, w, cut_h))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fmt = "PNG" if out_path.suffix.lower() == ".png" else "JPEG"
+        save_kw = {"quality": 95} if fmt == "JPEG" else {}
+        img.save(out_path, format=fmt, **save_kw)
+        return True
+    except Exception:
+        return False
 
 
 def _generate_gemini_image(prompt: str, out_path: Path, gemini_key: str) -> bool:
@@ -135,43 +179,95 @@ def _generate_fal_image(prompt: str, out_path: Path, fal_key: str) -> bool:
     return False
 
 
-def _generate_hf_image(prompt: str, out_path: Path, hf_token: str) -> bool:
-    """Generate gambar via Hugging Face Router dengan token pengguna."""
-    models = [
-        "black-forest-labs/FLUX.1-schnell",
-        "cagliostrolab/animagine-xl-3.1",
-        "stabilityai/stable-diffusion-xl-base-1.0",
-    ]
-    headers = {"Authorization": f"Bearer {hf_token}"}
-
-    for model in models:
-        url = f"https://router.huggingface.co/hf-inference/models/{model}"
+def _extract_gradio_image_url(sse_text: str) -> str | None:
+    """Ambil URL gambar dari respons SSE `/gradio_api/call/.../{event_id}`."""
+    for line in (sse_text or "").splitlines():
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if not raw or raw == "null":
+            continue
         try:
-            resp = requests.post(
-                url,
-                headers=headers,
-                json={"inputs": prompt},
-                timeout=45,
-            )
-            if resp.status_code == 200 and len(resp.content) > 5000:
-                out_path.write_bytes(resp.content)
-                return True
+            arr = json.loads(raw)
         except Exception:
+            continue
+        if not isinstance(arr, list) or not arr:
+            continue
+        first = arr[0]
+        if isinstance(first, list) and first and isinstance(first[0], dict):
+            nested = first[0].get("image") or first[0]
+            if isinstance(nested, dict) and nested.get("url"):
+                return str(nested["url"])
+        if isinstance(first, dict) and first.get("url"):
+            return str(first["url"])
+    return None
+
+
+def _generate_hf_zerogpu_image(
+    prompt: str,
+    out_path: Path,
+    hf_token: str = "",
+    space_offset: int = 0,
+) -> bool:
+    """Generate gambar 3D Blender Cycles / FLUX / Z-Image gratis via 5 HF ZeroGPU H200 Spaces."""
+    seed = random.randint(1, 999999)
+    spaces = [
+        ("zimage_tongyi", "https://tongyi-mai-z-image-turbo.hf.space", "/gradio_api/call/generate",
+         {"data": [prompt, "720x1280 ( 9:16 )", seed, 8, 3.0, True, []]}),
+        ("flux_bfl", "https://black-forest-labs-flux-1-schnell.hf.space", "/gradio_api/call/infer",
+         {"data": [prompt, seed, True, 768, 1344, 4]}),
+        ("zimage_mr", "https://mrfakename-z-image-turbo.hf.space", "/gradio_api/call/generate_image",
+         {"data": [prompt, 1280, 720, 9, seed, True]}),
+        ("flux_eval", "https://evalstate-flux1-schnell.hf.space", "/gradio_api/call/infer",
+         {"data": [prompt, seed, True, 768, 1344, 4]}),
+        ("flux_dev", "https://black-forest-labs-flux-1-dev.hf.space", "/gradio_api/call/infer",
+         {"data": [prompt, seed, True, 768, 1344, 3.5, 20]}),
+    ]
+    n = len(spaces)
+    ordered = [spaces[(space_offset + i) % n] for i in range(n)]
+    headers = {"Content-Type": "application/json"}
+    if hf_token:
+        headers["Authorization"] = f"Bearer {hf_token}"
+    get_headers = {"Authorization": f"Bearer {hf_token}"} if hf_token else {}
+
+    for label, base_url, endpoint, payload in ordered:
+        try:
+            r_call = requests.post(f"{base_url}{endpoint}", headers=headers, json=payload, timeout=25)
+            if r_call.status_code != 200:
+                print(f"[ZeroGPU] {label} HTTP {r_call.status_code}, coba Space cadangan...")
+                continue
+            event_id = r_call.json().get("event_id")
+            if not event_id:
+                continue
+            r_sse = requests.get(f"{base_url}{endpoint}/{event_id}", headers=get_headers, timeout=75)
+            if r_sse.status_code != 200:
+                continue
+            img_url = _extract_gradio_image_url(r_sse.text)
+            if not img_url:
+                continue
+            r_img = requests.get(img_url, headers=get_headers, timeout=35)
+            if r_img.status_code == 200 and _save_validated_image(r_img.content, out_path):
+                print(f"[ZeroGPU OK] {label} -> {out_path.name}")
+                return True
+        except Exception as exc:
+            print(f"[ZeroGPU] {label} gagal ({exc}), coba Space cadangan...")
             continue
     return False
 
 
-def _generate_pollinations_image(prompt: str, out_path: Path, style: int = 2) -> bool:
-    """Coba unduh dari Pollinations jika kuota gratis IP masih tersedia."""
+def _generate_pollinations_image(prompt: str, out_path: Path, style: int = 1) -> bool:
+    """Fallback darurat Pollinations FLUX (auto-crop 7% bawah agar tanpa watermark)."""
     encoded = urllib.parse.quote(prompt[:900])
     api_key = env("POLLINATIONS_API_KEY")
     key_param = f"&key={api_key}" if api_key else ""
-    url = f"https://image.pollinations.ai/prompt/{encoded}?width=720&height=1280&nologo=true&safe=true{key_param}"
+    url = (
+        f"https://image.pollinations.ai/prompt/{encoded}"
+        f"?width=768&height=1344&model=flux&nologo=true&safe=true{key_param}"
+    )
 
     try:
-        resp = requests.get(url, timeout=30)
-        if resp.status_code == 200 and len(resp.content) > 5000:
-            out_path.write_bytes(resp.content)
+        resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=35)
+        if resp.status_code == 200 and _save_validated_image(resp.content, out_path, crop_bottom_ratio=0.07):
             return True
     except Exception:
         pass
@@ -260,53 +356,51 @@ def _create_fallback_canvas_slide(scene_info: dict, out_path: Path, scene_num: i
     img.save(out_path, quality=95)
 
 
-def generate_scene_image(scene_info: dict, out_path: Path, scene_num: int, style: int = 2,
+def generate_scene_image(scene_info: dict, out_path: Path, scene_num: int, style: int = 1,
                          allow_fallback: bool = False) -> Path:
-    """Generate gambar visual SFW terkunci-karakter melalui rantai multi-provider."""
+    """Generate gambar visual 3D Blender Cycles / Anime SFW (ZeroGPU H200 prioritas #1)."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     raw_prompt = scene_info.get("visual_prompt", f"scene {scene_num}")
     prompt = _build_locked_prompt(raw_prompt, style=style)
 
-    # 1. Gemini Image API (kualitas & konsistensi tinggi)
-    gemini_key = env("GEMINI_API_KEY")
-    if gemini_key:
-        style_tag = "Diorama 3D SFW" if int(style) == 1 else "Anime SFW Lock"
-        print(f"-> [Gemini Image] Men-generate Scene {scene_num} ({style_tag})...")
-        if _generate_gemini_image(prompt, out_path, gemini_key):
-            return out_path
+    # 1. Hugging Face ZeroGPU H200 Spaces (100% GRATIS, kualitas Blender Cycles, 0 watermark!)
+    hf_token = env("HF_TOKEN").strip()
+    print(f"-> [ZeroGPU 3D] Men-generate Scene {scene_num}...")
+    if _generate_hf_zerogpu_image(prompt, out_path, hf_token=hf_token, space_offset=max(0, scene_num - 1)):
+        return out_path
 
-    # 2. APIMart (gpt-image-2 / nano-banana-2 murah)
+    # 2. APIMart (opsional berbayar murah)
     apimart_key = env("APIMART_API_KEY")
     if apimart_key:
-        print(f"-> [APIMart] Men-generate Scene {scene_num} (SFW Anime Lock)...")
+        print(f"-> [APIMart] Men-generate Scene {scene_num}...")
         if _generate_apimart_image(prompt, out_path, apimart_key):
             return out_path
 
-    # 3. fal.ai FLUX.1-schnell
+    # 3. fal.ai FLUX.1-schnell (opsional)
     fal_key = env("FAL_KEY")
     if fal_key:
         print(f"-> [fal.ai FLUX] Men-generate Scene {scene_num}...")
         if _generate_fal_image(prompt, out_path, fal_key):
             return out_path
 
-    # 4. Hugging Face Inference API
-    hf_token = env("HF_TOKEN")
-    if hf_token:
-        print(f"-> [HF Cloud] Men-generate Scene {scene_num}...")
-        if _generate_hf_image(prompt, out_path, hf_token):
+    # 4. Gemini Image API (cepat skip bila free tier 429)
+    gemini_key = env("GEMINI_API_KEY")
+    if gemini_key:
+        style_tag = "Diorama 3D SFW" if int(style) == 1 else "Blender 3D SFW"
+        print(f"-> [Gemini Image] Men-generate Scene {scene_num} ({style_tag})...")
+        if _generate_gemini_image(prompt, out_path, gemini_key):
             return out_path
 
-    # 5. Pollinations fallback
-    print(f"-> [Pollinations] Mengunduh visual ilustrasi Scene {scene_num}...")
+    # 5. Pollinations FLUX fallback darurat (auto-crop watermark bawah)
+    print(f"-> [Pollinations FLUX] Mengunduh visual ilustrasi Scene {scene_num}...")
     if _generate_pollinations_image(prompt, out_path, style=style):
         return out_path
 
     if not allow_fallback:
         raise RuntimeError(
-            f"Gagal mengunduh/men-generate visual AI untuk Scene {scene_num}. "
-            "Gunakan `--style 7` (Whiteboard B9 $0), `--style 8` (Stickman B1 $0), "
-            "atau isi GEMINI_API_KEY / APIMART_API_KEY / FAL_KEY / HF_TOKEN."
+            f"Gagal men-generate visual 3D AI untuk Scene {scene_num} (seluruh Space ZeroGPU & fallback gagal). "
+            "Coba ulangi beberapa detik lagi atau gunakan `--style 7` (Whiteboard B9) / `--style 8` (Stickman B1)."
         )
 
     # 6. Fallback Built-in Infografis Motion Slide (hanya jika diminta eksplisit)
@@ -315,19 +409,39 @@ def generate_scene_image(scene_info: dict, out_path: Path, scene_num: int, style
     return out_path
 
 
-def generate_all_scenes_images(scenes: list[dict], out_dir: Path, style: int = 2,
-                               allow_fallback: bool = False) -> list[Path]:
-    """Generate visual untuk semua scene."""
+def generate_all_scenes_images(scenes: list[dict], out_dir: Path, style: int = 1,
+                               allow_fallback: bool = False, parallel: bool = True,
+                               max_workers: int = 3) -> list[Path]:
+    """Generate visual 3D untuk semua scene (paralel agar 6 adegan selesai cepat ~15-20 detik)."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    images = []
+    ext = ".jpg"
+    targets = [(i, s, out_dir / f"scene_{i:02d}{ext}") for i, s in enumerate(scenes, 1)]
 
-    for i, s in enumerate(scenes, 1):
-        img_path = out_dir / f"scene_{i:02d}.jpg"
-        generate_scene_image(s, img_path, scene_num=i, style=style, allow_fallback=allow_fallback)
-        images.append(img_path)
+    if not parallel or len(targets) <= 1:
+        images = []
+        for i, s, img_path in targets:
+            generate_scene_image(s, img_path, scene_num=i, style=style, allow_fallback=allow_fallback)
+            images.append(img_path)
+        return images
 
-    return images
+    results: dict[int, Path] = {}
+    first_exc: Exception | None = None
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, len(targets)))) as pool:
+        futs = {
+            pool.submit(generate_scene_image, s, img_path, i, style, allow_fallback): i
+            for i, s, img_path in targets
+        }
+        for fut in as_completed(futs):
+            idx = futs[fut]
+            try:
+                results[idx] = fut.result()
+            except Exception as exc:
+                if first_exc is None:
+                    first_exc = exc
+    if first_exc is not None:
+        raise first_exc
+    return [results[i] for i in sorted(results)]
 
 
 def generate_cover_image(title: str, hook: str, out_path: Path) -> Path:

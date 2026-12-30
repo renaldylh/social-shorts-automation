@@ -43,7 +43,12 @@ from .ai import check_ai_health, find_active_local_llm
 from .main import cmd_auto, cmd_batch
 from .radar import get_curated_knowledge_bank, get_random_viral_idea, fetch_google_trends_id, fetch_wikipedia_did_you_know
 from .analytics import format_daily_dispatch_report, generate_sequel_topic
-from .voice import ELEVENLABS_VOICE_PRESETS, HUMAN_VOICE_PRESETS, get_voice_status
+from .voice import (
+    ELEVENLABS_VOICE_PRESETS,
+    GEMINI_TTS_VOICE_PRESETS,
+    HUMAN_VOICE_PRESETS,
+    get_voice_status,
+)
 
 API_BASE = "https://api.telegram.org/bot"
 OUTPUT_DIR = ROOT / "data" / "output"
@@ -94,11 +99,11 @@ BOT_COMMANDS = [
 ]
 
 STYLE_PRESETS = {
-    9: ("⚙️ 3D Cutaway & Diorama", "Three.js 3D Diorama Rumah / Jalanan / Mesin ($0 API + ekspor Blender)"),
-    1: ("🏘️ 3D Diorama AI", "AI 3D Isometric Diorama — gaya Kalau Boleh Tau (butuh API Gambar)"),
+    9: ("🎬 3D Blender Studio", "Render 3D Blender Cycles (gaya Kalau Boleh Tau & kilas60detik, 100% gratis)"),
+    1: ("🏘️ 3D Diorama Blender", "3D Isometric Miniature Diorama (gaya Kalau Boleh Tau)"),
     8: ("🕺 Stickman (B1)", "Minimal Stickman Director — gaya Casually Explained ($0 API)"),
     7: ("✏️ Whiteboard (B9)", "Whiteboard Live-Sketch — goresan pena real-time ($0 API)"),
-    2: ("🎌 Anime AI (SFW)", "Anime 2D AI — character-locked SFW aman monetisasi"),
+    2: ("🎌 Anime AI (SFW)", "Anime 2D AI — 6 adegan ZeroGPU H200 SFW aman monetisasi"),
     6: ("🎨 Momo 2D", "Motion Graphics 2D Anime Keluarga (Remotion)"),
 }
 
@@ -205,6 +210,20 @@ class TelegramShortsAgent:
         ekey = self.state.get("el_voice")
         if ekey in ELEVENLABS_VOICE_PRESETS:
             os.environ["ELEVENLABS_VOICE_ID"] = ELEVENLABS_VOICE_PRESETS[ekey][0]
+        gkey = self.state.get("gemini_voice")
+        if gkey in GEMINI_TTS_VOICE_PRESETS:
+            os.environ["GEMINI_TTS_VOICE"] = GEMINI_TTS_VOICE_PRESETS[gkey][0]
+
+    @property
+    def gemini_voice_key(self) -> str:
+        saved = (self.state.get("gemini_voice") or "").strip().lower()
+        if saved in GEMINI_TTS_VOICE_PRESETS:
+            return saved
+        current = env("GEMINI_TTS_VOICE").strip().lower()
+        for key, (vname, _) in GEMINI_TTS_VOICE_PRESETS.items():
+            if vname.lower() == current:
+                return key
+        return "puck"
 
     @property
     def voice_engine(self) -> str:
@@ -244,14 +263,14 @@ class TelegramShortsAgent:
         for key, (vid, _) in HUMAN_VOICE_PRESETS.items():
             if vid.lower() == current:
                 return key
-        return "emma"
+        return "ardi"
 
     @property
     def dialogue_enabled(self) -> bool:
         if "dialogue" in self.state:
             return bool(self.state["dialogue"])
-        flag = (env("VOICE_DIALOGUE") or "true").strip().lower()
-        return flag not in ("0", "false", "off", "no", "tidak")
+        flag = (env("VOICE_DIALOGUE") or "false").strip().lower()
+        return flag in ("1", "true", "on", "yes", "ya")
 
     @property
     def agent_mode(self) -> bool:
@@ -741,11 +760,11 @@ class TelegramShortsAgent:
             vs = get_voice_status()
             ai_tag = ai_info["model"] if ai_info.get("ready") else "Belum diisi"
             v_tag = (
-                "ElevenLabs Free → Edge"
+                "ElevenLabs Free → Gemini TTS"
                 if vs["provider"] == "auto" and vs["elevenlabs_ready"]
-                else "Gemini TTS → Edge"
-                if vs["provider"] == "gemini" and vs["gemini_tts_ready"]
-                else "Edge TTS Unlimited"
+                else f"Gemini 3.8 TTS ({vs.get('gemini_tts_voice', 'Puck')})"
+                if vs["provider"] in ("auto", "gemini") and vs.get("gemini_tts_enabled")
+                else f"Edge ID ({vs.get('edge_voice', 'id-ID-ArdiNeural')})"
             )
             stack_line = f"🤖 AI: <b>{E(ai_tag)}</b> • 🎙️ Suara: <b>{E(v_tag)}</b>\n"
         except Exception:
@@ -839,18 +858,31 @@ class TelegramShortsAgent:
     def show_voice_menu(self, chat_id) -> None:
         vkey = self.voice_key
         active_id, active_label = HUMAN_VOICE_PRESETS[vkey]
+        gkey = self.gemini_voice_key
+        g_name, g_label = GEMINI_TTS_VOICE_PRESETS[gkey]
         duet_on = self.dialogue_enabled
-        duet_label = "Duet (Cewek + Cowok Brian)" if duet_on else "Solo Cewek (100% Narator Cewek)"
+        duet_label = "Duet (2 Karakter)" if duet_on else "Solo Mengalir (Paling Natural)"
         vs = get_voice_status()
         veng = self.voice_engine
         el_status = "✅ AKTIF" if vs["elevenlabs_ready"] else "⚪ Belum diisi ELEVENLABS_API_KEY"
-        gm_status = "✅ SIAP" if vs["gemini_tts_ready"] else "⚪ Belum diisi GEMINI_API_KEY"
+        gm_status = f"✅ AKTIF ({g_name})" if vs.get("gemini_tts_enabled") else ("🟡 Siap (nonaktif)" if vs["gemini_tts_ready"] else "⚪ Belum diisi GEMINI_API_KEY")
 
         rows = [
-            [{"text": f"{'✅ ' if veng == 'auto' else ''}✨ Auto: ElevenLabs Gratis → Edge TTS", "callback_data": "veng_auto"}],
-            [{"text": f"{'✅ ' if veng == 'edge' else ''}🆓 Edge TTS Saja (Hemat Kuota ElevenLabs)", "callback_data": "veng_edge"}],
-            [{"text": f"{'✅ ' if veng == 'gemini' else ''}🌟 Gemini TTS Gratis → Edge TTS", "callback_data": "veng_gemini"}],
+            [{"text": f"{'✅ ' if veng == 'auto' else ''}✨ Auto: Gemini 3.8 / ElevenLabs → Edge ID", "callback_data": "veng_auto"}],
+            [{"text": f"{'✅ ' if veng == 'gemini' else ''}🌟 Gemini Native TTS Indonesia (Paling Manusiawi)", "callback_data": "veng_gemini"}],
+            [{"text": f"{'✅ ' if veng == 'edge' else ''}🆓 Edge TTS Indonesia (Ardi/Gadis, Unlimited)", "callback_data": "veng_edge"}],
         ]
+        if vs["gemini_tts_ready"]:
+            g_row_1, g_row_2 = [], []
+            for idx, (k, (vn, _lbl)) in enumerate(GEMINI_TTS_VOICE_PRESETS.items()):
+                mark = "✅ " if k == gkey else ""
+                btn = {"text": f"{mark}Gemini: {vn}", "callback_data": f"gmvoice_{k}"}
+                if idx < 2:
+                    g_row_1.append(btn)
+                else:
+                    g_row_2.append(btn)
+            rows.append(g_row_1)
+            rows.append(g_row_2)
         if vs["elevenlabs_ready"]:
             ekey = self.el_voice_key
             el_row_1, el_row_2 = [], []
@@ -864,23 +896,23 @@ class TelegramShortsAgent:
             rows.append(el_row_1)
             rows.append(el_row_2)
 
-        for key, (_vid, label) in HUMAN_VOICE_PRESETS.items():
+        for key in ("ardi", "gadis"):
+            _vid, label = HUMAN_VOICE_PRESETS[key]
             mark = "✅ " if key == vkey else ""
             rows.append([{"text": f"{mark}🎙️ {label}", "callback_data": f"voice_{key}"}])
-        toggle_txt = "🎭 Mode: Duet (Klik -> Solo Cewek)" if duet_on else "🎙️ Mode: Solo Cewek (Klik -> Duet)"
+        toggle_txt = "🎭 Mode: Duet (Klik -> Solo Mengalir)" if duet_on else "🎙️ Mode: Solo Mengalir (Klik -> Duet)"
         rows.append([{"text": toggle_txt, "callback_data": "voice_toggle_dialogue"}])
         rows.append(self._back_row())
         self.send_message(
             chat_id,
-            "🎙️ <b>PENGATURAN MESIN &amp; SUARA GRATIS</b>\n\n"
-            f"• ElevenLabs Free (<code>{E(vs['elevenlabs_model'])}</code>, 2x hemat): <b>{el_status}</b>\n"
-            f"• Gemini Native TTS Gratis: <b>{gm_status}</b>\n"
-            "• Edge TTS Unlimited Gratis: <b>✅ SELALU SIAP (Fallback otomatis)</b>\n\n"
+            "🎙️ <b>PENGATURAN SUARA MANUSIAWI INDONESIA</b>\n\n"
+            f"• Gemini 3.8 Native TTS (Gratis): <b>{gm_status}</b>\n"
+            f"• ElevenLabs Free (<code>{E(vs['elevenlabs_model'])}</code>): <b>{el_status}</b>\n"
+            "• Edge TTS Indonesia (<code>id-ID-Ardi/Gadis</code>): <b>✅ SELALU SIAP</b>\n\n"
             f"Mesin aktif: <b>{E(veng.upper())}</b>\n"
-            f"Suara cewek Edge aktif: <b>{E(active_label)}</b>\n"
-            f"<code>{E(active_id)}</code>\n"
-            f"Mode karakter: <b>{E(duet_label)}</b>\n\n"
-            "Pilih mesin suara atau gaya narator favoritmu:",
+            f"Suara Gemini aktif: <b>{E(g_label)}</b>\n"
+            f"Suara Edge aktif: <b>{E(active_label)}</b> (<code>{E(active_id)}</code>)\n"
+            f"Mode narasi: <b>{E(duet_label)}</b>",
             reply_markup={"inline_keyboard": rows},
         )
 
@@ -1002,6 +1034,15 @@ class TelegramShortsAgent:
                     "gemini": "Gemini Native TTS Gratis → Edge TTS",
                 }
                 self.send_message(chat_id, f"✅ Mesin suara aktif: <b>{E(eng_labels[veng])}</b>")
+                self.show_voice_menu(chat_id)
+        elif action.startswith("gmvoice_"):
+            gkey = action.split("_", 1)[1]
+            if gkey in GEMINI_TTS_VOICE_PRESETS:
+                self.state["gemini_voice"] = gkey
+                self._save_state()
+                self._apply_voice_env()
+                _, label = GEMINI_TTS_VOICE_PRESETS[gkey]
+                self.send_message(chat_id, f"✅ Suara Gemini Native TTS aktif: <b>{E(label)}</b>")
                 self.show_voice_menu(chat_id)
         elif action.startswith("elvoice_"):
             ekey = action.split("_", 1)[1]
@@ -1675,14 +1716,17 @@ class TelegramShortsAgent:
             threading.Thread(target=_ticker, daemon=True).start()
             used_demo = False
             try:
+                allow_fb = chosen_style not in (1, 2, 9)
                 with contextlib.redirect_stdout(tee):
                     try:
-                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=False, preset=preset, allow_image_fallback=True))
+                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=False, preset=preset, allow_image_fallback=allow_fb))
                     except Exception as first_exc:
+                        if chosen_style in (1, 2, 9):
+                            raise
                         # Fallback otomatis: naskah kurasi demo jika AI cloud gagal / key kosong
                         print(f"[Telegram] AI cloud gagal ({first_exc}); memakai naskah demo.")
                         used_demo = True
-                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=True, preset=preset, allow_image_fallback=True))
+                        out_dir = cmd_auto(_Args(topic=topic, style=chosen_style, demo=True, preset=preset, allow_image_fallback=allow_fb))
                 done.set()
                 elapsed = int(time.time() - t0)
                 out_dir = Path(out_dir)
