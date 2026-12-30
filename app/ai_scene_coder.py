@@ -1937,7 +1937,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB `H2.tJunction2D(t)` + bandingkan `house(360, 560, ...)` vs `H2.shop2D(360, 555, 0.95, {name:'KEDAI KOPI'})` + `H2.person2D` + `H2.coinStack2D`!\n"
         "   - Topik **properti / kos / ruko / bisnis** -> WAJIB `H2.skyGround('city'|'meadow', t)` + `H2.shop2D` + `H2.person2D` + `H2.coinStack2D` + `H2.car2D`!\n"
         "3. Pastikan objek utama berada di `y = 260..920` agar tidak tertutup pil atas (`y=92`) maupun subtitle bawah (`y=1080..1210`).\n"
-        "4. Animasi harus HIDUP & BERBEDA tiap beat `si = 0.." + str(max(0, len(scenes) - 1)) + "` (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame).\n"
+        "4. Animasi harus HIDUP & BERBEDA tiap beat `si = 0.." + str(max(0, len(scenes) - 1)) + "` (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame). **PENTING**: jika memakai array berisi daftar posisi/titik/warna per beat, WAJIB akses dengan `arr[si % arr.length]` atau cek `if (!arr[i])` agar tidak pernah `TypeError: Cannot read properties of undefined`!\n"
         "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.skyGround(theme, t)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`.\n"
         "6. WAJIB DEFINISIKAN:\n"
         "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
@@ -1997,11 +1997,24 @@ def generate_validated_bespoke_html(
     for attempt in range(1, max_attempts + 1):
         usr_p = base_usr_p
         if attempt > 1 and last_err:
+            err_ctx = ""
+            m_line = re.search(r"line\s+(\d+)", last_err)
+            if m_line and out_html_path.exists():
+                try:
+                    ln_no = int(m_line.group(1))
+                    html_lines = out_html_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                    lo = max(0, ln_no - 4)
+                    hi = min(len(html_lines), ln_no + 4)
+                    if lo < hi:
+                        snippet = "\n".join(f"{k + 1}: {html_lines[k][:180]}" for k in range(lo, hi))
+                        err_ctx = f"\nBARIS BERMASALAH DI SEKITAR LINE {ln_no}:\n```\n{snippet}\n```\n"
+                except Exception:
+                    pass
             usr_p = (
                 base_usr_p
-                + f"\n\nPERBAIKI ERROR PADA PERCOBAAN SEBELUMNYA:\nERROR: {last_err}\n\n"
+                + f"\n\nPERBAIKI ERROR PADA PERCOBAAN SEBELUMNYA:\nERROR: {last_err}\n{err_ctx}\n"
                 + f"KODE SEBELUMNYA:\n```js\n{last_code[:9000]}\n```\n"
-                + "Keluarkan ulang HANYA kode JavaScript lengkap yang sudah diperbaiki tanpa error!"
+                + "Keluarkan ulang HANYA kode JavaScript lengkap yang sudah diperbaiki tanpa error (cek batas index array `arr[si % arr.length]`)!"
             )
         try:
             js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.32 if attempt > 1 else 0.42)

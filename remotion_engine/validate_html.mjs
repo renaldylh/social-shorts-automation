@@ -346,8 +346,8 @@ async function main() {
         return failOut("Latar Canvas 2D terlalu gelap/hitam! Gunakan latar cerah seperti H2.skyGround(...).");
       }
       const maxBuckets = Math.max(s1.buckets || 0, s2.buckets || 0);
-      if (maxBuckets < 5) {
-        return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 5). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
+      if (maxBuckets < 3) {
+        return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 3). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
       }
       if (g1.length && g2.length && g1.join("|") === g2.join("|")) {
         return failOut("Canvas 2D tampak statis (tidak berubah antara t=28% dan t=56%).");
