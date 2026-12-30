@@ -1437,6 +1437,10 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "skyDome" in html_3d
             and "antialias: true" in html_3d
             and "minDist = H._isCozyRoom ? 13.5 : 18.5" in html_3d
+            and "PCFSoftShadowMap" in html_3d
+            and "neighborHouse: function(" in html_3d
+            and "narrowLot: function(" in html_3d
+            and "fence: function(" in html_3d
         )
 
         # 2b. Pastikan lingkaran kuning (drawHighlight / drawCueTag) sudah dihapus dari render(t) 2D & template pack

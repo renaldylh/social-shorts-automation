@@ -400,7 +400,7 @@ var stage = document.getElementById("stage");
 var renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(REC_PR > 0 ? REC_PR : Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = FAST_REC ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -408,27 +408,28 @@ stage.insertBefore(renderer.domElement, stage.firstChild);
 
 var scene = new THREE.Scene();
 scene.background = new THREE.Color(0xaee2ff);
-scene.fog = new THREE.Fog(0xaee2ff, 62, 145);
-var camera = new THREE.PerspectiveCamera(42, 9 / 16, 0.1, 400);
+scene.fog = new THREE.Fog(0xaee2ff, 68, 165);
+var camera = new THREE.PerspectiveCamera(46, 9 / 16, 0.1, 400);
 var skyUniforms = { top: { value: new THREE.Color(0x5db9f5) }, mid: { value: new THREE.Color(0xaee2ff) }, bot: { value: new THREE.Color(0xeaf7ff) } };
-var skyDome = new THREE.Mesh(new THREE.SphereGeometry(150, 24, 14), new THREE.ShaderMaterial({
+var skyDome = new THREE.Mesh(new THREE.SphereGeometry(160, 24, 14), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUniforms,
   vertexShader: "varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
   fragmentShader: "uniform vec3 top; uniform vec3 mid; uniform vec3 bot; varying vec3 vP; void main(){ float h = normalize(vP).y; vec3 c = h > 0.12 ? mix(mid, top, smoothstep(0.12, 0.75, h)) : mix(bot, mid, smoothstep(-0.25, 0.12, h)); gl_FragColor = vec4(c, 1.0); }"
 }));
 scene.add(skyDome);
 
-var hemi = new THREE.HemisphereLight(0xdff4ff, 0x7ab356, 1.05); scene.add(hemi);
-var sun = new THREE.DirectionalLight(0xfff4d8, 2.35);
+var hemi = new THREE.HemisphereLight(0xe8f6ff, 0x6b9e4a, 1.12); scene.add(hemi);
+var sun = new THREE.DirectionalLight(0xfff2d6, 2.35);
 sun.position.set(22, 34, 18); sun.castShadow = true;
-var smSize = FAST_REC ? 512 : 768;
+var smSize = FAST_REC ? 1024 : 2048;
 sun.shadow.mapSize.set(smSize, smSize);
-sun.shadow.camera.left = -35; sun.shadow.camera.right = 35;
-sun.shadow.camera.top = 35; sun.shadow.camera.bottom = -35;
+sun.shadow.camera.left = -28; sun.shadow.camera.right = 28;
+sun.shadow.camera.top = 28; sun.shadow.camera.bottom = -28;
 sun.shadow.camera.near = 2; sun.shadow.camera.far = 110;
 sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.03;
 scene.add(sun); scene.add(sun.target);
-var fill = new THREE.DirectionalLight(0xbde4ff, 0.65); fill.position.set(-18, 16, -14); scene.add(fill);
+var fill = new THREE.DirectionalLight(0xbde4ff, 0.72); fill.position.set(-20, 18, -14); scene.add(fill);
+var rim = new THREE.DirectionalLight(0xffe5b8, 0.42); rim.position.set(16, 12, -24); scene.add(rim);
 var world = new THREE.Group(); scene.add(world);
 var _autoUpdaters = [];
 var _seed = 1337;
@@ -783,16 +784,28 @@ var H = {
     if (th === "ocean" || th === "archipelago"){
       var wTex = H.speckleTex("#18b2d6", ["#0ea5c6", "#38d9f0", "#7ee8fa"], 14);
       var wMat = new THREE.MeshStandardMaterial({ map: wTex, roughness: 0.28, metalness: 0.12 });
-      water = H.plane(g, 140, 140, 0, 0, 0, 0x22b8cf, { mat: wMat });
+      water = H.plane(g, 160, 160, 0, 0, 0, 0x22b8cf, { mat: wMat });
       for (var ri = 0; ri < 14; ri++){
         var rx = -24 + (ri % 5) * 12, rz = -22 + Math.floor(ri / 5) * 16;
         H.box(g, 2.8, 0.04, 0.22, rx, 0.03, rz, 0xe0f7ff, { cast: false, recv: false, transparent: true, opacity: 0.65, plain: true });
       }
+      var outerIsles = [[-22, -18, 1.15], [22, -16, 1.0], [-25, 10, 0.85], [24, 12, 0.92]];
+      outerIsles.forEach(function(oi){
+        var ig = H.group(g, oi[0], 0, oi[1]); ig.scale.setScalar(oi[2]);
+        H.cyl(ig, 3.2, 3.8, 0.42, 0, 0.2, 0, 0xf3d59c, { seg: 14, roughness: 0.92, cast: false });
+        H.sphere(ig, 2.3, 0, 0.35, 0, 0x5eb854, { sy: 0.45, seg: 10, segY: 7, flatShading: true, cast: false });
+        H.tree(ig, -0.7, 0.8, 0.2, 0.62, 0x2f9e44);
+        H.tree(ig, 0.8, 0.72, -0.3, 0.55, 0x40c057);
+      });
+      var ob1 = H.boat(g, -18, 0.05, 4, 0xe4572e); ob1.rotation.y = Math.PI / 2;
+      var ob2 = H.boat(g, 18, 0.05, -8, 0x2563eb); ob2.rotation.y = -Math.PI / 2;
       var waveObj = [];
       g.children.forEach(function(ch){ if (ch.isMesh && ch.geometry && ch.geometry.type === "BoxGeometry") waveObj.push({ m: ch, x0: ch.position.x }); });
       var updOcean = function(t){
         clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; });
         waveObj.forEach(function(w, idx){ w.m.position.x = w.x0 + Math.sin(t * 1.6 + idx) * 0.9; });
+        ob1.position.x = -24 + ((t * 2.2) % 48);
+        ob2.position.x = 24 - ((t * 1.8) % 48);
         wTex.offset.x = (t * 0.03) % 1; wTex.offset.y = (t * 0.015) % 1;
       };
       _autoUpdaters.push(updOcean);
@@ -808,32 +821,129 @@ var H = {
       H.box(g, 6.6, 0.25, 0.35, 0, 4.9, -13.55, 0xffffff, { cast: false });
       H.box(g, 6.6, 0.25, 0.35, 0, 10.1, -13.55, 0xffffff, { cast: false });
       H.box(g, 0.22, 5.2, 0.3, 0, 7.5, -13.55, 0xffffff, { cast: false });
+      // Woven rug, bookshelf, floor lamp, framed wall art & plants
+      H.box(g, 11, 0.06, 7.5, 0, 0.03, -2, 0xd97757, { roughness: 0.95, cast: false });
+      H.box(g, 9.6, 0.07, 6.2, 0, 0.035, -2, 0xf7e1c1, { roughness: 0.95, cast: false });
+      H.box(g, 3.8, 7.2, 1.2, -10.5, 3.6, -12.8, 0x9c6644);
+      var bCols = [0xe4572e, 0x2563eb, 0x22c55e, 0xfacc15, 0x8b5cf6];
+      for (var bi = 0; bi < 3; bi++){
+        for (var bj = 0; bj < 5; bj++){
+          H.box(g, 0.42, 1.15, 0.72, -11.7 + bj * 0.6, 1.9 + bi * 2.1, -12.6, bCols[(bi + bj) % bCols.length], { cast: false });
+        }
+      }
+      H.box(g, 3.2, 4.0, 0.16, 10.5, 7.2, -13.55, 0x6b4226, { cast: false });
+      H.box(g, 2.7, 3.5, 0.18, 10.5, 7.2, -13.50, 0x93c5fd, { cast: false });
+      H.cyl(g, 0.55, 0.42, 1.1, -8.0, 0.55, -11.5, 0xc8553d);
+      H.tree(g, -8.0, 1.0, -11.5, 0.85, 0x2f9e44);
+      H.cyl(g, 0.55, 0.42, 1.1, 8.2, 0.55, -11.5, 0xc8553d);
+      H.tree(g, 8.2, 1.0, -11.5, 0.82, 0x40c057);
+      H.cyl(g, 0.12, 0.18, 5.4, 11.2, 2.7, -9.8, 0x334155);
+      H.cyl(g, 0.55, 0.85, 0.9, 11.2, 5.7, -9.8, 0xfde68a, { emissive: 0xfacc15, emissiveIntensity: 0.45, cast: false });
       var updRoom = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
       _autoUpdaters.push(updRoom);
       return { group: g, clouds: clouds, water: null, update: updRoom };
     }
-    H.box(g, 56, 1.5, 48, 0, -0.76, -1, 0x8a5a3b, { roughness: 1, cast: false });
-    var gTex = H.speckleTex(th === "city" ? "#88c468" : "#79b657", ["#5da24a", "#93c96e", "#6cab52"], 16);
-    H.plane(g, 56, 48, 0, 0.005, -1, 0x79b657, { mat: new THREE.MeshStandardMaterial({ map: gTex, roughness: 1 }) });
+    H.box(g, 64, 1.8, 54, 0, -0.91, 1, 0x8a5a3b, { roughness: 1, cast: false });
+    var gTex = H.speckleTex(th === "city" ? "#88c468" : "#79b657", ["#5da24a", "#93c96e", "#6cab52"], 18);
+    H.plane(g, 64, 54, 0, 0.005, 1, 0x79b657, { mat: new THREE.MeshStandardMaterial({ map: gTex, roughness: 1 }) });
     if (th === "city"){
-      var aTex = H.speckleTex("#3d4450", ["#2f3540", "#4c5563", "#59636f"], 10);
-      H.plane(g, 56, 4.6, 0, 0.03, 11.2, 0x3d4450, { mat: new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.95 }) });
+      var lotGap = o.lotGap ? Math.max(4.0, o.lotGap) : 11.0;
+      var aTex = H.speckleTex("#3d4450", ["#2f3540", "#4c5563", "#59636f"], 12);
+      H.plane(g, 64, 4.8, 0, 0.03, 11.2, 0x3d4450, { mat: new THREE.MeshStandardMaterial({ map: aTex, roughness: 0.95 }) });
       var pvMat = new THREE.MeshStandardMaterial({ map: _pavingTex, roughness: 0.95 });
-      H.box(g, 56, 0.14, 1.25, 0, 0.07, 8.4, 0xffffff, { mat: pvMat, cast: false });
-      H.box(g, 56, 0.16, 0.22, 0, 0.08, 9.0, 0xb9beb4, { cast: false });
-      for (var dx = -24; dx <= 24; dx += 3.4){ H.box(g, 1.5, 0.03, 0.2, dx, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
-      for (var cx2 = 0; cx2 < 5; cx2++){ H.box(g, 0.55, 0.03, 3.6, 6.2 + cx2 * 0.92, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
-      [-15.5, 15.5].forEach(function(lx){ H.lampPost(g, lx, 0, 8.7, 0); });
-      [-18, -12, 12, 18].forEach(function(px){
-        H.cyl(g, 0.09, 0.12, 6.2, px, 3.1, 13.6, 0x6d4c41, { roughness: 0.95 });
-        H.box(g, 1.6, 0.12, 0.12, px, 5.7, 13.6, 0x6d4c41);
+      H.box(g, 64, 0.14, 1.35, 0, 0.07, 8.2, 0xffffff, { mat: pvMat, cast: false });
+      H.box(g, 64, 0.16, 0.24, 0, 0.08, 8.9, 0xb9beb4, { cast: false });
+      // Opposite sidewalk & curb across the street
+      H.box(g, 64, 0.14, 1.35, 0, 0.07, 14.3, 0xffffff, { mat: pvMat, cast: false });
+      H.box(g, 64, 0.16, 0.24, 0, 0.08, 13.6, 0xb9beb4, { cast: false });
+      for (var dx = -28; dx <= 28; dx += 3.4){ H.box(g, 1.5, 0.03, 0.2, dx, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
+      for (var cx2 = 0; cx2 < 5; cx2++){ H.box(g, 0.55, 0.03, 3.8, 6.2 + cx2 * 0.92, 0.05, 11.2, 0xffffff, { cast: false, plain: true }); }
+      [-15.5, 15.5].forEach(function(lx){ H.lampPost(g, lx, 0, 8.5, 0); });
+      [-20, -13, 13, 20].forEach(function(px){
+        H.cyl(g, 0.09, 0.12, 6.2, px, 3.1, 14.4, 0x6d4c41, { roughness: 0.95 });
+        H.box(g, 1.6, 0.12, 0.12, px, 5.7, 14.4, 0x6d4c41);
       });
-      H.tube(g, [[-18, 5.7, 13.6], [-15, 5.2, 13.6], [-12, 5.7, 13.6]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
-      H.tube(g, [[12, 5.7, 13.6], [15, 5.2, 13.6], [18, 5.7, 13.6]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
-      H.flowerBed(g, -8.2, 0, 8.35, 3.2, 0.8, 14);
-      H.flowerBed(g, 9.2, 0, 8.35, 3.4, 0.8, 14);
+      H.tube(g, [[-20, 5.7, 14.4], [-16.5, 5.2, 14.4], [-13, 5.7, 14.4]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
+      H.tube(g, [[13, 5.7, 14.4], [16.5, 5.2, 14.4], [20, 5.7, 14.4]], 0.025, 0x263238, { segs: 12, cast: false, plain: true });
+      H.flowerBed(g, -9.2, 0, 8.2, 3.2, 0.78, 14);
+      H.flowerBed(g, 9.2, 0, 8.2, 3.2, 0.78, 14);
+      H.flowerBed(g, -11.5, 0, 14.3, 3.6, 0.72, 14);
+      H.flowerBed(g, 11.5, 0, 14.3, 3.6, 0.72, 14);
+      // 360-degree residential neighborhood blocks (left, right, back, across flanks)
+      var nPal = [
+        { wall: 0xfff3d6, roof: 0xc8553d, stories: 2, toren: true },
+        { wall: 0xe3f2fd, roof: 0x455a64, stories: 1, toren: false },
+        { wall: 0xe8f5e9, roof: 0x2a9d8f, stories: 2, toren: true },
+        { wall: 0xffe4d6, roof: 0xa44a3f, stories: 1, toren: false },
+        { wall: 0xf3e5f5, roof: 0x5c6bc0, stories: 2, toren: true },
+        { wall: 0xfff8e1, roof: 0xd97706, stories: 1, toren: false }
+      ];
+      if (lotGap >= 8.0){
+        [[-11.8, 0.6, 0], [-18.4, 0.4, 1], [11.8, 0.6, 2], [18.4, 0.4, 3]].forEach(function(np){
+          var st = nPal[np[2] % nPal.length];
+          H.neighborHouse(g, np[0], 0, np[1], { w: 5.2, d: 6.2, stories: st.stories, wall: st.wall, roof: st.roof, toren: st.toren, fence: true });
+        });
+      } else {
+        [[-15.2, 0.4, 1], [-21.6, 0.4, 4], [15.2, 0.4, 3], [21.6, 0.4, 5]].forEach(function(np){
+          var st = nPal[np[2] % nPal.length];
+          H.neighborHouse(g, np[0], 0, np[1], { w: 5.2, d: 6.2, stories: st.stories, wall: st.wall, roof: st.roof, toren: st.toren, fence: true });
+        });
+      }
+      // Dense back neighborhood row + back perimeter fence
+      [[-18.2, -12.6, 3], [-9.2, -12.6, 0], [0, -12.6, 2], [9.2, -12.6, 4], [18.2, -12.6, 1]].forEach(function(bp){
+        var st = nPal[bp[2] % nPal.length];
+        H.neighborHouse(g, bp[0], 0, bp[1], { w: 6.0, d: 5.8, stories: st.stories, wall: st.wall, roof: st.roof, toren: st.toren, fence: false });
+      });
+      H.fence(g, -26, -7.2, 26, -7.2, 1.55, 0xe8e2d5);
+      // Across-street outer flank houses (keep x in [-11, 11] clear for camera sightline)
+      H.neighborHouse(g, -17.5, 0, 19.2, { w: 6.2, d: 5.4, stories: 1, wall: 0xfff3d6, roof: 0x2a9d8f, ry: Math.PI, fence: true });
+      H.neighborHouse(g, 17.5, 0, 19.2, { w: 6.2, d: 5.4, stories: 2, wall: 0xffe4d6, roof: 0x455a64, ry: Math.PI, toren: true, fence: true });
+      // Surrounding trees & parked vehicles
+      [[-24, 2], [-15, -6.5], [-6.8, -6.5], [6.8, -6.5], [15, -6.5], [24, 2], [-23, -11], [23, -11], [-22, 15.8], [22, 15.8]].forEach(function(tp, idx){
+        H.tree(g, tp[0], 0, tp[1], 0.95 + (idx % 3) * 0.16, idx % 2 ? 0x3b9448 : 0x56ab52);
+      });
+      if (lotGap >= 8.0){
+        H.motorbike(g, -8.5, 0, 6.2, 0.3, 0xd64545);
+        H.motorbike(g, 8.6, 0, 6.2, -0.3, 0x2563eb);
+      }
+      // Living animated street traffic & pedestrians
+      var tCar1 = H.car(g, 0xe4572e, false); tCar1.group.rotation.y = Math.PI / 2;
+      var tCar2 = H.car(g, 0x0ea5e9, false); tCar2.group.rotation.y = -Math.PI / 2;
+      var tBike = H.motorbike(g, 0, 0, 10.3, 0, 0xf59e0b);
+      var ped1 = H.person(g, -8, 0.14, 8.2, { scale: 0.52, shirt: 0xef4444, pose: "walk" }); ped1.group.rotation.y = Math.PI / 2;
+      var ped2 = H.person(g, 10, 0.14, 14.3, { scale: 0.52, shirt: 0x16a34a, hijab: 0xf43f5e, pose: "walk" }); ped2.group.rotation.y = -Math.PI / 2;
+      _autoUpdaters.push(function(t){
+        var x1 = -28 + ((t * 5.2) % 56);
+        tCar1.group.position.set(x1, 0, 10.1);
+        tCar1.wheels.forEach(function(w){ w.rotation.x = t * 9; });
+        var x2 = 28 - ((t * 4.4 + 18) % 56);
+        tCar2.group.position.set(x2, 0, 12.4);
+        tCar2.wheels.forEach(function(w){ w.rotation.x = t * 8; });
+        tBike.position.set(-28 + ((t * 7.2 + 12) % 56), 0, 10.9);
+        ped1.group.position.x = -20 + ((t * 1.4) % 40);
+        ped2.group.position.x = 20 - ((t * 1.2 + 6) % 40);
+      });
+    } else {
+      // Lush meadow / mountain 360-degree outer ring (trees, distant cottages, fence, pond)
+      [[-17, -14], [-8, -17], [9, -17], [17, -14], [-20, -4], [20, -3], [-19, 8], [19, 8], [-12, -13], [12, -13], [-24, 2], [24, 1]].forEach(function(tp, idx){
+        H.tree(g, tp[0], 0, tp[1], 1.0 + (idx % 3) * 0.22, idx % 2 ? 0x2f9e44 : 0x4ea84b);
+      });
+      H.neighborHouse(g, -16.5, 0, -11.5, { w: 4.8, d: 4.4, stories: 1, wall: 0xfff3d6, roof: 0xc8553d, ry: 0.35, fence: false });
+      H.neighborHouse(g, 16.5, 0, -11.5, { w: 4.8, d: 4.4, stories: 1, wall: 0xe8f5e9, roof: 0x2a9d8f, ry: -0.35, fence: false });
+      H.neighborHouse(g, 18.5, 0, 3.0, { w: 4.4, d: 4.2, stories: 1, wall: 0xffe4d6, roof: 0xd97706, ry: -Math.PI / 2, fence: false });
+      H.fence(g, -22, -9.5, -11, -9.5, 0.9, 0xa8764a);
+      H.fence(g, 11, -9.5, 22, -9.5, 0.9, 0xa8764a);
+      H.flowerBed(g, -13.5, 0, -6.5, 3.6, 1.0, 14);
+      H.flowerBed(g, 13.5, 0, -6.5, 3.6, 1.0, 14);
+      // Shimmering side pond
+      H.cyl(g, 3.6, 3.9, 0.08, -14.5, 0.03, 5.5, 0x38bdf8, { seg: 18, cast: false, roughness: 0.2, metalness: 0.1 });
+      if (th === "mountain"){
+        [[-22, -24, 1.4], [-9, -27, 1.8], [6, -26, 1.65], [20, -23, 1.5], [28, -12, 1.35]].forEach(function(mp){
+          H.cone(g, 8.5 * mp[2], 12.5 * mp[2], mp[0], 5.8 * mp[2], mp[1], 0x5d9c52, { seg: 8, flatShading: true, cast: false });
+        });
+      }
     }
-    [[-30, -30, 15, 0x6aa84f], [4, -38, 19, 0x5d9c52], [32, -28, 14, 0x74b35e], [-36, -6, 12, 0x649e50], [36, 2, 12, 0x6aa84f]].forEach(function(h){
+    [[-34, -34, 17, 0x6aa84f], [4, -42, 21, 0x5d9c52], [36, -32, 16, 0x74b35e], [-40, -6, 14, 0x649e50], [40, 2, 14, 0x6aa84f]].forEach(function(h){
       H.sphere(g, h[2], h[0], -h[2] * 0.72, h[1], h[3], { flatShading: true, seg: 10, segY: 8, sy: 0.62, cast: false });
     });
     H.birds(g, 5);
@@ -1155,6 +1265,78 @@ var H = {
     if (o.signText) H.sign(g, o.signText, Math.min(2.8, w * 0.8), 0.58, 0, 2.48, d / 2 + 0.68, o.signBg || "#0e9594", "#ffffff");
     return g;
   },
+  fence: function(p, x1, z1, x2, z2, h, color){
+    var g = H.group(p || world, 0, 0, 0);
+    var fh = h || 1.45, col = color || 0xebe6db;
+    var dx = (x2 || 0) - (x1 || 0), dz = (z2 || 0) - (z1 || 0);
+    var len = Math.max(0.2, Math.sqrt(dx * dx + dz * dz));
+    var mx = ((x1 || 0) + (x2 || 0)) / 2, mz = ((z1 || 0) + (z2 || 0)) / 2;
+    var ang = Math.atan2(dx, dz);
+    var wg = H.group(g, mx, 0, mz); wg.rotation.y = ang;
+    H.box(wg, 0.20, fh, len, 0, fh / 2, 0, col, { roughness: 0.92, cast: true });
+    H.box(wg, 0.28, 0.10, len + 0.08, 0, fh + 0.04, 0, 0xc7c2b8, { cast: false });
+    [[-len / 2], [0], [len / 2]].forEach(function(pz){
+      H.box(wg, 0.34, fh + 0.18, 0.34, 0, (fh + 0.18) / 2, pz[0], 0xd5d0c6, { roughness: 0.9 });
+    });
+    return g;
+  },
+  neighborHouse: function(p, x, y, z, o){
+    o = o || {};
+    var g = H.group(p || world, x || 0, y || 0, z || 0);
+    g.rotation.y = o.ry || 0;
+    var stories = (o.stories === 2) ? 2 : 1;
+    var w = o.w || 5.2, d = o.d || 6.0;
+    var h = stories === 2 ? 5.2 : 2.75;
+    var wall = o.wall || 0xfff3d6, roof = o.roof || 0xc8553d;
+    H.contactShadow(g, w + 1.2, d + 1.4, 0, 0.2, 0.03);
+    H.box(g, w, h, d, 0, h / 2, 0, wall, { roughness: 0.9 });
+    H.box(g, w + 0.22, 0.26, d + 0.22, 0, 0.13, 0, 0xe8e2d5, { cast: false });
+    if (stories === 2){
+      H.box(g, w + 0.28, 0.18, d + 0.28, 0, 2.72, 0, 0xffffff, { cast: false });
+      H.windowUnit(g, -w * 0.22, 4.02, d / 2 + 0.03, 0, 0.92, 0.95);
+      H.windowUnit(g, w * 0.22, 4.02, d / 2 + 0.03, 0, 0.92, 0.95);
+      H.box(g, w * 0.72, 0.55, 0.65, 0, 3.0, d / 2 + 0.34, 0xdfe7ea, { cast: false });
+    }
+    if (o.toren){
+      H.box(g, w + 0.28, 0.36, d + 0.28, 0, h + 0.18, 0, 0xd8d3c8, { cast: false });
+      H.gableRoof(g, w * 0.78 + 0.4, d + 0.5, 1.05, -w * 0.11, h + 0.08, 0, roof, false);
+      H.cyl(g, 0.46, 0.48, 0.95, w * 0.32, h + 0.85, -d * 0.25, 0x0ea5e9, { seg: 12, roughness: 0.38 });
+      H.cyl(g, 0.22, 0.22, 0.12, w * 0.32, h + 1.38, -d * 0.25, 0x0284c7, { seg: 10 });
+    } else {
+      H.gableRoof(g, w + 0.55, d + 0.55, stories === 2 ? 1.25 : 1.15, 0, h, 0, roof, false);
+    }
+    H.doorUnit(g, -w * 0.22, 0.86, d / 2 + 0.03, 0, 0x7c4d2b);
+    H.windowUnit(g, w * 0.24, 1.42, d / 2 + 0.03, 0, 0.86, 0.92);
+    // Porch canopy & slender pillars
+    H.box(g, w * 0.76, 0.12, 1.1, 0, 2.15, d / 2 + 0.55, roof, { rx: 0.08 });
+    H.cyl(g, 0.055, 0.055, 2.1, -w * 0.34, 1.05, d / 2 + 1.0, 0xffffff);
+    H.cyl(g, 0.055, 0.055, 2.1, w * 0.34, 1.05, d / 2 + 1.0, 0xffffff);
+    // AC outdoor unit
+    H.box(g, 0.66, 0.48, 0.26, w / 2 + 0.14, 1.72, -d * 0.18, 0xdfe7ea, { roughness: 0.45, cast: false });
+    if (o.fence){
+      H.fence(g, -w / 2, d / 2 + 1.8, -0.8, d / 2 + 1.8, 1.05, 0xe8e2d5);
+      H.fence(g, 0.8, d / 2 + 1.8, w / 2, d / 2 + 1.8, 1.05, 0xe8e2d5);
+      H.box(g, 1.5, 0.95, 0.08, 0, 0.48, d / 2 + 1.8, 0x455a64, { roughness: 0.55 });
+    }
+    return g;
+  },
+  narrowLot: function(p, lotWidth){
+    var lotW = clamp(lotWidth || 4.4, 3.4, 6.2);
+    if (!H._envBuilt) H.env("city", { lotGap: lotW });
+    var g = H.group(p || world, 0, 0, 0);
+    // Concrete lot pad & driveway apron
+    H.box(g, lotW, 0.08, 13.6, 0, 0.04, 1.4, 0xe9e4d9, { roughness: 0.95, cast: false });
+    H.box(g, lotW - 0.3, 0.06, 2.4, 0, 0.03, 8.8, 0xcfd4d8, { roughness: 0.92, cast: false });
+    // Party walls hugging exact left & right borders of the narrow lot
+    H.fence(g, -lotW / 2, -6.4, -lotW / 2, 7.2, 2.6, 0xdfd8ca);
+    H.fence(g, lotW / 2, -6.4, lotW / 2, 7.2, 2.6, 0xdfd8ca);
+    // Two tight 2-story neighbor houses flanking the narrow lot!
+    H.neighborHouse(g, -(lotW / 2 + 2.95), 0, 0.2, { w: 5.5, d: 7.4, stories: 2, wall: 0xfff3d6, roof: 0xc8553d, toren: true, fence: true });
+    H.neighborHouse(g, (lotW / 2 + 2.95), 0, 0.2, { w: 5.5, d: 7.4, stories: 2, wall: 0xe3f2fd, roof: 0x455a64, toren: true, fence: true });
+    // Clear lot width dimension callout
+    H.dimLabel(g, [-lotW / 2, 0.55, 6.5], [lotW / 2, 0.55, 6.5], Math.round(lotW) + " m");
+    return { group: g, lotWidth: lotW, leftX: -lotW / 2, rightX: lotW / 2 };
+  },
   boat: function(p, x, y, z, color){
     var g = H.group(p, x || 0, y || 0, z || 0);
     H.box(g, 1.5, 0.52, 3.6, 0, 0.34, 0, color || 0xef4444, { roughness: 0.45 });
@@ -1297,21 +1479,24 @@ var H = {
   },
   animSpin: function(obj, speed){
     var target = (obj && obj.group) ? obj.group : obj;
-    if (!target) return obj;
+    if (!target || target.userData._hasSpin) return obj;
+    target.userData._hasSpin = true;
     var sp = speed == null ? 1.5 : speed;
     _autoUpdaters.push(function(t){ target.rotation.y = t * sp; });
     return obj;
   },
   animBob: function(obj, amp, freq){
     var target = (obj && obj.group) ? obj.group : obj;
-    if (!target) return obj;
+    if (!target || target.userData._hasBob) return obj;
+    target.userData._hasBob = true;
     var y0 = target.position.y, a = amp == null ? 0.25 : amp, f = freq == null ? 2.8 : freq;
     _autoUpdaters.push(function(t){ target.position.y = y0 + Math.sin(t * f + y0) * a; });
     return obj;
   },
   animPulse: function(obj, amp, freq){
     var target = (obj && obj.group) ? obj.group : obj;
-    if (!target) return obj;
+    if (!target || target.userData._hasPulse) return obj;
+    target.userData._hasPulse = true;
     var s0 = target.scale.x || 1, a = amp == null ? 0.12 : amp, f = freq == null ? 3.6 : freq;
     _autoUpdaters.push(function(t){ target.scale.setScalar(s0 * (1 + Math.sin(t * f) * a)); });
     return obj;
@@ -1472,13 +1657,20 @@ var H = {
     };
   },
   cozyRoom: function(p, variant){
+    var v = String(variant || "ruang").toLowerCase();
+    var g = H.group(p || world, 0, 0, 0);
+    if (H._envBuilt && !H._isCozyRoom){
+      // Dipanggil di dalam diorama luar: buat furnitur mini saja tanpa merusak langit/pemandangan!
+      H.box(g, 3.2, 0.14, 2.2, 0, 0.08, 0.2, 0xc94f4f, { cast: false });
+      H.box(g, 2.4, 0.18, 1.3, 0, 0.85, 0.2, 0xa86632);
+      H.box(g, 2.2, 0.65, 0.8, 0, 0.42, -0.9, 0x38bdf8);
+      return { group: g, tableY: 0.94, tableZ: 0.2 };
+    }
     H._envBuilt = true;
     H._isCozyRoom = true;
-    var v = String(variant || "ruang").toLowerCase();
     H.setSky(0xf7d9ae, 42, 130);
     hemi.color.setHex(0xfff2d8); hemi.groundColor.setHex(0x8a5a3a); hemi.intensity = 1.05;
     sun.color.setHex(0xffe3b0); sun.intensity = 2.25;
-    var g = H.group(p || world, 0, 0, 0);
     var woodTex = H.checkerTex("#c98a52", "#b97a45", 8);
     H.plane(g, 36, 36, 0, 0, 2, 0xc98a52, { mat: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.82 }) });
     var wallCol = v === "teras" ? 0xcfe8c0 : (v === "dapur" ? 0xf7dfae : 0xf3cf9f);
@@ -1664,7 +1856,7 @@ if (typeof window.buildWorld === "function"){ window.buildWorld(H, DATA); }
   if (!hasWideBase){
     var txt = _topicText().toLowerCase();
     var autoTheme = /pulau|laut|samudra|pantai|kapal|indonesia|ikan/.test(txt) ? "ocean"
-      : (/mobil|jalan|kota|gedung|bus|motor/.test(txt) ? "city" : "meadow");
+      : (/mobil|jalan|kota|gedung|bus|motor|rumah|lahan|tanah|sempit|meter|kos|ruko|properti|bisnis|warung|kafe|toko|tusuk|parkir/.test(txt) ? "city" : "meadow");
     H.env(autoTheme);
   }
 })();
@@ -1672,15 +1864,16 @@ if (IS_RECORD){
   var _lamCache = new Map();
   scene.traverse(function(o){
     if (o.isMesh && o.material && o.material.isMeshStandardMaterial){
-      if (!_lamCache.has(o.material)){
-        var m = o.material;
+      var m = o.material;
+      if (m.roughness < 0.55 || m.metalness > 0.15) return;
+      if (!_lamCache.has(m)){
         _lamCache.set(m, new THREE.MeshLambertMaterial({
           color: m.color, map: m.map || null, emissive: m.emissive,
           emissiveIntensity: m.emissiveIntensity, emissiveMap: m.emissiveMap || null,
           transparent: m.transparent, opacity: m.opacity, side: m.side, flatShading: m.flatShading
         }));
       }
-      o.material = _lamCache.get(o.material);
+      o.material = _lamCache.get(m);
     }
   });
 }
@@ -2711,20 +2904,22 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(H.world, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
         "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(H.world, color, isBus)` yang melaju dengan roda berputar, `H.building`, pohon di `|x| >= 18` agar TIDAK menghalangi kamera!\n"
         "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Jalan pertigaan otomatis menusuk tepat ke kaveling di `(0, 0, 1.5)` lengkap rumah tetangga kiri-kanan & batas lahan. Tampilkan mobil `H.car` melaju di jalan pertigaan, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop(H.world, 0, 0, 1.5, {name:'KEDAI KOPI'})`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
-        "   - Topik **properti (lahan sempit, bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB bangun diorama miniatur arsitektur ala v4: `H.env('city')` (sudah lengkap alas tanah tebal, trotoar paving, tiang listrik+kabel, lampu jalan, burung, bunga), `H.building` (sudah atap genteng `gableRoof`, jendela, teras, AC!), `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, **`H.dimLabel`** untuk ukuran lahan (`'10 m'`, `'16 m'`), **`H.wrongX`** saat menunjukkan kesalahan tata letak, dan **`H.flowPath`** untuk titik aliran pelanggan/akses!\n"
+        "   - **ATURAN LINGKUNGAN 360° PENUH (ANTI LAHAN KOSONG!)**:\n"
+        "     * Topik **lahan sempit (lebar 3m / 4m / 5m / 6m)** -> WAJIB awali dengan `var lot = H.narrowLot(H.world, 4.2);`! Ini **SUDAH** membuat lingkungan kota 360° lengkap **2 rumah tetangga 2 lantai kiri-kanan rapat**, tembok pembatas `H.fence`, label `'4 m'`, deretan rumah belakang, pohon, jalan raya, mobil lalu-lalang, dan pejalan kaki! Untuk rumah utama di tengah (`x = 0`), **WAJIB** pakai `H.neighborHouse(H.world, 0, 0, -1.0, {w:3.5, d:6.4, stories:2, wall:0xffffff, roof:0x2a9d8f, toren:false, fence:false})` atau `H.building` (jangan cuma `H.box` polos tanpa pintu/jendela/atap!) lengkap mobil di carport (`z = 4.2`), taman kering belakang, & orang `H.person` di depan! **JANGAN** memanggil `H.neighborHouse` lagi di `|x| < 10 && |x| > 1.0`, **JANGAN** menambah `H.dimLabel` dobel `'4 m'`, **JANGAN** memanggil `H.cozyRoom` di dalam diorama luar, dan **JANGAN** taruh `H.prop('gift'|'coffee'|'lamp')` di atas atap!\n"
+        "     * Topik **properti (bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB `H.env('city')` (otomatis penuh rumah tetangga 360° kiri-kanan-belakang-seberang, pagar, toren air, pohon, tiang listrik+kabel tepi, lampu jalan, bunga, lalu lintas mobil/motor, pejalan kaki, & burung!). Pakai `H.building`, `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, `H.dimLabel`, `H.wrongX`, `H.flowPath`!\n"
         "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
         "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
         "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
         "4. **KAMERA LEBAR, BERSIH & ANTI OVER-ZOOM**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame — **`dist` WAJIB `19..32`** (overview `25..31`, highlight `19..23`, `elDeg` `24..44`, `fov` `48`, `azDeg` `-38..38`)! **DILARANG** zoom terlalu dekat (`dist < 19`) agar seluruh bangunan/toko/karakter terlihat utuh dan lega di layar 9:16 tanpa terpotong atau terhalang tiang/pohon!\n"
         "5. **WAJIB ANIMASI PADAT & BERANEKA GAMBAR UNTUK SEMUA " + str(len(scenes)) + " BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**:\n"
         "   - Karena video padat (30–40 beat), bangun **6–10 grup visual/properti berbeda** (mis. `H.prop`, `H.barChart3D`, `H.coinStack`, `H.burst`, `H.person`, `H.car`, `H.motorbike`, `H.wrongX`, `H.flowPath`, `H.dimLabel`) + **array koreografi kamera/aksi 8–12 entri** (diakses AMAN dengan `arr[si % arr.length]`!) agar kode tetap ringkas tanpa terpotong namun SETIAP beat terasa berubah dan hidup!\n"
-        "   - Gunakan `H.showBeat(grp, si, [awal, akhir], p)` untuk mengganti properti/zona antar beat, hidupkan dengan `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath(car, pts, 0.22, t)`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
+        "   - Gunakan `H.showBeat(grp, si, [awal, akhir], p)` untuk mengganti properti/zona antar beat, panggil `H.animBob`, `H.animSpin`, `H.animPulse` di `buildWorld`, pakai `H.drivePath(car, pts, 0.22, t)` di `updateWorld`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
         "API HELPER `H` TERSEDIA:\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
         "- `H.nalaChar(p, x, y, z, {scale, nala, head, body, shoe, dress, glasses, expr, talking})` -> `{group, setExpr(expr, isTalk)}` (karakter 3D Pixar berkedip & bicara!)\n"
         "- Animasi & pergantian beat: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
         "- Properti & grafik: `H.prop(p, 'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`\n"
-        "- Diorama arsitektur v4: `H.gableRoof(p, w, d, h, x, y, z, color, ridgeZ)`, `H.windowUnit(p, x, y, z, ry, w, h)`, `H.doorUnit(p, x, y, z, ry, color, w, h)`, `H.motorbike(p, x, y, z, ry, color)`, `H.lampPost(p, x, y, z, ry)`, `H.flowerBed(p, x, y, z, w, d, n)`, `H.contactShadow(p, w, d, x, z, y)`, `H.wrongX(p, x, y, z, scale)`, `H.flowPath(p, pts, color, count)`, `H.dimLabel(p, p1, p2, text)`\n"
+        "- Diorama arsitektur v4 & lingkungan 360°: `H.narrowLot(p, lotWidth)` -> `{group, lotWidth, leftX, rightX}`, `H.neighborHouse(p, x, y, z, {stories, w, d, wall, roof, ry, toren, fence})`, `H.fence(p, x1, z1, x2, z2, h, color)`, `H.gableRoof(p, w, d, h, x, y, z, color, ridgeZ)`, `H.windowUnit(p, x, y, z, ry, w, h)`, `H.doorUnit(p, x, y, z, ry, color, w, h)`, `H.motorbike(p, x, y, z, ry, color)`, `H.lampPost(p, x, y, z, ry)`, `H.flowerBed(p, x, y, z, w, d, n)`, `H.contactShadow(p, w, d, x, z, y)`, `H.wrongX(p, x, y, z, scale)`, `H.flowPath(p, pts, color, count)`, `H.dimLabel(p, p1, p2, text)`\n"
         "- `H.tJunction(p)` -> `{group, lotPos:{x:0,y:0,z:1.5}}` | `H.lotOutline(p, w, d, x, z, color)` | `H.shop(p, x, y, z, {w, d, h, wall, stripe, name, signBg})` | `H.coinStack(p, x, y, z, count)`\n"
         "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})` -> `{group, body, head, leftArm, rightArm, leftLeg, rightLeg, pose(t, 'walk'|'wave'|'talk'|'cheer'|'point'|'think')}`\n"
         "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})` (default Merah Putih Indonesia, auto-waving!)\n"
