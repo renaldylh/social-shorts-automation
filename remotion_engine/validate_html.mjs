@@ -356,6 +356,12 @@ async function main() {
       if (maxBuckets < 4) {
         return failOut(`Visual 3D terlalu monoton (${maxBuckets} kelompok warna, wajib >= 4). Tambahkan variasi warna objek nyata & lingkungan diorama!`);
       }
+      for (let i = 0; i < camSamples.length; i++) {
+        const s = camSamples[i] || {};
+        if (typeof s.buckets === "number" && s.buckets < 3) {
+          return failOut(`Frame 3D ke-${i + 1} kosong/latar polos (hanya ${s.buckets} warna)! Pastikan kamera selalu mengarah ke objek nyata di panggung, bukan langit/dinding kosong.`);
+        }
+      }
       let maxCamDelta = 0;
       for (let i = 0; i < camSamples.length; i++) {
         for (let j = i + 1; j < camSamples.length; j++) {
@@ -380,6 +386,12 @@ async function main() {
       const maxBuckets = Math.max(s1.buckets || 0, s2.buckets || 0);
       if (maxBuckets < 3) {
         return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 3). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
+      }
+      for (let i = 0; i < camSamples.length; i++) {
+        const s = camSamples[i] || {};
+        if (typeof s.buckets === "number" && s.buckets < 3) {
+          return failOut(`Frame 2D ke-${i + 1} kosong/latar polos (hanya ${s.buckets} warna)! Wajib gambar objek nyata di setiap shot.`);
+        }
       }
       if (g1.length && g2.length && g1.join("|") === g2.join("|")) {
         return failOut("Canvas 2D tampak statis (tidak berubah antara t=24% dan t=42%).");

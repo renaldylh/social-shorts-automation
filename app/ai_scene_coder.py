@@ -1671,6 +1671,21 @@ var H = {
       H.cyl(g, 0.43, 0.43, 0.10, 0, 1.06, 0, 0xf8fafc, { seg: 16 });
       H.cyl(g, 0.38, 0.36, 0.34, 0, 0.52, 0, 0x16a34a, { seg: 16, cast: false });
       H.cyl(g, 0.04, 0.04, 0.65, 0.08, 1.28, 0, 0xef4444, { rz: -0.18, seg: 8, cast: false });
+    } else if (k === "house" || k === "rumah" || k === "void"){
+      // Miniatur rumah potongan terbuka (tampak ruang, jendela biru, void atas & panah aliran udara!)
+      H.box(g, 1.9, 0.14, 1.4, 0, 0.07, 0, 0x94a3b8);
+      H.box(g, 1.8, 1.2, 0.12, 0, 0.72, -0.62, 0xfff3d6);
+      H.box(g, 0.12, 1.2, 1.32, -0.86, 0.72, 0, 0xfde68a);
+      H.box(g, 0.12, 1.2, 1.32, 0.86, 0.72, 0, 0xfde68a);
+      H.box(g, 0.08, 0.48, 0.52, -0.90, 0.76, 0.05, 0x38bdf8, { emissive: 0x0ea5e9, emissiveIntensity: 0.25, cast: false });
+      // Atap miring kiri-kanan dengan lubang void di tengah
+      H.box(g, 0.86, 0.14, 1.62, -0.58, 1.44, 0, 0xc8553d, { rz: 0.38 });
+      H.box(g, 0.86, 0.14, 1.62, 0.58, 1.44, 0, 0xc8553d, { rz: -0.38 });
+      // Panah aliran udara hijau naik keluar melalui void
+      var airA = H.group(g, 0, 0.85, 0.05);
+      H.cyl(airA, 0.07, 0.07, 0.95, 0, 0.42, 0, 0x10b981, { emissive: 0x059669, emissiveIntensity: 0.35, seg: 10, cast: false });
+      H.cone(airA, 0.19, 0.34, 0, 0.98, 0, 0x10b981, { emissive: 0x059669, emissiveIntensity: 0.35, seg: 10, cast: false });
+      _autoUpdaters.push(function(t){ airA.position.y = 0.65 + ((t * 0.7) % 0.65); });
     } else {
       H.cyl(g, 0.65, 0.65, 0.18, 0, 0.75, 0, 0xfacc15, { rx: Math.PI / 2, metalness: 0.65, roughness: 0.22, seg: 18 });
     }
@@ -1780,19 +1795,36 @@ var H = {
     H._isCozyRoom = true;
     H._hasBackWall = true;
     var bgCol = v === "teras" ? 0xdbeafe : (v === "dapur" ? 0xfef9c3 : 0xeef6ff);
-    H.setSky(bgCol, 42, 130);
+    H.setSky(bgCol, 95, 240);
     hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0xcbd5e1); hemi.intensity = 1.25;
     sun.color.setHex(0xffffff); sun.intensity = 1.85;
-    H.plane(g, 40, 40, 0, 0, 2, 0xe2e8f0, { mat: H.mat(0xe2e8f0, { plain: true, roughness: 0.95 }) });
+    H.plane(g, 80, 80, 0, 0, 2, 0xe2e8f0, { mat: H.mat(0xe2e8f0, { plain: true, roughness: 0.95 }) });
     var wallCol = v === "teras" ? 0xd1fae5 : (v === "dapur" ? 0xfef3c7 : 0xf8fafc);
+    var sideWallCol = v === "teras" ? 0xa7f3d0 : (v === "dapur" ? 0xfde68a : 0xe0f2fe);
     var backWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(32, 16),
+      new THREE.PlaneGeometry(64, 30),
       H.mat(wallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
     );
-    backWall.position.set(0, 8.0, -5.8);
+    backWall.position.set(0, 15.0, -5.8);
     backWall.castShadow = false; backWall.receiveShadow = true;
     g.add(backWall);
-    H.box(g, 32, 0.36, 0.24, 0, 0.18, -5.65, 0x38bdf8, { plain: true, cast: false, roughness: 0.9 });
+    var leftWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(44, 30),
+      H.mat(sideWallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
+    );
+    leftWall.position.set(-16, 15.0, 12);
+    leftWall.rotation.y = Math.PI / 2;
+    leftWall.castShadow = false;
+    g.add(leftWall);
+    var rightWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(44, 30),
+      H.mat(sideWallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
+    );
+    rightWall.position.set(16, 15.0, 12);
+    rightWall.rotation.y = -Math.PI / 2;
+    rightWall.castShadow = false;
+    g.add(rightWall);
+    H.box(g, 64, 0.36, 0.24, 0, 0.18, -5.65, 0x38bdf8, { plain: true, cast: false, roughness: 0.9 });
     // Karpet geometris modern
     H.cyl(g, 3.8, 3.8, 0.04, 0, 0.02, 1.2, 0xbae6fd, { plain: true, seg: 32, sz: 0.72, cast: false, roughness: 0.95 });
     // Papan/Bingkai visual minimalis di dinding
@@ -2267,73 +2299,89 @@ var H = {
     }
     return clamp01(t / Math.max(0.5, DURATION));
   },
-  focusObj: function(obj, azDeg, elDeg, dist, fov){
-    if (!obj){
-      H.trackCam(0, 1.6, 0, azDeg, elDeg, dist == null ? 18 : dist, fov);
-      return;
-    }
+  _safeObjTarget: function(obj){
+    var defX = 0, defY = H._isCozyRoom ? 1.8 : 1.9, defZ = H._isCozyRoom ? 1.2 : 0.4;
+    if (!obj) return { x: defX, y: defY, z: defZ, r: 1.4 };
     try {
       var targetObj = obj.group ? obj.group : obj;
       targetObj.updateWorldMatrix(true, true);
       var box = new THREE.Box3().setFromObject(targetObj);
-      if (box.isEmpty()){
-        H.trackCam(0, 1.6, 0, azDeg, elDeg, dist == null ? 18 : dist, fov);
-        return;
-      }
+      if (box.isEmpty()) return { x: defX, y: defY, z: defZ, r: 1.4 };
       var center = new THREE.Vector3();
       var size = new THREE.Vector3();
       box.getCenter(center);
       box.getSize(size);
-      var radius = Math.max(0.8, size.length() * 0.5);
-      var reqDist = dist == null ? (H._isCozyRoom ? 10.5 : 13.0) : dist;
-      var safeDist = Math.max(reqDist, radius * 2.4 + 3.0);
-      H.trackCam(center.x, center.y, center.z, azDeg, elDeg, safeDist, fov);
+      var cx = isFinite(center.x) ? center.x : defX;
+      var cy = isFinite(center.y) ? center.y : defY;
+      var cz = isFinite(center.z) ? center.z : defZ;
+      var rad = isFinite(size.length()) ? clamp(size.length() * 0.5, 0.6, 3.2) : 1.4;
+      if (H._isCozyRoom){
+        cx = clamp(cx, -3.8, 3.8);
+        cy = clamp(cy, 1.0, 3.2);
+        cz = clamp(cz, -0.5, 3.0);
+      } else {
+        cy = clamp(cy, 0.6, 12.0);
+      }
+      return { x: cx, y: cy, z: cz, r: rad };
     } catch(_e){
-      H.trackCam(0, 1.6, 0, azDeg, elDeg, dist == null ? 18 : dist, fov);
+      return { x: defX, y: defY, z: defZ, r: 1.4 };
     }
+  },
+  focusObj: function(obj, azDeg, elDeg, dist, fov){
+    var tg = H._safeObjTarget(obj);
+    var reqDist = (dist == null || !isFinite(dist)) ? (H._isCozyRoom ? 10.5 : 13.0) : dist;
+    var safeDist = Math.max(reqDist, tg.r * 2.2 + 2.8);
+    if (H._isCozyRoom) safeDist = clamp(safeDist, 8.2, 20.5);
+    H.trackCam(tg.x, tg.y, tg.z, azDeg, elDeg, safeDist, fov);
   },
   camShot: function(shotP, obj, opts){
     opts = opts || {};
     var p = clamp01(shotP == null || isNaN(shotP) ? 0.5 : shotP);
-    var az0 = (opts.az0 == null || isNaN(opts.az0)) ? -26 : opts.az0;
-    var az1 = (opts.az1 == null || isNaN(opts.az1)) ? 26 : opts.az1;
-    var elW = (opts.elWide == null || isNaN(opts.elWide)) ? (H._isCozyRoom ? 20 : 30) : opts.elWide;
-    var elC = (opts.elClose == null || isNaN(opts.elClose)) ? (H._isCozyRoom ? 15 : 18) : opts.elClose;
-    var dW = (opts.distWide == null || isNaN(opts.distWide)) ? (H._isCozyRoom ? 21 : 30) : opts.distWide;
-    var dC = (opts.distClose == null || isNaN(opts.distClose)) ? (H._isCozyRoom ? 9.2 : 11.2) : opts.distClose;
-    var fov = (opts.fov == null || isNaN(opts.fov)) ? 48 : opts.fov;
+    var az0 = (opts.az0 == null || isNaN(opts.az0)) ? -22 : opts.az0;
+    var az1 = (opts.az1 == null || isNaN(opts.az1)) ? 22 : opts.az1;
+    var elW = (opts.elWide == null || isNaN(opts.elWide)) ? (H._isCozyRoom ? 18 : 28) : opts.elWide;
+    var elC = (opts.elClose == null || isNaN(opts.elClose)) ? (H._isCozyRoom ? 14 : 18) : opts.elClose;
+    var dW = (opts.distWide == null || isNaN(opts.distWide)) ? (H._isCozyRoom ? 18.5 : 28) : opts.distWide;
+    var dC = (opts.distClose == null || isNaN(opts.distClose)) ? (H._isCozyRoom ? 9.5 : 11.2) : opts.distClose;
+    if (H._isCozyRoom){
+      dW = clamp(dW, 14.5, 20.5);
+      dC = clamp(dC, 8.4, 12.2);
+    }
+    var fov = (opts.fov == null || isNaN(opts.fov)) ? 46 : opts.fov;
     var az = lerp(az0, az1, smooth(0, 1, p));
-    var el, d;
-    if (p < 0.24){
-      var k = smooth(0, 1, p / 0.24);
-      el = lerp(elW, elC, k * 0.35);
-      d = lerp(dW, dW * 0.88, k);
-    } else if (p < 0.74){
-      var k2 = smooth(0, 1, (p - 0.24) / 0.50);
-      el = lerp(elW * 0.9, elC, Math.sin(k2 * Math.PI));
-      d = lerp(dW * 0.85, dC, Math.sin(k2 * Math.PI * 0.85));
-    } else {
-      var k3 = smooth(0, 1, (p - 0.74) / 0.26);
-      el = lerp(elC, elW, k3);
-      d = lerp(dC * 1.15, dW, k3);
-    }
-    if (obj && p >= 0.18 && p <= 0.84){
-      H.focusObj(obj, az, el, d, fov);
-    } else {
-      H.trackCam(0, H._isCozyRoom ? 1.8 : 1.9, H._isCozyRoom ? 1.2 : 0.4, az, el, d, fov);
-    }
+    var wave = Math.sin(p * Math.PI);
+    var focusBlend = smooth(0, 1, clamp01(wave * 1.35));
+    var baseX = 0, baseY = H._isCozyRoom ? 1.85 : 1.9, baseZ = H._isCozyRoom ? 1.2 : 0.4;
+    var tg = H._safeObjTarget(obj);
+    var tx = lerp(baseX, tg.x, focusBlend);
+    var ty = lerp(baseY, tg.y, focusBlend);
+    var tz = lerp(baseZ, tg.z, focusBlend);
+    var el = lerp(elW, elC, focusBlend);
+    var closeSafe = Math.max(dC, tg.r * 2.1 + 2.8);
+    if (H._isCozyRoom) closeSafe = clamp(closeSafe, 8.4, 13.5);
+    var d = lerp(dW, closeSafe, focusBlend);
+    H.trackCam(tx, ty, tz, az, el, d, fov);
   },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
     H._camCalled = true;
     tx = isFinite(tx) ? tx : 0; ty = isFinite(ty) ? ty : 1.8; tz = isFinite(tz) ? tz : 0;
     var azFinal = isFinite(azDeg) ? azDeg : 0;
-    if (H._isCozyRoom || H._hasBackWall){
+    if (H._isCozyRoom){
+      tx = clamp(tx, -4.2, 4.2);
+      ty = clamp(ty, 0.9, 3.8);
+      tz = clamp(tz, -1.2, 3.4);
+      if (Math.abs(azFinal) > 36) azFinal = Math.sin(azFinal * Math.PI / 180) * 36;
+    } else if (H._hasBackWall){
       if (Math.abs(azFinal) > 52) azFinal = Math.sin(azFinal * Math.PI / 180) * 52;
+      ty = clamp(ty, 0.5, 14.0);
+    } else {
+      ty = clamp(ty, 0.5, 14.0);
     }
     var azr = azFinal * Math.PI / 180;
     var elr = clamp(isFinite(elDeg) ? elDeg : 26, 10, 58) * Math.PI / 180;
     var minDist = H._isCozyRoom ? 7.5 : 8.5;
-    var d = clamp(isFinite(dist) ? dist : 24, minDist, 56);
+    var maxDist = H._isCozyRoom ? 20.5 : 44;
+    var d = clamp(isFinite(dist) ? dist : (H._isCozyRoom ? 17.5 : 24), minDist, maxDist);
     var targetFov = clamp(isFinite(fov) ? fov : 48, 40, 58);
     if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     camera.position.set(
@@ -3889,7 +3937,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "- Storyboard & Kamera Tracking Objek: `H.shotIndex(si)`, `H.shotProgress(t)`, `H.focusObj(obj, azDeg, elDeg, dist, fov)`, `H.camShot(shotP, heroObj, {az0, az1, elWide, elClose, distWide, distClose, fov})`, `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`\n"
         "- Babak multi-adegan: `H.createAct(idx)` -> Group, `H.setAct(idx)`\n"
         "- Objek nyata detail: `H.plant(p, x, y, z, s, 'pot'|'sprout'|'flower'|'bush')` -> Group | `H.bowl(p, x, y, z, s, {fill:'soup'|'rice'|'fruit'|'water'|'seeds', color, rimColor})` -> Group | `H.sun3D(p, x, y, z, s)` -> Group | `H.crowd(p, count, cx, cz, spread)` -> Group\n"
-        "- Properti sehari-hari & grafik: `H.prop(p, 'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
+        "- Properti sehari-hari & grafik: `H.prop(p, 'house'|'void'|'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
         "- Hewan 3D organik halus: `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
         "- `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` -> Group (`setExpr(expr, isTalk)`)\n"
