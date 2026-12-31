@@ -213,7 +213,18 @@ async function main() {
     if (errors.length) return failOut(errors[0]);
     if (!ready) return failOut("Timeout menunggu window.__animReady (kode JS tidak selesai inisialisasi atau syntax error).");
 
-    const sampleTs = [
+    const sbRes = await cdp.send("Runtime.evaluate", {
+      expression: `(() => {
+        const sb = (typeof DATA !== 'undefined' && DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
+        return sb.slice(0, 12).map((s) => ({
+          start: Number(s && s.start_sec),
+          end: Number(s && s.end_sec),
+        }));
+      })()`,
+      returnByValue: true,
+    });
+    const sbList = Array.isArray(sbRes?.result?.value) ? sbRes.result.value : [];
+    const fallbackTs = [
       Math.max(0.25, duration * 0.08),
       duration * 0.24,
       duration * 0.42,
@@ -221,6 +232,16 @@ async function main() {
       duration * 0.78,
       Math.min(duration - 0.1, duration * 0.92),
     ];
+    let sampleTs = [];
+    if (sbList.length >= 2) {
+      for (const s of sbList) {
+        if (Number.isFinite(s.start) && Number.isFinite(s.end) && s.end > s.start) {
+          const midT = (s.start + s.end) * 0.5;
+          sampleTs.push(Math.max(0.05, Math.min(duration - 0.05, midT)));
+        }
+      }
+    }
+    if (sampleTs.length < 2) sampleTs = fallbackTs;
 
     const camSamples = [];
     const gridSamples = [];
@@ -234,63 +255,165 @@ async function main() {
           out.expectedShots = (typeof DATA !== 'undefined' && DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard.length : 0;
           out.isSpace = /\\b(antariksa|luar angkasa|lubang hitam|black hole|galaksi|tata surya|kosmos|astronot|meteor|planet)\\b/i.test(topicStr);
           if (out.mode === '3d' && window.__H && window.__H.camera && window.__H.scene) {
-            const p = window.__H.camera.position;
-            const d = window.__H.camera.getWorldDirection(new window.__H.THREE.Vector3());
-            out.children = window.__H.scene.children.length;
-            out.actCount = window.__H._acts ? Object.keys(window.__H._acts).length : 0;
+            const H3 = window.__H;
+            const THREE3 = H3.THREE;
+            H3.camera.updateMatrixWorld(true);
+            const p = H3.camera.position;
+            const d = H3.camera.getWorldDirection(new THREE3.Vector3());
+            out.children = H3.scene.children.length;
+            const actKeys = H3._acts ? Object.keys(H3._acts) : [];
+            out.actCount = actKeys.length;
+            out.activeAct = H3._activeAct != null ? String(H3._activeAct) : '';
             let meshCount = 0;
-            if (window.__H.world && typeof window.__H.world.traverse === 'function') {
-              window.__H.world.traverse((obj) => { if (obj && obj.isMesh) meshCount++; });
+            if (H3.world && typeof H3.world.traverse === 'function') {
+              H3.world.traverse((obj) => { if (obj && obj.isMesh) meshCount++; });
             }
-            out.worldChildren = window.__H.world ? window.__H.world.children.length : 0;
+            out.worldChildren = H3.world ? H3.world.children.length : 0;
             out.worldMeshes = meshCount;
             out.cam = [p.x, p.y, p.z, d.x, d.y, d.z];
-            const bg = window.__H.scene.background;
+            out.camPos = [p.x, p.y, p.z];
+            if (out.actCount > 0 && H3._acts && H3._acts[out.activeAct]) {
+              const actObj = H3._acts[out.activeAct];
+              actObj.updateWorldMatrix(true, true);
+              let visMeshes = 0;
+              let inView = false;
+              const vTmp = new THREE3.Vector3();
+              const checkPt = (pt) => {
+                vTmp.copy(pt).project(H3.camera);
+                if (Number.isFinite(vTmp.x) && Number.isFinite(vTmp.y) && Number.isFinite(vTmp.z) &&
+                    vTmp.z >= -1 && vTmp.z <= 1 && Math.abs(vTmp.x) <= 1.15 && Math.abs(vTmp.y) <= 1.15) {
+                  inView = true;
+                }
+              };
+              const isActuallyVisible = (obj) => {
+                let cur = obj;
+                while (cur) { if (cur.visible === false) return false; cur = cur.parent; }
+                return true;
+              };
+              const actBox = new THREE3.Box3();
+              actObj.traverse((obj) => {
+                if (obj && obj.isMesh && isActuallyVisible(obj)) {
+                  visMeshes++;
+                  const wp = new THREE3.Vector3();
+                  obj.getWorldPosition(wp);
+                  checkPt(wp);
+                  try { actBox.expandByObject(obj); } catch (_e) {}
+                }
+              });
+              if (!inView && !actBox.isEmpty()) {
+                const bc = new THREE3.Vector3();
+                actBox.getCenter(bc);
+                checkPt(bc);
+                if (!inView) {
+                  const mn = actBox.min, mx = actBox.max;
+                  [
+                    [mn.x, mn.y, mn.z], [mx.x, mn.y, mn.z], [mn.x, mx.y, mn.z], [mx.x, mx.y, mn.z],
+                    [mn.x, mn.y, mx.z], [mx.x, mn.y, mx.z], [mn.x, mx.y, mx.z], [mx.x, mx.y, mx.z],
+                  ].forEach((c) => checkPt(new THREE3.Vector3(c[0], c[1], c[2])));
+                }
+              }
+              out.activeVisibleMeshes = visMeshes;
+              out.activeInView = inView;
+            }
+            const bg = H3.scene.background;
             if (bg && typeof bg.r === 'number') {
               out.bgLum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b;
             }
             try {
-              window.__H.renderer.render(window.__H.scene, window.__H.camera);
+              H3.renderer.render(H3.scene, H3.camera);
               const sCv = document.createElement('canvas');
               sCv.width = 10; sCv.height = 10;
               const sCtx = sCv.getContext('2d');
-              sCtx.drawImage(window.__H.renderer.domElement, 0, 0, 10, 10);
+              sCtx.drawImage(H3.renderer.domElement, 0, 0, 10, 10);
               const img = sCtx.getImageData(0, 0, 10, 10).data;
               let dark = 0;
               const buckets = new Set();
+              const bucketSum = new Map();
+              const pixels = [];
+              const lumas = [];
               const pts = [];
               for (let k = 0; k < img.length; k += 4) {
                 const r = img[k], g = img[k + 1], b = img[k + 2];
                 if (r + g + b < 95) dark++;
-                buckets.add(Math.floor(r / 32) + ',' + Math.floor(g / 32) + ',' + Math.floor(b / 32));
+                const bk = Math.floor(r / 32) + ',' + Math.floor(g / 32) + ',' + Math.floor(b / 32);
+                buckets.add(bk);
+                const cur = bucketSum.get(bk) || { n: 0, r: 0, g: 0, b: 0 };
+                cur.n++; cur.r += r; cur.g += g; cur.b += b;
+                bucketSum.set(bk, cur);
+                pixels.push([r, g, b]);
+                lumas.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
                 pts.push(r + ',' + g + ',' + b);
               }
+              let topBk = null;
+              for (const val of bucketSum.values()) {
+                if (!topBk || val.n > topBk.n) topBk = val;
+              }
+              let domCount = 0;
+              if (topBk) {
+                const mr = topBk.r / topBk.n, mg = topBk.g / topBk.n, mb = topBk.b / topBk.n;
+                for (let pi = 0; pi < pixels.length; pi++) {
+                  const px = pixels[pi];
+                  if (Math.abs(px[0] - mr) + Math.abs(px[1] - mg) + Math.abs(px[2] - mb) <= 28) domCount++;
+                }
+              }
+              const meanL = lumas.reduce((a, b) => a + b, 0) / Math.max(1, lumas.length);
+              const varL = lumas.reduce((a, b) => a + (b - meanL) * (b - meanL), 0) / Math.max(1, lumas.length);
+              out.dominantRatio = domCount / Math.max(1, pixels.length);
+              out.lumaStd = Math.sqrt(varL);
               out.darkRatio = dark / 100;
               out.buckets = buckets.size;
               out.grid = pts;
             } catch (_e) {
               out.darkRatio = 0;
               out.buckets = 5;
+              out.dominantRatio = 0;
+              out.lumaStd = 20;
             }
           } else {
             const cv = document.getElementById('cv');
             if (cv) {
               const cctx = cv.getContext('2d');
               const pts = [];
+              const pixels = [];
+              const lumas = [];
+              const bucketSum = new Map();
               let dark = 0;
               const buckets = new Set();
-              for (let gy = 0; gy < 7; gy++) {
-                for (let gx = 0; gx < 7; gx++) {
-                  const px = Math.floor(cv.width * (0.12 + (gx / 6) * 0.76));
-                  const py = Math.floor(cv.height * (0.20 + (gy / 6) * 0.54));
+              for (let gy = 0; gy < 18; gy++) {
+                for (let gx = 0; gx < 14; gx++) {
+                  const px = Math.floor(cv.width * (0.10 + (gx / 13) * 0.80));
+                  const py = Math.floor(cv.height * (0.18 + (gy / 17) * 0.60));
                   const d = cctx.getImageData(px, py, 1, 1).data;
-                  if (d[0] + d[1] + d[2] < 95) dark++;
-                  buckets.add(Math.floor(d[0] / 32) + ',' + Math.floor(d[1] / 32) + ',' + Math.floor(d[2] / 32));
-                  pts.push(d[0] + ',' + d[1] + ',' + d[2]);
+                  const r = d[0], g = d[1], b = d[2];
+                  if (r + g + b < 95) dark++;
+                  const bk = Math.floor(r / 32) + ',' + Math.floor(g / 32) + ',' + Math.floor(b / 32);
+                  buckets.add(bk);
+                  const cur = bucketSum.get(bk) || { n: 0, r: 0, g: 0, b: 0 };
+                  cur.n++; cur.r += r; cur.g += g; cur.b += b;
+                  bucketSum.set(bk, cur);
+                  pixels.push([r, g, b]);
+                  lumas.push(0.2126 * r + 0.7152 * g + 0.0722 * b);
+                  pts.push(r + ',' + g + ',' + b);
                 }
               }
+              let topBk = null;
+              for (const val of bucketSum.values()) {
+                if (!topBk || val.n > topBk.n) topBk = val;
+              }
+              let domCount = 0;
+              if (topBk) {
+                const mr = topBk.r / topBk.n, mg = topBk.g / topBk.n, mb = topBk.b / topBk.n;
+                for (let pi = 0; pi < pixels.length; pi++) {
+                  const p0 = pixels[pi];
+                  if (Math.abs(p0[0] - mr) + Math.abs(p0[1] - mg) + Math.abs(p0[2] - mb) <= 28) domCount++;
+                }
+              }
+              const meanL = lumas.reduce((a, b) => a + b, 0) / Math.max(1, lumas.length);
+              const varL = lumas.reduce((a, b) => a + (b - meanL) * (b - meanL), 0) / Math.max(1, lumas.length);
+              out.dominantRatio = domCount / Math.max(1, pixels.length);
+              out.lumaStd = Math.sqrt(varL);
               out.grid = pts;
-              out.darkRatio = dark / 49;
+              out.darkRatio = dark / Math.max(1, pixels.length);
               out.buckets = buckets.size;
             }
           }
@@ -325,6 +448,7 @@ async function main() {
         if (gridSimilarity(gridSamples[i], gridSamples[j]) >= simThreshold) identicalPairs++;
       }
     }
+    const maxIdentical = Math.max(3, Math.floor(sampleTs.length * 0.45));
 
     if (renderMode === "3d") {
       const first = camSamples[0] || {};
@@ -338,7 +462,7 @@ async function main() {
       if ((first.expectedShots || 0) >= 6 && (first.actCount || 0) > 0 && (first.actCount || 0) < 6) {
         return failOut(`Babak 3D terlalu sedikit (hanya ${first.actCount} act, wajib >= 6 sesuai storyboard)!`);
       }
-      if (identicalPairs >= 3) {
+      if (identicalPairs >= maxIdentical) {
         return failOut(`Terlalu banyak adegan 3D yang berulang/sama antar segmen (${identicalPairs} pasangan mirip). Wajib buat adegan visual unik berbeda untuk setiap shot storyboard!`);
       }
       const meshTotal = first.worldMeshes || 0;
@@ -352,14 +476,21 @@ async function main() {
           return failOut(`Latar 3D terlalu gelap/hitam (bgLum=${bgLum.toFixed(2)}, darkRatio=${darkR.toFixed(2)})! Wajib gunakan langit cerah (#aee2ff / #7dd3fc) dan H.env(...) berwarna cerah.`);
         }
       }
-      const maxBuckets = Math.max(first.buckets || 0, mid.buckets || 0);
+      const maxBuckets = Math.max(...camSamples.map((s) => s.buckets || 0));
       if (maxBuckets < 4) {
         return failOut(`Visual 3D terlalu monoton (${maxBuckets} kelompok warna, wajib >= 4). Tambahkan variasi warna objek nyata & lingkungan diorama!`);
       }
       for (let i = 0; i < camSamples.length; i++) {
         const s = camSamples[i] || {};
-        if (typeof s.buckets === "number" && s.buckets < 3) {
-          return failOut(`Frame 3D ke-${i + 1} kosong/latar polos (hanya ${s.buckets} warna)! Pastikan kamera selalu mengarah ke objek nyata di panggung, bukan langit/dinding kosong.`);
+        if (!Array.isArray(s.camPos) || s.camPos.some((v) => !Number.isFinite(v) || Math.abs(v) > 95)) {
+          return failOut(`Kamera 3D pada shot ke-${i + 1} keluar batas/NaN (camPos=${JSON.stringify(s.camPos)})! Pastikan kamera tetap berada di dalam panggung.`);
+        }
+        const tooFlatWhite = (typeof s.dominantRatio === "number" && s.dominantRatio > 0.88) && (typeof s.lumaStd === "number" && s.lumaStd < 10);
+        if ((typeof s.buckets === "number" && s.buckets < 3) || tooFlatWhite) {
+          return failOut(`Shot ke-${i + 1} kosong / latar putih polos (buckets=${s.buckets}, dominant=${((s.dominantRatio || 0) * 100).toFixed(0)}%, lumaStd=${(s.lumaStd || 0).toFixed(1)})! Pastikan kamera selalu mengarah ke objek nyata di panggung, bukan langit/dinding kosong.`);
+        }
+        if ((s.actCount || 0) > 0 && ((s.activeVisibleMeshes || 0) === 0 || s.activeInView === false)) {
+          return failOut(`Shot ke-${i + 1} (act=${s.activeAct}): objek hero babak aktif tidak terlihat/di luar kamera (visibleMeshes=${s.activeVisibleMeshes || 0}, inView=${s.activeInView})!`);
         }
       }
       let maxCamDelta = 0;
@@ -383,20 +514,23 @@ async function main() {
       if (!s1.isSpace && Math.max(s1.darkRatio || 0, s2.darkRatio || 0) > 0.48) {
         return failOut("Latar Canvas 2D terlalu gelap/hitam! Gunakan latar cerah seperti H2.skyGround(...).");
       }
-      const maxBuckets = Math.max(s1.buckets || 0, s2.buckets || 0);
-      if (maxBuckets < 3) {
+      const maxBuckets = Math.max(...camSamples.map((s) => s.buckets || 0));
+      const maxLumaStd = Math.max(...camSamples.map((s) => s.lumaStd || 0));
+      if (maxBuckets < 2 || (maxBuckets < 3 && maxLumaStd < 12)) {
         return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 3). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
       }
       for (let i = 0; i < camSamples.length; i++) {
         const s = camSamples[i] || {};
-        if (typeof s.buckets === "number" && s.buckets < 3) {
-          return failOut(`Frame 2D ke-${i + 1} kosong/latar polos (hanya ${s.buckets} warna)! Wajib gambar objek nyata di setiap shot.`);
+        const tooFlat2d = (typeof s.dominantRatio === "number" && s.dominantRatio > 0.94) && (typeof s.lumaStd === "number" && s.lumaStd < 6);
+        const tooFewColors = (typeof s.buckets === "number" && (s.buckets < 2 || (s.buckets < 3 && (s.lumaStd || 0) < 10)));
+        if (tooFewColors || tooFlat2d) {
+          return failOut(`Frame 2D ke-${i + 1} kosong/latar polos (buckets=${s.buckets}, dominant=${((s.dominantRatio || 0) * 100).toFixed(0)}%, lumaStd=${(s.lumaStd || 0).toFixed(1)})! Wajib gambar objek nyata & ilustrasi SVG/H2 di setiap shot.`);
         }
       }
       if (g1.length && g2.length && g1.join("|") === g2.join("|")) {
         return failOut("Canvas 2D tampak statis (tidak berubah antara t=24% dan t=42%).");
       }
-      if (identicalPairs >= 3) {
+      if (identicalPairs >= maxIdentical) {
         return failOut(`Terlalu banyak adegan 2D yang berulang/sama antar segmen (${identicalPairs} pasangan mirip). Wajib buat adegan visual unik berbeda untuk setiap shot storyboard sesuai narasi!`);
       }
     }

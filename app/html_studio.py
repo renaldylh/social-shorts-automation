@@ -2717,6 +2717,7 @@ STYLE_GUIDES: dict[int, dict[str, str]] = {
     30: {"best_for": "Hujan, awan, iklim, lingkungan, ekosistem & energi terbarukan", "avoid": "Bisnis retail & aplikasi HP"},
     31: {"best_for": "Tantangan, level hidup, finansial bertahap & tips produktivitas", "avoid": "Denah properti presisi"},
     32: {"best_for": "Tutorial HP, cara daftar aplikasi, setting & panduan langkah demi langkah", "avoid": "Pemandangan alam, hewan & arsitektur 3D"},
+    33: {"best_for": "Semua topik viral! Gambar AI khusus per kalimat suara + animasi 2.5D parallax 30fps (anti gagal)", "avoid": "Tidak ada — cocok untuk sains, properti, sejarah, bisnis, psikologi & cerita"},
     9: {"best_for": "Visual 3D realistis sinematik ZeroGPU (butuh waktu antrean cloud)", "avoid": "Video kilat & topik teks tutorial"},
     1: {"best_for": "Miniatur 3D isometrik artistik ZeroGPU", "avoid": "Tutorial aplikasi & produksi cepat"},
     2: {"best_for": "Adegan anime 2D artistik ZeroGPU", "avoid": "Infografis angka padat"},
@@ -2780,6 +2781,7 @@ def build_html_animation(
     aspect_ratio: str = "9:16",
     character: str = "nala",
     language: str = "id",
+    guaranteed: bool = False,
 ) -> tuple[Path, dict]:
     """Bangun 1 file HTML mandiri untuk salah satu mode Studio Animasi.
     Jika require_ai=True, wajib dibuat khusus topik oleh AI Scene Coder + validasi Chromium
@@ -2802,9 +2804,20 @@ def build_html_animation(
         aspect_ratio=ar_clean, character=char_clean, language=lang_clean,
     )
 
+    if mode == "html_hybrid_25d":
+        from .hybrid_25d import build_hybrid_25d_html
+        return build_hybrid_25d_html(plan, out_html_path, out_dir=out_html_path.parent)
+
     if require_ai:
         from .ai_scene_coder import generate_validated_bespoke_html
-        return generate_validated_bespoke_html(mode, plan, out_html_path, max_attempts=3)
+        return generate_validated_bespoke_html(
+            mode,
+            plan,
+            out_html_path,
+            max_attempts=3,
+            allow_fallback=True,
+            allow_provider_fallback=guaranteed,
+        )
 
     if mode.startswith("tpl_"):
         from .html_templates import build_template_pack_html
@@ -2897,6 +2910,7 @@ def assemble_html_studio_short(
     _, plan = build_html_animation(
         draft, word_timings, total_dur, html_path,
         mode=mode, require_ai=True, aspect_ratio=ar_clean, character=char_clean, language=lang_clean,
+        guaranteed=True,
     )
     cover_path = out_dir / "cover.jpg"
     print(

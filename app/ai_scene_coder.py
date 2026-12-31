@@ -15,6 +15,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .ai import AIProviderError, _clean_json_response, ai_code_completion, chat_completion
@@ -273,15 +274,267 @@ STYLE_ART_DIRECTIONS: dict[str, dict] = {
 }
 
 
+_REGEX_PREV_KEYWORDS = frozenset({
+    "return", "case", "typeof", "in", "of", "void", "delete", "throw", "new", "else", "yield", "await",
+})
+
+
+def _sanitize_ai_js(code: str) -> str:
+    """Normalisasi & perbaiki token JS rusak akibat LLM (BOM, ZWS, smart quotes, newline di string, </script)."""
+    if not code:
+        return ""
+    s = code.lstrip("\ufeff")
+    s = s.replace("\u200b", "").replace("\u200c", "").replace("\u200d", "").replace("\u2060", "")
+    s = s.replace("\u2028", "\n").replace("\u2029", "\n")
+    s = "\n".join(ln for ln in s.splitlines() if not re.match(r"^\s*```", ln))
+
+    out: list[str] = []
+    n = len(s)
+    i = 0
+    state = "CODE"  # CODE, SINGLE, DOUBLE, TEMPLATE, LINE_COMMENT, BLOCK_COMMENT, REGEX
+    opened_curly = False
+    regex_in_class = False
+    last_sig = ""
+    last_word = ""
+    cur_word: list[str] = []
+
+    def _flush_word() -> None:
+        nonlocal last_word
+        if cur_word:
+            last_word = "".join(cur_word)
+            cur_word.clear()
+
+    while i < n:
+        ch = s[i]
+        nxt = s[i + 1] if i + 1 < n else ""
+
+        if state == "LINE_COMMENT":
+            out.append(ch)
+            if ch == "\n":
+                state = "CODE"
+            i += 1
+            continue
+
+        if state == "BLOCK_COMMENT":
+            out.append(ch)
+            if ch == "*" and nxt == "/":
+                out.append("/")
+                i += 2
+                state = "CODE"
+                continue
+            i += 1
+            continue
+
+        if state in ("SINGLE", "DOUBLE"):
+            quote = "'" if state == "SINGLE" else '"'
+            if ch == "\\" and i + 1 < n:
+                if nxt == "\r" and i + 2 < n and s[i + 2] == "\n":
+                    out.append(" ")
+                    i += 3
+                    continue
+                if nxt in ("\n", "\r"):
+                    out.append(" ")
+                    i += 2
+                    continue
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "\r":
+                if nxt == "\n":
+                    i += 1
+                out.append(" ")
+                i += 1
+                continue
+            if ch == "\n":
+                out.append(" ")
+                i += 1
+                continue
+            if ch == "<" and s[i:i + 8].lower() == "</script":
+                out.append("<\\/script")
+                i += 8
+                continue
+            if ch == quote or (opened_curly and ((state == "DOUBLE" and ch in ("“", "”")) or (state == "SINGLE" and ch in ("‘", "’")))):
+                out.append(quote)
+                state = "CODE"
+                opened_curly = False
+                last_sig = quote
+                last_word = ""
+                i += 1
+                continue
+            out.append(ch)
+            i += 1
+            continue
+
+        if state == "TEMPLATE":
+            if ch == "\\" and i + 1 < n:
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == "<" and s[i:i + 8].lower() == "</script":
+                out.append("<\\/script")
+                i += 8
+                continue
+            out.append(ch)
+            if ch == "`":
+                state = "CODE"
+                last_sig = "`"
+                last_word = ""
+            i += 1
+            continue
+
+        if state == "REGEX":
+            if ch == "\\" and i + 1 < n and nxt not in ("\n", "\r"):
+                out.append(ch)
+                out.append(nxt)
+                i += 2
+                continue
+            if ch in ("\n", "\r"):
+                out.append(ch)
+                state = "CODE"
+                i += 1
+                continue
+            out.append(ch)
+            if ch == "[":
+                regex_in_class = True
+            elif ch == "]":
+                regex_in_class = False
+            elif ch == "/" and not regex_in_class:
+                state = "CODE"
+                last_sig = "/"
+                last_word = ""
+            i += 1
+            continue
+
+        # State: CODE
+        if ch == "\u00a0":
+            _flush_word()
+            out.append(" ")
+            i += 1
+            continue
+        if ch in ("“", "”"):
+            _flush_word()
+            out.append('"')
+            state = "DOUBLE"
+            opened_curly = True
+            i += 1
+            continue
+        if ch in ("‘", "’"):
+            _flush_word()
+            out.append("'")
+            state = "SINGLE"
+            opened_curly = True
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            _flush_word()
+            out.append("//")
+            i += 2
+            state = "LINE_COMMENT"
+            continue
+        if ch == "/" and nxt == "*":
+            _flush_word()
+            out.append("/*")
+            i += 2
+            state = "BLOCK_COMMENT"
+            continue
+        if ch == "/":
+            _flush_word()
+            is_regex = (
+                last_sig == ""
+                or last_sig in "(,=[!&|?:;{"
+                or last_word in _REGEX_PREV_KEYWORDS
+            )
+            out.append("/")
+            if is_regex:
+                state = "REGEX"
+                regex_in_class = False
+            else:
+                last_sig = "/"
+                last_word = ""
+            i += 1
+            continue
+        if ch == "'":
+            _flush_word()
+            out.append("'")
+            state = "SINGLE"
+            opened_curly = False
+            i += 1
+            continue
+        if ch == '"':
+            _flush_word()
+            out.append('"')
+            state = "DOUBLE"
+            opened_curly = False
+            i += 1
+            continue
+        if ch == "`":
+            _flush_word()
+            out.append("`")
+            state = "TEMPLATE"
+            i += 1
+            continue
+
+        if ch.isalnum() or ch in ("_", "$"):
+            cur_word.append(ch)
+            last_sig = ch
+        else:
+            _flush_word()
+            if not ch.isspace():
+                last_sig = ch
+                last_word = ""
+        out.append(ch)
+        i += 1
+
+    return "".join(out).strip()
+
+
+def _check_js_syntax_node(code: str) -> str | None:
+    """Cek sintaks JS cepat (~40ms) memakai `node --check` sebelum menjalankan Chromium."""
+    node = shutil.which("node")
+    if not node:
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        chk = Path(tmp) / "scene_check.js"
+        chk.write_text(code, encoding="utf-8")
+        try:
+            proc = subprocess.run(
+                [node, "--check", str(chk)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+        except Exception:
+            return None
+        if proc.returncode == 0:
+            return None
+        err = (proc.stderr or proc.stdout or "SyntaxError").strip()
+        m_ln = re.search(r"scene_check\.js:(\d+)", err)
+        snippet = ""
+        if m_ln:
+            ln_no = int(m_ln.group(1))
+            lines = code.splitlines()
+            lo = max(0, ln_no - 3)
+            hi = min(len(lines), ln_no + 2)
+            if lo < hi:
+                snippet = "\n" + "\n".join(f"{k + 1}: {lines[k][:180]}" for k in range(lo, hi))
+        short_err = " | ".join(l.strip() for l in err.splitlines()[:4] if l.strip())
+        return f"SyntaxError (pre-check node --check): {short_err[:360]}{snippet}"
+
+
 def _sanitize_meta_quote_newlines(code: str) -> str:
-    """Rapikan newline tak sengaja di dalam string pendek SCENE_META / THUMB_META dari LLM."""
+    """Sanitasi token JS & rapikan newline tak sengaja di string SCENE_META / THUMB_META."""
     def _fix_block(m: re.Match) -> str:
         blk = m.group(0)
         blk = re.sub(r"'([^'\n;{}]{1,28})\r?\n\s*([^'\n;{}]{1,28})'", r"'\1\2'", blk)
         blk = re.sub(r'"([^"\n;{}]{1,28})\r?\n\s*([^"\n;{}]{1,28})"', r'"\1\2"', blk)
         return blk
 
-    out = re.sub(r"window\.SCENE_META\s*=\s*\[[\s\S]*?\];", _fix_block, code)
+    out = _sanitize_ai_js(code)
+    out = re.sub(r"window\.SCENE_META\s*=\s*\[[\s\S]*?\];", _fix_block, out)
     out = re.sub(r"window\.THUMB_META\s*=\s*\{[\s\S]*?\};", _fix_block, out)
     return out
 
@@ -308,13 +561,13 @@ def _validate_js_safety(code: str, render_mode: str, storyboard_len: int = 0) ->
             raise ValueError("Kode 2D wajib mendefinisikan fungsi window.drawCustomScene.")
         if storyboard_len >= 6:
             mod_pats = (
-                r"switch\s*\(\s*si\s*%",
-                r"\b(?:const|let|var)\s+\w+\s*=\s*si\s*%\s*[2-6]\b",
+                r"switch\s*\(\s*(?:si|shotId|s|idx)\s*%",
+                r"\b(?:const|let|var)\s+\w+\s*=\s*(?:si|shotId|s|idx)\s*%\s*[2-9]\b",
             )
             for mp in mod_pats:
                 if re.search(mp, code):
                     raise ValueError(
-                        f"DILARANG mengulang adegan dengan modulo (`si % N`)! "
+                        f"DILARANG mengulang adegan dengan modulo (`si % N` / `shotId % N`)! "
                         f"Gunakan `var shotId = H2.shotIndex(si);` dan gambar adegan UNIK berbeda untuk seluruh {storyboard_len} shot storyboard!"
                     )
 
@@ -467,14 +720,20 @@ function _srnd(){ _seed = (_seed * 1664525 + 1013904223) >>> 0; return _seed / 4
 function _topicText(){ return String((DATA && DATA.topic) || "") + " " + String((DATA && DATA.title) || ""); }
 function _isSpaceTopic(){ return /\b(antariksa|luar angkasa|lubang hitam|black hole|galaksi|tata surya|kosmos|astronot|meteor|planet)\b/i.test(_topicText()); }
 
-function _col(c){
-  if (typeof c === "number") return c;
+function _col(c, fallback){
+  var fb = fallback == null ? 0xaee2ff : fallback;
+  if (c && typeof c === "object"){
+    if (c.isColor && typeof c.getHex === "function") return c.getHex();
+    if (c.color != null) return _col(c.color, fb);
+    return fb;
+  }
+  if (typeof c === "number" && isFinite(c)) return Math.max(0, Math.min(0xffffff, Math.round(c)));
   if (typeof c === "string") {
     var s = c.trim().replace(/^0x/i, "").replace(/^#/, "");
     if (/^[0-9a-fA-F]{6}$/.test(s)) return parseInt(s, 16);
     if (/^[0-9a-fA-F]{3}$/.test(s)) return parseInt(s[0]+s[0]+s[1]+s[1]+s[2]+s[2], 16);
   }
-  return 0xaee2ff;
+  return fb;
 }
 function _cssCol(v, fallback){
   var fb = fallback || "#0e9594";
@@ -495,17 +754,38 @@ function _parent(p){
   if (p && typeof p.add === "function") return p;
   return world;
 }
+function _safeCoord(v){
+  return (typeof v === "number" && isFinite(v) && Math.abs(v) <= 200) ? v : 0;
+}
 function _place(parent, mesh, x, y, z, o){
-  o = o || {};
-  mesh.position.set(x || 0, y || 0, z || 0);
-  if (o.rx) mesh.rotation.x = o.rx;
-  if (o.ry) mesh.rotation.y = o.ry;
-  if (o.rz) mesh.rotation.z = o.rz;
+  o = (o && typeof o === "object") ? o : {};
+  mesh.position.set(_safeCoord(x), _safeCoord(y), _safeCoord(z));
+  if (o.rx && isFinite(o.rx)) mesh.rotation.x = o.rx;
+  if (o.ry && isFinite(o.ry)) mesh.rotation.y = o.ry;
+  if (o.rz && isFinite(o.rz)) mesh.rotation.z = o.rz;
   if (o.sx != null || o.sy != null || o.sz != null) mesh.scale.set(o.sx == null ? 1 : o.sx, o.sy == null ? 1 : o.sy, o.sz == null ? 1 : o.sz);
   mesh.castShadow = o.cast !== false;
   mesh.receiveShadow = o.recv !== false;
   _parent(parent).add(mesh);
   return mesh;
+}
+function _resolveMat(c, o){
+  var opts = (o && typeof o === "object") ? o : {};
+  var col = c;
+  if (c && typeof c === "object"){
+    if (c.isMaterial) return { mat: c, o: opts };
+    if (c.isColor && typeof c.getHex === "function"){
+      col = c.getHex();
+    } else {
+      opts = Object.assign({}, c, opts);
+      col = opts.color;
+    }
+  } else if (typeof o === "number" && isFinite(o) && o > 0x00ffff && typeof c === "number" && c >= 3 && c <= 64){
+    col = o;
+    opts = { seg: Math.round(c) };
+  }
+  var mat = opts.mat || H.mat(col == null ? 0x64748b : col, opts);
+  return { mat: mat, o: opts };
 }
 function _liftSkyColor(hex){
   var c = new THREE.Color(_col(hex));
@@ -579,6 +859,20 @@ var _blobMat = new THREE.MeshBasicMaterial({ map: _blobTex, transparent: true, d
 var _glassMatV4 = new THREE.MeshStandardMaterial({ color: 0x9fd4e8, roughness: 0.18, metalness: 0.12, emissive: 0xffb84d, emissiveIntensity: 0.08, transparent: true, opacity: 0.92 });
 var _bulbMatV4 = new THREE.MeshStandardMaterial({ color: 0xfff3cf, emissive: 0xffc978, emissiveIntensity: 0.65, roughness: 0.35 });
 
+function _wrapGroup(g, extra){
+  g.group = g;
+  if (extra && typeof extra === "object"){
+    var ks = Object.keys(extra);
+    for (var i = 0; i < ks.length; i++){
+      var k = ks[i];
+      if (k !== "group" && k !== "position" && k !== "rotation" && k !== "scale" && k !== "visible"){
+        g[k] = extra[k];
+      }
+    }
+  }
+  return g;
+}
+
 var H = {
   THREE: THREE, scene: scene, camera: camera, renderer: renderer,
   sun: sun, hemi: hemi, fill: fill, world: world, _envBuilt: false,
@@ -629,9 +923,9 @@ var H = {
     tex.colorSpace = THREE.SRGBColorSpace; return tex;
   },
   mat: function(color, o){
-    o = o || {};
+    o = (o && typeof o === "object") ? o : {};
     var cfg = {
-      color: _col(color),
+      color: _col(color, 0x64748b),
       roughness: o.roughness == null ? (o.rough == null ? 0.78 : o.rough) : o.roughness,
       metalness: o.metalness == null ? 0.04 : o.metalness,
       flatShading: !!o.flatShading,
@@ -639,23 +933,64 @@ var H = {
     };
     if (o.map) cfg.map = o.map;
     else if (!o.plain && o.emissive == null && !o.transparent) cfg.map = _plasterTex;
-    if (o.emissive != null) { cfg.emissive = _col(o.emissive); cfg.emissiveIntensity = o.emissiveIntensity == null ? 0.55 : o.emissiveIntensity; }
+    if (o.emissive != null) { cfg.emissive = _col(o.emissive, 0x64748b); cfg.emissiveIntensity = o.emissiveIntensity == null ? 0.55 : o.emissiveIntensity; }
     if (o.transparent || (o.opacity != null && o.opacity < 0.99)) { cfg.transparent = true; cfg.opacity = o.opacity == null ? 0.75 : o.opacity; }
     return new THREE.MeshStandardMaterial(cfg);
   },
   group: function(p, x, y, z){
-    var g = new THREE.Group(); g.position.set(x || 0, y || 0, z || 0);
+    var g = new THREE.Group(); g.position.set(_safeCoord(x), _safeCoord(y), _safeCoord(z));
     _parent(p).add(g); g.group = g; return g;
   },
   box: function(p, w, h, d, x, y, z, c, o){
-    o = o || {};
-    var bw = Math.max(0.04, Math.abs(w || 1)), bh = Math.max(0.04, Math.abs(h || 1)), bd = Math.max(0.04, Math.abs(d || 1));
-    return _place(p, new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), o.mat || H.mat(c, o)), x, y, z, o);
+    if (Math.abs(Number(w) || 0) < 0.01 && typeof x === "number" && x > 0.04 && typeof y === "number" && y > 0.04 && typeof z === "number" && z > 0.02){
+      var bx = w, by = h, bz = d;
+      w = x; h = y; d = z; x = bx; y = by; z = bz;
+    }
+    var rm = _resolveMat(c, o);
+    var bw = clamp(Math.abs(Number(w) || 1), 0.04, 60);
+    var bh = clamp(Math.abs(Number(h) || 1), 0.04, 60);
+    var bd = clamp(Math.abs(Number(d) || 1), 0.04, 60);
+    return _place(p, new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), rm.mat), x, y, z, rm.o);
   },
-  cyl: function(p, rt, rb, h, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, o.seg || 16), o.mat || H.mat(c, o)), x, y, z, o); },
-  sphere: function(p, r, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.SphereGeometry(r, o.seg || 20, o.segY || 14), o.mat || H.mat(c, o)), x, y, z, o); },
-  cone: function(p, r, h, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.ConeGeometry(r, h, o.seg || 16), o.mat || H.mat(c, o)), x, y, z, o); },
-  torus: function(p, r, tb, x, y, z, c, o){ o = o || {}; return _place(p, new THREE.Mesh(new THREE.TorusGeometry(r, tb, 10, o.seg || 28), o.mat || H.mat(c, o)), x, y, z, o); },
+  cyl: function(p, rt, rb, h, x, y, z, c, o){
+    if (c === undefined && typeof z === "number" && z > 0x00ffff){
+      c = z; z = y; y = x; x = h; h = rb; rb = rt;
+    } else if (Number(rt || 0) <= 0.01 && Number(rb || 0) > 0.3 && Number(h || 0) > 0.8 && typeof c === "number" && c > 0x00ffff){
+      var cx0 = rt, cy0 = rb, cz0 = h;
+      rt = x; rb = x; h = y; x = cx0; y = cy0; z = cz0;
+    }
+    var rm = _resolveMat(c, o);
+    var rTop = Math.abs(Number(rt) || 0), rBot = Math.abs(Number(rb) || 0);
+    if (rTop < 0.01 && rBot < 0.01){ rTop = 0.2; rBot = 0.2; }
+    else { rTop = clamp(rTop || 0.02, 0.02, 20); rBot = clamp(rBot || 0.02, 0.02, 20); }
+    var ch = clamp(Math.abs(Number(h) || 0.5), 0.04, 40);
+    return _place(p, new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, ch, rm.o.seg || 16), rm.mat), x, y, z, rm.o);
+  },
+  sphere: function(p, r, x, y, z, c, o){
+    if (Number(r || 0) <= 0.01 && typeof z === "number" && z > 0.04 && z < 8 && ((typeof c === "number" && c > 0x00ffff) || typeof c === "string")){
+      var sx0 = r, sy0 = x, sz0 = y;
+      r = z; x = sx0; y = sy0; z = sz0;
+    }
+    var rm = _resolveMat(c, o);
+    var sr = clamp(Math.abs(Number(r) || 0.35), 0.05, 30);
+    return _place(p, new THREE.Mesh(new THREE.SphereGeometry(sr, rm.o.seg || 20, rm.o.segY || 14), rm.mat), x, y, z, rm.o);
+  },
+  cone: function(p, r, h, x, y, z, c, o){
+    if (Number(r || 0) <= 0.01 && typeof z === "number" && z > 0.04 && z < 12 && typeof y === "number" && y > 0.04 && y < 8){
+      var kx0 = r, ky0 = h, kz0 = x;
+      r = y; h = z; x = kx0; y = ky0; z = kz0;
+    }
+    var rm = _resolveMat(c, o);
+    var kr = clamp(Math.abs(Number(r) || 0.35), 0.04, 25);
+    var kh = clamp(Math.abs(Number(h) || 0.7), 0.05, 35);
+    return _place(p, new THREE.Mesh(new THREE.ConeGeometry(kr, kh, rm.o.seg || 16), rm.mat), x, y, z, rm.o);
+  },
+  torus: function(p, r, tb, x, y, z, c, o){
+    var rm = _resolveMat(c, o);
+    var tr = clamp(Math.abs(Number(r) || 0.4), 0.05, 20);
+    var ttb = clamp(Math.abs(Number(tb) || 0.08), 0.02, 5);
+    return _place(p, new THREE.Mesh(new THREE.TorusGeometry(tr, ttb, 10, rm.o.seg || 28), rm.mat), x, y, z, rm.o);
+  },
   plane: function(p, w, d, x, y, z, c, o){
     o = o || {};
     var m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), o.mat || H.mat(c, Object.assign({ doubleSide: true }, o)));
@@ -740,7 +1075,7 @@ var H = {
       H.cyl(wg, 0.20, 0.20, 0.31, 0, 0, 0, 0xe2e8f0, { rz: Math.PI / 2, seg: 10 });
       return wg;
     });
-    return { group: g, body: body, wheels: wheels };
+    return _wrapGroup(g, { body: body, wheels: wheels });
   },
   tree: function(p, x, y, z, s, leafCol){
     var g = H.group(p, x, y || 0, z); g.scale.setScalar(s || 1);
@@ -759,9 +1094,10 @@ var H = {
   },
   birds: function(p, count){
     var n = count || 5, list = [];
+    var grp = H.group(p || world, 0, 0, 0);
     var bm = new THREE.MeshBasicMaterial({ color: 0x546e7a, transparent: true, opacity: 0.75 });
     for (var i = 0; i < n; i++){
-      var bg = H.group(p || world, 0, 13 + (i % 3) * 1.3, -7);
+      var bg = H.group(grp, 0, 13 + (i % 3) * 1.3, -7);
       var wl = _place(bg, new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.15), bm), -0.28, 0, 0, { cast: false, recv: false });
       var wr = _place(bg, new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.03, 0.15), bm), 0.28, 0, 0, { cast: false, recv: false });
       list.push({ g: bg, wl: wl, wr: wr, ph: i * 1.18, r: 10 + i * 1.2, h: 12.8 + (i % 3) * 1.4 });
@@ -774,6 +1110,7 @@ var H = {
         var fl = Math.sin(t * 9 + b.ph) * 0.55; b.wl.rotation.z = fl; b.wr.rotation.z = -fl;
       });
     });
+    list.group = grp; list.position = grp.position; list.rotation = grp.rotation; list.scale = grp.scale;
     return list;
   },
   lampPost: function(p, x, y, z, ry){
@@ -857,7 +1194,7 @@ var H = {
       };
       _autoUpdaters.push(updOcean);
       H.birds(g, 5);
-      return { group: g, clouds: clouds, water: water, update: updOcean };
+      return _wrapGroup(g, { clouds: clouds, water: water, update: updOcean });
     }
     if (th === "room"){
       H._hasBackWall = true;
@@ -889,7 +1226,7 @@ var H = {
       H.cyl(g, 0.55, 0.85, 0.9, 11.2, 5.7, -9.8, 0xfde68a, { emissive: 0xfacc15, emissiveIntensity: 0.45, cast: false });
       var updRoom = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
       _autoUpdaters.push(updRoom);
-      return { group: g, clouds: clouds, water: null, update: updRoom };
+      return _wrapGroup(g, { clouds: clouds, water: null, update: updRoom });
     }
     H.box(g, 64, 1.8, 54, 0, -0.91, 1, 0x8a5a3b, { roughness: 1, cast: false });
     var gTex = H.speckleTex(th === "city" ? "#88c468" : "#79b657", ["#5da24a", "#93c96e", "#6cab52"], 18);
@@ -997,7 +1334,7 @@ var H = {
     H.birds(g, 5);
     var updLand = function(t){ clouds.forEach(function(c){ c.g.position.x = ((c.x0 + t * c.spd + 40) % 80) - 40; }); };
     _autoUpdaters.push(updLand);
-    return { group: g, clouds: clouds, water: null, update: updLand };
+    return _wrapGroup(g, { clouds: clouds, water: null, update: updLand });
   },
   person: function(p, x, y, z, o){
     o = o || {};
@@ -1075,10 +1412,10 @@ var H = {
       }
     };
     _autoUpdaters.push(function(t){ if (!hasCustomPose) applyPose(t, o.pose || "wave", 1); });
-    return {
-      group: g, body: body, head: head, leftArm: leftArm, rightArm: rightArm, leftLeg: leftLeg, rightLeg: rightLeg,
+    return _wrapGroup(g, {
+      body: body, head: head, leftArm: leftArm, rightArm: rightArm, leftLeg: leftLeg, rightLeg: rightLeg,
       pose: function(t, mode, speed){ hasCustomPose = true; applyPose(t, mode, speed); }
-    };
+    });
   },
   flag: function(p, x, y, z, o){
     o = o || {};
@@ -1107,7 +1444,7 @@ var H = {
       }
     };
     _autoUpdaters.push(updFlag);
-    return { group: g, slices: slices, update: updFlag };
+    return _wrapGroup(g, { slices: slices, update: updFlag });
   },
   island: function(p, x, y, z, s, o){
     o = o || {};
@@ -1383,7 +1720,7 @@ var H = {
     H.neighborHouse(g, (lotW / 2 + 2.95), 0, 0.2, { w: 5.5, d: 7.4, stories: 2, wall: 0xe3f2fd, roof: 0x455a64, toren: true, fence: true });
     // Clear lot width dimension callout
     H.dimLabel(g, [-lotW / 2, 0.55, 6.5], [lotW / 2, 0.55, 6.5], Math.round(lotW) + " m");
-    return { group: g, lotWidth: lotW, leftX: -lotW / 2, rightX: lotW / 2 };
+    return _wrapGroup(g, { lotWidth: lotW, leftX: -lotW / 2, rightX: lotW / 2 });
   },
   boat: function(p, x, y, z, color){
     var g = H.group(p, x || 0, y || 0, z || 0);
@@ -1442,7 +1779,7 @@ var H = {
     H.tree(g, 16.8, 0, 2.0, 1.15, 0x40c057);
     H.tree(g, -11.5, 0, -6.5, 1.25, 0x2f9e44);
     H.tree(g, 11.5, 0, -6.5, 1.2, 0x51cf66);
-    return { group: g, lotPos: { x: 0, y: 0, z: 1.5 } };
+    return _wrapGroup(g, { lotPos: { x: 0, y: 0, z: 1.5 } });
   },
   shop: function(p, x, y, z, o){
     o = o || {};
@@ -1501,7 +1838,7 @@ var H = {
     var volcano = H.mountain(g, 0, 0.4, -12.5, 1.15, { volcano: true });
     var b1 = H.boat(g, -6.2, 0, 6.8, 0xef4444);
     var b2 = H.boat(g, 6.5, 0, 7.4, 0x2563eb);
-    return { group: g, flag: flag, volcano: volcano, boats: [b1, b2], people: [p1, p2] };
+    return _wrapGroup(g, { flag: flag, volcano: volcano, boats: [b1, b2], people: [p1, p2] });
   },
   showBeat: function(obj, si, active, p, baseScale){
     var target = _parent(obj);
@@ -1686,6 +2023,83 @@ var H = {
       H.cyl(airA, 0.07, 0.07, 0.95, 0, 0.42, 0, 0x10b981, { emissive: 0x059669, emissiveIntensity: 0.35, seg: 10, cast: false });
       H.cone(airA, 0.19, 0.34, 0, 0.98, 0, 0x10b981, { emissive: 0x059669, emissiveIntensity: 0.35, seg: 10, cast: false });
       _autoUpdaters.push(function(t){ airA.position.y = 0.65 + ((t * 0.7) % 0.65); });
+    } else if (k === "fan" || k === "kipas"){
+      H.cyl(g, 0.44, 0.50, 0.12, 0, 0.06, 0, 0x0ea5e9, { seg: 18 });
+      H.cyl(g, 0.07, 0.09, 0.78, 0, 0.46, 0, 0x64748b, { seg: 12 });
+      H.torus(g, 0.54, 0.045, 0, 0.96, 0.04, 0x334155, { seg: 24 });
+      H.sphere(g, 0.13, 0, 0.96, 0.06, 0x0284c7, { seg: 12, segY: 10 });
+      var blades = H.group(g, 0, 0.96, 0.08);
+      for (var bi = 0; bi < 4; bi++){
+        var bl = H.group(blades, 0, 0, 0);
+        bl.rotation.z = bi * Math.PI / 2;
+        H.box(bl, 0.16, 0.40, 0.04, 0, 0.24, 0, 0x38bdf8, { cast: false });
+      }
+      _autoUpdaters.push(function(t){ blades.rotation.z = t * 7.5; });
+    } else if (k === "window" || k === "jendela"){
+      H.box(g, 1.55, 1.35, 0.14, 0, 0.74, 0, 0xf8fafc);
+      H.box(g, 1.34, 1.14, 0.08, 0, 0.74, 0.04, 0x7dd3fc, { emissive: 0x38bdf8, emissiveIntensity: 0.22, cast: false });
+      H.box(g, 0.08, 1.24, 0.12, 0, 0.74, 0.06, 0x64748b, { cast: false });
+      H.box(g, 1.44, 0.08, 0.12, 0, 0.74, 0.06, 0x64748b, { cast: false });
+      var windLines = [];
+      for (var wi = 0; wi < 3; wi++){
+        var wl = H.box(g, 0.56, 0.06, 0.05, 0.1, 0.46 + wi * 0.28, 0.28, 0xe0f2fe, { cast: false, transparent: true, opacity: 0.85 });
+        windLines.push({ m: wl, ph: wi * 0.35 });
+      }
+      _autoUpdaters.push(function(t){
+        windLines.forEach(function(w){
+          var cy = (t * 0.8 + w.ph) % 1;
+          w.m.position.x = -0.3 + cy * 0.9;
+          w.m.scale.x = 0.5 + Math.sin(cy * Math.PI) * 0.7;
+        });
+      });
+    } else if (k === "door" || k === "pintu"){
+      H.box(g, 1.08, 1.65, 0.16, 0, 0.84, 0, 0x7c4d2b);
+      H.box(g, 0.92, 1.52, 0.14, 0, 0.82, 0.03, 0xb4784a);
+      H.box(g, 0.62, 0.52, 0.05, 0, 1.18, 0.11, 0x9c6644, { cast: false });
+      H.box(g, 0.62, 0.52, 0.05, 0, 0.52, 0.11, 0x9c6644, { cast: false });
+      H.sphere(g, 0.075, 0.32, 0.82, 0.14, 0xfacc15, { metalness: 0.7, roughness: 0.25, cast: false });
+      H.box(g, 0.96, 0.05, 0.48, 0, 0.03, 0.34, 0xd97757, { cast: false });
+    } else if (k === "pan" || k === "wajan" || k === "stove" || k === "dapur"){
+      H.box(g, 1.35, 0.22, 1.05, 0, 0.11, 0, 0x475569);
+      H.cyl(g, 0.48, 0.40, 0.24, 0, 0.34, 0, 0x1e293b, { seg: 20 });
+      H.box(g, 0.16, 0.09, 0.68, 0, 0.38, 0.66, 0x7c2d12, { rx: -0.15 });
+      H.sphere(g, 0.15, -0.14, 0.48, 0.06, 0xfacc15, { seg: 10, segY: 8, cast: false });
+      H.sphere(g, 0.14, 0.15, 0.48, -0.05, 0xef4444, { seg: 10, segY: 8, cast: false });
+      var pSteams = [];
+      for (var psi = 0; psi < 3; psi++){
+        pSteams.push(H.sphere(g, 0.14, (psi - 1) * 0.2, 0.72, 0, 0xe2e8f0, { transparent: true, opacity: 0.7, seg: 10, segY: 8, cast: false }));
+      }
+      _autoUpdaters.push(function(t){
+        pSteams.forEach(function(st, idx){
+          var cy = (t * 0.75 + idx * 0.33) % 1;
+          st.position.y = 0.62 + cy * 0.85;
+          st.scale.setScalar(0.55 + cy * 0.85);
+          st.material.opacity = Math.max(0, 0.65 * (1 - cy));
+        });
+      });
+    } else if (k === "thermometer" || k === "panas" || k === "suhu"){
+      H.box(g, 0.42, 1.52, 0.18, 0, 0.88, 0, 0xf8fafc);
+      H.sphere(g, 0.26, 0, 0.26, 0.06, 0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.35, seg: 14, segY: 12 });
+      var merc = H.box(g, 0.14, 0.96, 0.08, 0, 0.84, 0.10, 0xef4444, { emissive: 0xdc2626, emissiveIntensity: 0.35, cast: false });
+      _autoUpdaters.push(function(t){
+        var k2 = 0.58 + 0.36 * Math.sin(t * 2.4);
+        merc.scale.y = k2;
+        merc.position.y = 0.36 + 0.48 * k2;
+      });
+    } else if (k === "brain" || k === "otak"){
+      H.cyl(g, 0.38, 0.44, 0.16, 0, 0.08, 0, 0x475569, { seg: 16 });
+      H.sphere(g, 0.44, -0.24, 0.76, 0, 0xf472b6, { sx: 0.88, sy: 0.92, sz: 1.12, seg: 16, segY: 12 });
+      H.sphere(g, 0.44, 0.24, 0.76, 0, 0xfb7185, { sx: 0.88, sy: 0.92, sz: 1.12, seg: 16, segY: 12 });
+      var spk = H.sphere(g, 0.15, 0, 1.18, 0.2, 0xfacc15, { emissive: 0xf59e0b, emissiveIntensity: 0.8, seg: 10, segY: 8, cast: false });
+      _autoUpdaters.push(function(t){ spk.scale.setScalar(0.75 + 0.35 * Math.sin(t * 6)); });
+    } else if (k === "clock" || k === "jam"){
+      H.cyl(g, 0.68, 0.68, 0.18, 0, 0.78, 0, 0x2563eb, { rx: Math.PI / 2, seg: 24 });
+      H.cyl(g, 0.56, 0.56, 0.20, 0, 0.78, 0.02, 0xffffff, { rx: Math.PI / 2, seg: 24, cast: false });
+      var handM = H.group(g, 0, 0.78, 0.14);
+      H.box(handM, 0.07, 0.42, 0.04, 0, 0.18, 0, 0xef4444, { cast: false });
+      var handH = H.group(g, 0, 0.78, 0.13);
+      H.box(handH, 0.09, 0.28, 0.04, 0, 0.12, 0, 0x0f172a, { cast: false });
+      _autoUpdaters.push(function(t){ handM.rotation.z = -t * 1.8; handH.rotation.z = -t * 0.25; });
     } else {
       H.cyl(g, 0.65, 0.65, 0.18, 0, 0.75, 0, 0xfacc15, { rx: Math.PI / 2, metalness: 0.65, roughness: 0.22, seg: 18 });
     }
@@ -1789,18 +2203,18 @@ var H = {
     if (H._envBuilt && !H._isCozyRoom){
       H.box(g, 3.2, 0.14, 2.2, 0, 0.08, 0.2, 0x38bdf8, { cast: false });
       H.box(g, 2.4, 0.18, 1.3, 0, 0.85, 0.2, 0xf1f5f9);
-      return { group: g, tableY: 0.94, tableZ: 0.2 };
+      return _wrapGroup(g, { tableY: 0.94, tableZ: 0.2 });
     }
     H._envBuilt = true;
     H._isCozyRoom = true;
     H._hasBackWall = true;
-    var bgCol = v === "teras" ? 0xdbeafe : (v === "dapur" ? 0xfef9c3 : 0xeef6ff);
+    var bgCol = v === "teras" ? 0xc6ebd9 : (v === "dapur" ? 0xf8e9be : 0xd3e6f7);
     H.setSky(bgCol, 95, 240);
-    hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0xcbd5e1); hemi.intensity = 1.25;
-    sun.color.setHex(0xffffff); sun.intensity = 1.85;
-    H.plane(g, 80, 80, 0, 0, 2, 0xe2e8f0, { mat: H.mat(0xe2e8f0, { plain: true, roughness: 0.95 }) });
-    var wallCol = v === "teras" ? 0xd1fae5 : (v === "dapur" ? 0xfef3c7 : 0xf8fafc);
-    var sideWallCol = v === "teras" ? 0xa7f3d0 : (v === "dapur" ? 0xfde68a : 0xe0f2fe);
+    hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0xb8c5d6); hemi.intensity = 1.05;
+    sun.color.setHex(0xfff6e5); sun.intensity = 1.55;
+    H.plane(g, 80, 80, 0, 0, 2, 0xdccab2, { mat: H.mat(0xdccab2, { plain: true, roughness: 0.95 }) });
+    var wallCol = v === "teras" ? 0xd1fae5 : (v === "dapur" ? 0xfef3c7 : 0xdfeefb);
+    var sideWallCol = v === "teras" ? 0xa7f3d0 : (v === "dapur" ? 0xfde68a : 0xcce4f8);
     var backWall = new THREE.Mesh(
       new THREE.PlaneGeometry(64, 30),
       H.mat(wallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
@@ -1809,24 +2223,32 @@ var H = {
     backWall.castShadow = false; backWall.receiveShadow = true;
     g.add(backWall);
     var leftWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(44, 30),
+      new THREE.PlaneGeometry(48, 30),
       H.mat(sideWallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
     );
-    leftWall.position.set(-16, 15.0, 12);
+    leftWall.position.set(-18, 15.0, 12);
     leftWall.rotation.y = Math.PI / 2;
     leftWall.castShadow = false;
     g.add(leftWall);
     var rightWall = new THREE.Mesh(
-      new THREE.PlaneGeometry(44, 30),
+      new THREE.PlaneGeometry(48, 30),
       H.mat(sideWallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
     );
-    rightWall.position.set(16, 15.0, 12);
+    rightWall.position.set(18, 15.0, 12);
     rightWall.rotation.y = -Math.PI / 2;
     rightWall.castShadow = false;
     g.add(rightWall);
+    var ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(64, 48),
+      H.mat(wallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
+    );
+    ceiling.position.set(0, 22.0, 8);
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.castShadow = false;
+    g.add(ceiling);
     H.box(g, 64, 0.36, 0.24, 0, 0.18, -5.65, 0x38bdf8, { plain: true, cast: false, roughness: 0.9 });
     // Karpet geometris modern
-    H.cyl(g, 3.8, 3.8, 0.04, 0, 0.02, 1.2, 0xbae6fd, { plain: true, seg: 32, sz: 0.72, cast: false, roughness: 0.95 });
+    H.cyl(g, 3.8, 3.8, 0.04, 0, 0.02, 1.2, 0x7dd3fc, { plain: true, seg: 32, sz: 0.72, cast: false, roughness: 0.95 });
     // Papan/Bingkai visual minimalis di dinding
     var board = H.group(g, 0, 5.2, -5.56);
     H.box(board, 6.2, 3.2, 0.12, 0, 0, 0, 0x0f172a, { plain: true, cast: false, roughness: 0.7 });
@@ -1835,10 +2257,10 @@ var H = {
     H.box(board, 0.65, 1.6, 0.08, -0.6, -0.25, 0.12, 0x0ea5e9, { plain: true, cast: false });
     H.box(board, 0.65, 2.1, 0.08, 0.4, 0.0, 0.12, 0xfacc15, { plain: true, cast: false });
     var chartBar = H.box(board, 0.65, 1.4, 0.08, 1.4, -0.35, 0.12, 0x10b981, { plain: true, cast: false });
-    // Meja studio putih-kayu bersih
-    H.box(g, 4.4, 0.18, 2.0, 0, 1.04, 2.2, 0xffffff, { plain: true, roughness: 0.65 });
-    H.box(g, 4.46, 0.06, 2.06, 0, 0.96, 2.2, 0xe2e8f0, { plain: true, roughness: 0.8 });
-    [[-1.9, 1.5], [1.9, 1.5], [-1.9, 2.9], [1.9, 2.9]].forEach(function(lp){ H.cyl(g, 0.08, 0.06, 0.96, lp[0], 0.48, lp[1], 0x64748b, { plain: true, seg: 10 }); });
+    // Meja studio kayu hangat bersih
+    H.box(g, 4.4, 0.18, 2.0, 0, 1.04, 2.2, 0xfff8ed, { plain: true, roughness: 0.68 });
+    H.box(g, 4.46, 0.07, 2.06, 0, 0.96, 2.2, 0xc89b6e, { plain: true, roughness: 0.82 });
+    [[-1.9, 1.5], [1.9, 1.5], [-1.9, 2.9], [1.9, 2.9]].forEach(function(lp){ H.cyl(g, 0.08, 0.06, 0.96, lp[0], 0.48, lp[1], 0x475569, { plain: true, seg: 10 }); });
     // Tanaman hias pot kiri-kanan agar hidup
     if (typeof H.plant === "function"){
       H.plant(g, -5.0, 0, -2.5, 1.15, "pot");
@@ -1847,12 +2269,78 @@ var H = {
     _autoUpdaters.push(function(t){
       chartBar.scale.y = 0.75 + Math.sin(t * 2.2) * 0.28;
     });
-    return { group: g, tableY: 1.13, tableZ: 2.2 };
+    return _wrapGroup(g, { tableY: 1.13, tableZ: 2.2 });
   },
   _acts: {},
   _activeAct: -1,
   _actJustSwitched: false,
   _camCalled: false,
+  _glbCache: {},
+  _zones: {},
+  createZone: function(idx, x, z){
+    var key = String(idx == null ? 0 : idx);
+    if (H._zones[key]) return H._zones[key];
+    var g = new THREE.Group();
+    g.group = g;
+    g.position.set(_safeCoord(x), 0, _safeCoord(z));
+    g.visible = true;
+    world.add(g);
+    H._zones[key] = g;
+    return g;
+  },
+  focusZone: function(idx, shotP, opts){
+    var key = String(idx == null ? 0 : idx);
+    var zObj = H._zones[key];
+    H.camShot(shotP, zObj || null, opts || {});
+  },
+  loadGlb: function(name, p, x, y, z, s, o){
+    o = (o && typeof o === "object") ? o : {};
+    var want = String(name || "").toLowerCase().trim().replace(/\.glb$/i, "");
+    var assets = (typeof GLB_ASSETS === "object" && GLB_ASSETS) ? GLB_ASSETS : {};
+    var keys = Object.keys(assets);
+    var matchedKey = "";
+    if (want && assets[want]){
+      matchedKey = want;
+    } else if (want){
+      for (var i = 0; i < keys.length; i++){
+        if (keys[i].indexOf(want) >= 0 || want.indexOf(keys[i]) >= 0){ matchedKey = keys[i]; break; }
+      }
+    }
+    if (!matchedKey){
+      return H.prop(p, name, x, y, z, s);
+    }
+    try {
+      var proto = H._glbCache[matchedKey];
+      if (!proto){
+        proto = _parseGlbBase64(assets[matchedKey]);
+        if (!proto) return H.prop(p, name, x, y, z, s);
+        H._glbCache[matchedKey] = proto;
+      }
+      var clone = proto.clone(true);
+      clone.updateMatrixWorld(true);
+      var box = new THREE.Box3().setFromObject(clone);
+      var sz = new THREE.Vector3(), ctr = new THREE.Vector3();
+      box.getSize(sz); box.getCenter(ctr);
+      var h0 = Math.max(0.1, sz.y);
+      var normS = 1.5 / h0;
+      var inner = new THREE.Group();
+      clone.position.set(-ctr.x, -box.min.y, -ctr.z);
+      inner.add(clone);
+      inner.scale.setScalar(normS * (typeof s === "number" && isFinite(s) && s > 0 ? s : 1));
+      inner.traverse(function(ch){
+        if (ch && ch.isMesh){
+          ch.castShadow = o.cast !== false;
+          ch.receiveShadow = o.recv !== false;
+        }
+      });
+      var wrap = new THREE.Group();
+      wrap.group = wrap;
+      wrap.add(inner);
+      return _place(p, wrap, x, y, z, o);
+    } catch (_e){
+      return H.prop(p, name, x, y, z, s);
+    }
+  },
   createAct: function(idx){
     var key = String(idx == null ? 0 : idx);
     if (H._acts[key]) return H._acts[key];
@@ -1865,13 +2353,31 @@ var H = {
     return g;
   },
   setAct: function(idx){
+    var keys = Object.keys(H._acts);
+    if (!keys.length) return;
     var key = String(idx == null ? 0 : idx);
-    if (!H._acts[key]) return;
+    if (!H._acts[key]){
+      var targetNum = Number(idx);
+      if (isFinite(targetNum)){
+        var bestKey = keys[0], bestDist = Infinity;
+        for (var k = 0; k < keys.length; k++){
+          var kn = Number(keys[k]);
+          if (isFinite(kn)){
+            var dist = Math.abs(kn - targetNum);
+            if (dist < bestDist || (dist === bestDist && kn < Number(bestKey))){
+              bestDist = dist; bestKey = keys[k];
+            }
+          }
+        }
+        key = bestKey;
+      } else {
+        key = keys[keys.length - 1];
+      }
+    }
     if (String(H._activeAct) !== key){
       H._activeAct = key;
       H._actJustSwitched = true;
     }
-    var keys = Object.keys(H._acts);
     for (var i = 0; i < keys.length; i++){
       H._acts[keys[i]].visible = (keys[i] === key);
     }
@@ -2300,28 +2806,53 @@ var H = {
     return clamp01(t / Math.max(0.5, DURATION));
   },
   _safeObjTarget: function(obj){
-    var defX = 0, defY = H._isCozyRoom ? 1.8 : 1.9, defZ = H._isCozyRoom ? 1.2 : 0.4;
+    var defX = 0, defY = H._isCozyRoom ? 1.95 : 1.9, defZ = H._isCozyRoom ? 0.8 : 0.4;
     if (!obj) return { x: defX, y: defY, z: defZ, r: 1.4 };
     try {
       var targetObj = obj.group ? obj.group : obj;
       targetObj.updateWorldMatrix(true, true);
+      var wp = new THREE.Vector3();
+      targetObj.getWorldPosition(wp);
+      var cached = targetObj.userData && targetObj.userData._restTarget;
+      if (cached){
+        var dx = wp.x - cached.rootX, dy = wp.y - cached.rootY, dz = wp.z - cached.rootZ;
+        var moved = Math.hypot(dx, dy, dz);
+        if (moved < 1.5){
+          return { x: cached.x, y: cached.y, z: cached.z, r: cached.r };
+        }
+        var mx = cached.x + dx, my = cached.y + dy, mz = cached.z + dz;
+        if (H._isCozyRoom){
+          mx = clamp(mx, -3.0, 3.0); my = clamp(my, 1.15, 2.85); mz = clamp(mz, -0.4, 2.8);
+        } else {
+          mx = clamp(mx, -24, 24); my = clamp(my, 0.8, 12.0); mz = clamp(mz, -20, 20);
+        }
+        return { x: mx, y: my, z: mz, r: cached.r };
+      }
       var box = new THREE.Box3().setFromObject(targetObj);
       if (box.isEmpty()) return { x: defX, y: defY, z: defZ, r: 1.4 };
       var center = new THREE.Vector3();
       var size = new THREE.Vector3();
       box.getCenter(center);
       box.getSize(size);
-      var cx = isFinite(center.x) ? center.x : defX;
-      var cy = isFinite(center.y) ? center.y : defY;
-      var cz = isFinite(center.z) ? center.z : defZ;
-      var rad = isFinite(size.length()) ? clamp(size.length() * 0.5, 0.6, 3.2) : 1.4;
-      if (H._isCozyRoom){
-        cx = clamp(cx, -3.8, 3.8);
-        cy = clamp(cy, 1.0, 3.2);
-        cz = clamp(cz, -0.5, 3.0);
-      } else {
-        cy = clamp(cy, 0.6, 12.0);
+      if (!isFinite(center.x) || !isFinite(center.y) || !isFinite(center.z) ||
+          Math.abs(center.x) > 60 || Math.abs(center.y) > 60 || Math.abs(center.z) > 60){
+        return { x: defX, y: defY, z: defZ, r: 1.4 };
       }
+      var cx = center.x, cy = center.y, cz = center.z;
+      var rad = isFinite(size.length()) ? size.length() * 0.5 : 1.4;
+      if (H._isCozyRoom){
+        cx = clamp(cx, -3.0, 3.0);
+        cy = clamp(cy, 1.15, 2.85);
+        cz = clamp(cz, -0.4, 2.8);
+        rad = clamp(rad, 0.6, 2.6);
+      } else {
+        cx = clamp(cx, -24, 24);
+        cy = clamp(cy, 0.8, 12.0);
+        cz = clamp(cz, -20, 20);
+        rad = clamp(rad, 0.8, 6.0);
+      }
+      targetObj.userData = targetObj.userData || {};
+      targetObj.userData._restTarget = { x: cx, y: cy, z: cz, r: rad, rootX: wp.x, rootY: wp.y, rootZ: wp.z };
       return { x: cx, y: cy, z: cz, r: rad };
     } catch(_e){
       return { x: defX, y: defY, z: defZ, r: 1.4 };
@@ -2329,36 +2860,65 @@ var H = {
   },
   focusObj: function(obj, azDeg, elDeg, dist, fov){
     var tg = H._safeObjTarget(obj);
-    var reqDist = (dist == null || !isFinite(dist)) ? (H._isCozyRoom ? 10.5 : 13.0) : dist;
-    var safeDist = Math.max(reqDist, tg.r * 2.2 + 2.8);
-    if (H._isCozyRoom) safeDist = clamp(safeDist, 8.2, 20.5);
+    var reqDist = (dist == null || !isFinite(dist)) ? (H._isCozyRoom ? 12.0 : 13.5) : dist;
+    var safeDist = Math.max(reqDist, tg.r * 2.1 + 3.2);
+    if (H._isCozyRoom){
+      var minD = (camera.aspect || 0.5625) < 0.8 ? 10.2 : 8.4;
+      safeDist = clamp(safeDist, minD, 19.5);
+    }
     H.trackCam(tg.x, tg.y, tg.z, azDeg, elDeg, safeDist, fov);
   },
   camShot: function(shotP, obj, opts){
     opts = opts || {};
     var p = clamp01(shotP == null || isNaN(shotP) ? 0.5 : shotP);
-    var az0 = (opts.az0 == null || isNaN(opts.az0)) ? -22 : opts.az0;
-    var az1 = (opts.az1 == null || isNaN(opts.az1)) ? 22 : opts.az1;
-    var elW = (opts.elWide == null || isNaN(opts.elWide)) ? (H._isCozyRoom ? 18 : 28) : opts.elWide;
-    var elC = (opts.elClose == null || isNaN(opts.elClose)) ? (H._isCozyRoom ? 14 : 18) : opts.elClose;
-    var dW = (opts.distWide == null || isNaN(opts.distWide)) ? (H._isCozyRoom ? 18.5 : 28) : opts.distWide;
-    var dC = (opts.distClose == null || isNaN(opts.distClose)) ? (H._isCozyRoom ? 9.5 : 11.2) : opts.distClose;
+    var u = p * p * p * (p * (p * 6 - 15) + 10);
+    var actNum = Number(H._activeAct);
+    var shotId = isFinite(actNum) && actNum >= 0 ? Math.floor(actNum) : 0;
+    var sbShot = (DATA && Array.isArray(DATA.storyboard) && DATA.storyboard[shotId]) ? DATA.storyboard[shotId] : null;
+    var fallbackMotions = ["wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide"];
+    var motion = String(opts.motion || (sbShot && sbShot.cam_motion) || fallbackMotions[shotId % fallbackMotions.length]);
+    var isPortrait = (camera.aspect || 0.5625) < 0.8;
+    var reqW = (opts.distWide == null || isNaN(opts.distWide)) ? (H._isCozyRoom ? (isPortrait ? 17.5 : 14.5) : 28) : opts.distWide;
+    var reqC = (opts.distClose == null || isNaN(opts.distClose)) ? (H._isCozyRoom ? (isPortrait ? 11.6 : 9.4) : 12.2) : opts.distClose;
+    var dW, dC, azSpan, elW, elC;
     if (H._isCozyRoom){
-      dW = clamp(dW, 14.5, 20.5);
-      dC = clamp(dC, 8.4, 12.2);
+      dW = isPortrait ? clamp(reqW, 15.8, 19.2) : clamp(reqW, 12.5, 16.5);
+      dC = isPortrait ? clamp(reqC, 10.8, 13.5) : clamp(reqC, 8.6, 11.2);
+      azSpan = 14;
+      elW = (opts.elWide == null || isNaN(opts.elWide)) ? 16 : clamp(opts.elWide, 12, 26);
+      elC = (opts.elClose == null || isNaN(opts.elClose)) ? 12 : clamp(opts.elClose, 10, 22);
+    } else {
+      dW = clamp(reqW, 20, 34);
+      dC = clamp(reqC, 10.5, 16.5);
+      azSpan = 22;
+      elW = (opts.elWide == null || isNaN(opts.elWide)) ? 26 : clamp(opts.elWide, 14, 48);
+      elC = (opts.elClose == null || isNaN(opts.elClose)) ? 18 : clamp(opts.elClose, 10, 36);
     }
     var fov = (opts.fov == null || isNaN(opts.fov)) ? 46 : opts.fov;
-    var az = lerp(az0, az1, smooth(0, 1, p));
-    var wave = Math.sin(p * Math.PI);
-    var focusBlend = smooth(0, 1, clamp01(wave * 1.35));
-    var baseX = 0, baseY = H._isCozyRoom ? 1.85 : 1.9, baseZ = H._isCozyRoom ? 1.2 : 0.4;
+    var focusBlend, az;
+    if (motion === "closeup_to_wide"){
+      focusBlend = 1 - smooth(0.22, 0.95, p);
+      az = lerp(10, -8, u) * (H._isCozyRoom ? 1.0 : 1.6);
+    } else if (motion === "pan_left_zoom"){
+      focusBlend = lerp(0.35, 0.92, u);
+      az = lerp(azSpan, -azSpan * 0.86, u);
+    } else if (motion === "pan_right_zoom"){
+      focusBlend = lerp(0.35, 0.92, u);
+      az = lerp(-azSpan, azSpan * 0.86, u);
+    } else if (motion === "orbit_focus"){
+      focusBlend = 0.72 + 0.25 * Math.sin(p * Math.PI);
+      az = lerp(-azSpan * 1.07, azSpan * 1.07, u);
+    } else {
+      focusBlend = smooth(0.05, 0.78, p);
+      az = lerp(-10, 8, u) * (H._isCozyRoom ? 1.0 : 1.8);
+    }
+    var baseX = 0, baseY = H._isCozyRoom ? 1.95 : 1.9, baseZ = H._isCozyRoom ? 0.8 : 0.4;
     var tg = H._safeObjTarget(obj);
     var tx = lerp(baseX, tg.x, focusBlend);
     var ty = lerp(baseY, tg.y, focusBlend);
     var tz = lerp(baseZ, tg.z, focusBlend);
     var el = lerp(elW, elC, focusBlend);
-    var closeSafe = Math.max(dC, tg.r * 2.1 + 2.8);
-    if (H._isCozyRoom) closeSafe = clamp(closeSafe, 8.4, 13.5);
+    var closeSafe = clamp(Math.max(dC, tg.r * 2.1 + 3.2), dC, dW);
     var d = lerp(dW, closeSafe, focusBlend);
     H.trackCam(tx, ty, tz, az, el, d, fov);
   },
@@ -2366,23 +2926,29 @@ var H = {
     H._camCalled = true;
     tx = isFinite(tx) ? tx : 0; ty = isFinite(ty) ? ty : 1.8; tz = isFinite(tz) ? tz : 0;
     var azFinal = isFinite(azDeg) ? azDeg : 0;
+    var elMin = 10, elMax = 56, minDist = 8.5, maxDist = 44;
     if (H._isCozyRoom){
-      tx = clamp(tx, -4.2, 4.2);
-      ty = clamp(ty, 0.9, 3.8);
-      tz = clamp(tz, -1.2, 3.4);
-      if (Math.abs(azFinal) > 36) azFinal = Math.sin(azFinal * Math.PI / 180) * 36;
+      tx = clamp(tx, -3.2, 3.2);
+      ty = clamp(ty, 1.1, 3.2);
+      tz = clamp(tz, -0.6, 3.0);
+      azFinal = clamp(azFinal, -22, 22);
+      elMin = 10; elMax = 30;
+      minDist = (camera.aspect || 0.5625) < 0.8 ? 10.2 : 8.4;
+      maxDist = 19.5;
     } else if (H._hasBackWall){
-      if (Math.abs(azFinal) > 52) azFinal = Math.sin(azFinal * Math.PI / 180) * 52;
-      ty = clamp(ty, 0.5, 14.0);
+      tx = clamp(tx, -28, 28);
+      ty = clamp(ty, 0.6, 14.0);
+      tz = clamp(tz, -24, 24);
+      azFinal = clamp(azFinal, -52, 52);
     } else {
-      ty = clamp(ty, 0.5, 14.0);
+      tx = clamp(tx, -28, 28);
+      ty = clamp(ty, 0.6, 14.0);
+      tz = clamp(tz, -24, 24);
     }
     var azr = azFinal * Math.PI / 180;
-    var elr = clamp(isFinite(elDeg) ? elDeg : 26, 10, 58) * Math.PI / 180;
-    var minDist = H._isCozyRoom ? 7.5 : 8.5;
-    var maxDist = H._isCozyRoom ? 20.5 : 44;
-    var d = clamp(isFinite(dist) ? dist : (H._isCozyRoom ? 17.5 : 24), minDist, maxDist);
-    var targetFov = clamp(isFinite(fov) ? fov : 48, 40, 58);
+    var elr = clamp(isFinite(elDeg) ? elDeg : 22, elMin, elMax) * Math.PI / 180;
+    var d = clamp(isFinite(dist) ? dist : (H._isCozyRoom ? 16.5 : 24), minDist, maxDist);
+    var targetFov = clamp(isFinite(fov) ? fov : 46, 40, 58);
     if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     camera.position.set(
       tx + d * Math.sin(azr) * Math.cos(elr),
@@ -2517,7 +3083,7 @@ function applyTime(t){
     var dtBeat = t - sc.start;
     var actStep = Math.max(1, Math.round(DATA.scenes.length / 5));
     var isMajorBeat = (si > 0) && ((si % actStep === 0) || H._actJustSwitched);
-    var fxOp = (isMajorBeat && dtBeat >= 0 && dtBeat < 0.24) ? (0.32 * (1 - dtBeat / 0.24)) : 0;
+    var fxOp = (isMajorBeat && dtBeat >= 0 && dtBeat < 0.14) ? (0.15 * (1 - dtBeat / 0.14)) : 0;
     _transFxEl.style.opacity = fxOp.toFixed(3);
   }
   updateOverlayUI(t);
@@ -2558,6 +3124,123 @@ if (typeof window.buildWorld === "function"){ window.buildWorld(H, DATA); }
     H.env(autoTheme);
   }
 })();
+function _parseGlbBase64(b64){
+  if (!b64 || typeof b64 !== "string") return null;
+  var binStr = atob(b64);
+  var len = binStr.length;
+  var bytes = new Uint8Array(len);
+  for (var i = 0; i < len; i++) bytes[i] = binStr.charCodeAt(i);
+  var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (len < 20 || dv.getUint32(0, true) !== 0x46546C67) return null;
+  var offset = 12, gltf = null, binChunk = null;
+  var td = new TextDecoder("utf-8");
+  while (offset + 8 <= len){
+    var clen = dv.getUint32(offset, true);
+    var ctype = dv.getUint32(offset + 4, true);
+    offset += 8;
+    if (offset + clen > len) break;
+    var slice = bytes.subarray(offset, offset + clen);
+    if (ctype === 0x4E4F534A) gltf = JSON.parse(td.decode(slice));
+    else if (ctype === 0x004E4942) binChunk = slice;
+    offset += clen;
+  }
+  if (!gltf || !binChunk) return null;
+  var compMap = { 5126: [Float32Array, 4], 5123: [Uint16Array, 2], 5125: [Uint32Array, 4], 5121: [Uint8Array, 1] };
+  var typeCount = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+  function readAcc(accIdx){
+    var acc = gltf.accessors && gltf.accessors[accIdx];
+    if (!acc) return null;
+    var bv = gltf.bufferViews && gltf.bufferViews[acc.bufferView];
+    if (!bv) return null;
+    var cm = compMap[acc.componentType];
+    var tc = typeCount[acc.type] || 1;
+    if (!cm) return null;
+    var TypedArr = cm[0], cSize = cm[1];
+    var cnt = acc.count || 0;
+    var out = new TypedArr(cnt * tc);
+    var stride = bv.byteStride || (tc * cSize);
+    var baseOff = binChunk.byteOffset + (bv.byteOffset || 0) + (acc.byteOffset || 0);
+    var srcDv = new DataView(binChunk.buffer, baseOff, Math.max(0, binChunk.byteLength - (baseOff - binChunk.byteOffset)));
+    for (var k = 0; k < cnt; k++){
+      var rowOff = k * stride;
+      for (var c = 0; c < tc; c++){
+        var pOff = rowOff + c * cSize;
+        if (acc.componentType === 5126) out[k * tc + c] = srcDv.getFloat32(pOff, true);
+        else if (acc.componentType === 5123) out[k * tc + c] = srcDv.getUint16(pOff, true);
+        else if (acc.componentType === 5125) out[k * tc + c] = srcDv.getUint32(pOff, true);
+        else out[k * tc + c] = srcDv.getUint8(pOff);
+      }
+    }
+    return { arr: out, itemSize: tc };
+  }
+  var mats = (gltf.materials || []).map(function(md){
+    var pbr = md.pbrMetallicRoughness || {};
+    var bc = pbr.baseColorFactor || [0.8, 0.8, 0.8, 1.0];
+    var col = new THREE.Color();
+    if (THREE.LinearSRGBColorSpace && col.setRGB.length >= 4) col.setRGB(bc[0], bc[1], bc[2], THREE.LinearSRGBColorSpace);
+    else col.setRGB(bc[0], bc[1], bc[2]);
+    var cfg = {
+      color: col,
+      metalness: pbr.metallicFactor == null ? 0.05 : pbr.metallicFactor,
+      roughness: pbr.roughnessFactor == null ? 0.72 : pbr.roughnessFactor,
+      side: md.doubleSided ? THREE.DoubleSide : THREE.FrontSide
+    };
+    if (bc[3] != null && bc[3] < 0.99){ cfg.transparent = true; cfg.opacity = bc[3]; }
+    if (Array.isArray(md.emissiveFactor) && (md.emissiveFactor[0] || md.emissiveFactor[1] || md.emissiveFactor[2])){
+      var em = new THREE.Color();
+      if (THREE.LinearSRGBColorSpace && em.setRGB.length >= 4) em.setRGB(md.emissiveFactor[0], md.emissiveFactor[1], md.emissiveFactor[2], THREE.LinearSRGBColorSpace);
+      else em.setRGB(md.emissiveFactor[0], md.emissiveFactor[1], md.emissiveFactor[2]);
+      cfg.emissive = em; cfg.emissiveIntensity = 0.85;
+    }
+    return new THREE.MeshStandardMaterial(cfg);
+  });
+  function buildNode(nodeIdx){
+    var nd = gltf.nodes && gltf.nodes[nodeIdx];
+    var grp = new THREE.Group();
+    if (!nd) return grp;
+    if (Array.isArray(nd.matrix) && nd.matrix.length === 16){
+      var m4 = new THREE.Matrix4().fromArray(nd.matrix);
+      m4.decompose(grp.position, grp.quaternion, grp.scale);
+    } else {
+      if (Array.isArray(nd.translation)) grp.position.set(nd.translation[0], nd.translation[1], nd.translation[2]);
+      if (Array.isArray(nd.rotation)) grp.quaternion.set(nd.rotation[0], nd.rotation[1], nd.rotation[2], nd.rotation[3]);
+      if (Array.isArray(nd.scale)) grp.scale.set(nd.scale[0], nd.scale[1], nd.scale[2]);
+    }
+    if (nd.mesh != null && gltf.meshes && gltf.meshes[nd.mesh]){
+      var prims = gltf.meshes[nd.mesh].primitives || [];
+      for (var pi = 0; pi < prims.length; pi++){
+        var pr = prims[pi], attrs = pr.attributes || {};
+        var pos = attrs.POSITION != null ? readAcc(attrs.POSITION) : null;
+        if (!pos) continue;
+        var geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pos.arr, pos.itemSize));
+        var nrm = attrs.NORMAL != null ? readAcc(attrs.NORMAL) : null;
+        if (nrm) geo.setAttribute("normal", new THREE.BufferAttribute(nrm.arr, nrm.itemSize));
+        var uv = attrs.TEXCOORD_0 != null ? readAcc(attrs.TEXCOORD_0) : null;
+        if (uv) geo.setAttribute("uv", new THREE.BufferAttribute(uv.arr, uv.itemSize));
+        if (pr.indices != null){
+          var idxA = readAcc(pr.indices);
+          if (idxA) geo.setIndex(new THREE.BufferAttribute(idxA.arr, 1));
+        }
+        if (!nrm) geo.computeVertexNormals();
+        var mat = (pr.material != null && mats[pr.material]) ? mats[pr.material] : new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.72 });
+        grp.add(new THREE.Mesh(geo, mat));
+      }
+    }
+    if (Array.isArray(nd.children)){
+      for (var ci = 0; ci < nd.children.length; ci++) grp.add(buildNode(nd.children[ci]));
+    }
+    return grp;
+  }
+  var root = new THREE.Group();
+  var scIdx = gltf.scene || 0;
+  var scDef = (gltf.scenes && gltf.scenes[scIdx]) || { nodes: gltf.nodes && gltf.nodes.length ? [0] : [] };
+  (scDef.nodes || []).forEach(function(ni){ root.add(buildNode(ni)); });
+  return root;
+}
+function _buildHtmlReady(){
+  window.__animReady = true; window.__dioramaReady = true;
+}
 if (IS_RECORD){
   var _lamCache = new Map();
   scene.traverse(function(o){
@@ -2592,9 +3275,14 @@ _ASPECT_RATIO_MAP = {
 
 
 def build_bespoke_3d_html(plan: dict, ai_js: str) -> str:
-    """Rakit 1 file HTML Three.js mandiri berisi kode dunia 3D dinamis buatan AI."""
+    """Rakit 1 file HTML Three.js mandiri berisi kode dunia 3D dinamis buatan AI + aset .glb offline."""
     three_code = THREE_JS_PATH.read_text(encoding="utf-8") if THREE_JS_PATH.exists() else ""
     data_json = json.dumps(plan, ensure_ascii=False).replace("</", "<\\/")
+    try:
+        from .glb_assets import load_glb_assets_b64
+        glb_json = json.dumps(load_glb_assets_b64(), ensure_ascii=False).replace("</", "<\\/")
+    except Exception:
+        glb_json = "{}"
     safe_title = _html.escape(str(plan.get("title") or "Animasi 3D"))
     first_label = _html.escape(str((plan.get("scenes") or [{"label": "FAKTA"}])[0]["label"]))
     n_scenes = len(plan.get("scenes") or [])
@@ -2626,7 +3314,7 @@ def build_bespoke_3d_html(plan: dict, ai_js: str) -> str:
         '    <div class="time" id="time">0:00</div>\n'
         '  </div>\n</main>\n'
         f'<script>{three_code}</script>\n'
-        f'<script>\n"use strict";\nvar DATA = {data_json};\n'
+        f'<script>\n"use strict";\nvar DATA = {data_json};\nvar GLB_ASSETS = {glb_json};\n'
         + runtime_js
         + "\n// ===== AI GENERATED 3D WORLD =====\n"
         + ai_js
@@ -2661,6 +3349,13 @@ const WORDS = DATA.words || [];
 const TOTAL = DATA.duration || 14;
 const FOCUS_STYLE = __FOCUS_STYLE__;
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+['fill','stroke','fillRect','strokeRect','drawImage'].forEach(fn => {
+  const orig = ctx[fn].bind(ctx);
+  ctx[fn] = function(){
+    if (typeof H2 !== 'undefined' && H2._inCustomScene && !H2._inBg) H2._drawCount++;
+    return orig.apply(ctx, arguments);
+  };
+});
 const CW = cv.width, CH = cv.height;
 const W = 720, H = 1280, TAU = Math.PI * 2;
 const BG_COLOR = __BG_JSON__;
@@ -2679,7 +3374,7 @@ function ease(p){return 1-Math.pow(1-clamp(p,0,1),3)}
 function pop(p){p=clamp(p,0,1);const c=1.70158;return 1+(c+1)*Math.pow(p-1,3)+c*Math.pow(p-1,2)}
 function smooth(p){p=clamp(p,0,1);return p*p*p*(p*(p*6-15)+10)}
 function cloud(x,y,s,c){s=s||1;ctx.fillStyle=c||'#ffffff';[[0,0,42],[38,6,32],[-38,8,30],[8,-16,34]].forEach(o=>{ctx.beginPath();ctx.arc(x+o[0]*s,y+o[1]*s,o[2]*s,0,TAU);ctx.fill()})}
-function tree(x,y,s,leaf){s=s||1;rr(x-7*s,y-70*s,14*s,72*s,6*s,'#8a5a33');circ(x,y-105*s,46*s,leaf||'#3fae5a');circ(x-36*s,y-78*s,32*s,leaf||'#3fae5a');circ(x+36*s,y-78*s,32*s,leaf||'#57c46e')}
+function tree(x,y,s,leaf){s=s||1;const lc=(typeof leaf==='string'&&/^[#r]/.test(leaf))?leaf:'#3fae5a';rr(x-7*s,y-70*s,14*s,72*s,6*s,'#8a5a33');circ(x,y-105*s,46*s,lc);circ(x-36*s,y-78*s,32*s,lc);circ(x+36*s,y-78*s,32*s,'#57c46e')}
 function house(x,y,s,wall,roof){s=(typeof s==='number'&&isFinite(s))?(s>8?clamp(s/140,0.4,2.2):clamp(s,0.25,2.8)):1;if(typeof wall!=='string'||!/^[#r]/.test(wall))wall='#fff7e6';if(typeof roof!=='string'||!/^[#r]/.test(roof))roof='#d9534f';rr(x-70*s,y-110*s,140*s,112*s,6*s,wall);ctx.beginPath();ctx.moveTo(x-86*s,y-108*s);ctx.lineTo(x,y-172*s);ctx.lineTo(x+86*s,y-108*s);ctx.closePath();ctx.fillStyle=roof;ctx.fill();rr(x-16*s,y-62*s,34*s,64*s,4*s,'#7a4a26');rr(x-56*s,y-88*s,30*s,30*s,4*s,'#bfe8ff','#5b7d94',3*s);rr(x+28*s,y-88*s,30*s,30*s,4*s,'#bfe8ff','#5b7d94',3*s)}
 function star(x,y,r,c,rot){ctx.save();ctx.translate(x,y);ctx.rotate(rot||0);ctx.beginPath();for(let i=0;i<10;i++){const a=i*Math.PI/5-Math.PI/2,rad=i%2?r*.45:r;ctx[i?'lineTo':'moveTo'](Math.cos(a)*rad,Math.sin(a)*rad)}ctx.closePath();ctx.fillStyle=c;ctx.fill();ctx.restore()}
 function heart(x,y,s,c){ctx.save();ctx.translate(x,y);ctx.scale(s||1,s||1);ctx.beginPath();ctx.moveTo(0,14);ctx.bezierCurveTo(-26,-6,-14,-26,0,-12);ctx.bezierCurveTo(14,-26,26,-6,0,14);ctx.fillStyle=c;ctx.fill();ctx.restore()}
@@ -2690,6 +3385,186 @@ const H2 = {
   W:W, H:H, TAU:TAU, rr:rr, circ:circ, ell:ell, line:line, txt:txt, grad:grad,
   clamp:clamp, clamp01:clamp01, lerp:lerp, ease:ease, pop:pop, smooth:smooth,
   cloud:cloud, tree:tree, house:house, star:star, heart:heart, sign:sign, shadow:shadow,
+  _curShotId: 0,
+  _inCustomScene: false,
+  _inBg: false,
+  _bgCalled: false,
+  _drawCount: 0,
+  _shotFocus: {},
+  _svgCache: {},
+  _svgPromises: [],
+  _guessAssetKind: function(hint, idx){
+    const s = String(hint || '').toLowerCase();
+    if (/rumah|void|atap|hunian|house|home|kost|ruko|properti|tanah|hook/.test(s)) return 'house';
+    if (/kipas|fan|angin|ventilasi/.test(s)) return 'fan';
+    if (/jendela|window|cahaya|sirkulasi/.test(s)) return 'window';
+    if (/pintu|door|masuk|gerbang/.test(s)) return 'door';
+    if (/atm|saldo|kartu|bank|rekening|tabung|card/.test(s)) return 'atm';
+    if (/dompet|wallet|uang|duit|gaji|hemat|cuan|modal|harga|untung|profit/.test(s)) return 'wallet';
+    if (/otak|brain|pikir|stres|fokus|mental|psikologi/.test(s)) return 'brain';
+    if (/paru|napas|udara|oksigen|lung|asap|polusi/.test(s)) return 'lungs';
+    if (/jantung|heart|detak|darah|cinta/.test(s)) return 'heart';
+    if (/sampah|trash|bin|bersih|limbah/.test(s)) return 'trash';
+    if (/hp|phone|ponsel|aplikasi|notif|layar|whatsapp/.test(s)) return 'phone';
+    if (/laptop|komputer|coding|kerja|data/.test(s)) return 'laptop';
+    if (/jam|waktu|clock|menit|detik|pagi|malam/.test(s)) return 'clock';
+    if (/panas|suhu|thermo|demam|gerah|iklim/.test(s)) return 'thermometer';
+    if (/bumi|dunia|earth|globe|planet|negara/.test(s)) return 'earth';
+    if (/tameng|shield|aman|proteksi|lindung/.test(s)) return 'shield';
+    const cycle = ['house','atm','wallet','brain','clock','phone','laptop','earth','fan','window','heart','shield'];
+    return cycle[Math.abs(idx || 0) % cycle.length];
+  },
+  focus: function(x, y){
+    if (typeof x === 'number' && typeof y === 'number' && isFinite(x) && isFinite(y)){
+      H2._shotFocus[H2._curShotId] = { x: clamp(x, 180, 540), y: clamp(y, 340, 800) };
+    }
+  },
+  registerSvg: function(key, svgMarkup){
+    const k = String(key || '');
+    const raw = String(svgMarkup || '').trim();
+    if (!k || !raw || !/<svg\b/i.test(raw)) return;
+    if (/<\s*(?:script|foreignobject|iframe|object|embed)\b|\bon[a-z]+\s*=|javascript:/i.test(raw)) return;
+    let norm = raw;
+    if (!/xmlns=/i.test(norm)) norm = norm.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    norm = norm.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, '&amp;');
+    const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(norm);
+    const img = new Image();
+    const entry = { img: img, ready: false, failed: false };
+    H2._svgCache[k] = entry;
+    const p = new Promise(resolve => {
+      img.onload = () => { entry.ready = true; resolve(); };
+      img.onerror = () => { entry.failed = true; resolve(); };
+      img.src = url;
+      if (img.complete && img.naturalWidth > 0){ entry.ready = true; resolve(); }
+    });
+    H2._svgPromises.push(p);
+  },
+  drawSvg: function(keyOrSvg, x, y, w, h, t){
+    const k = String(keyOrSvg || '');
+    if (k.trim().startsWith('<svg') && !H2._svgCache[k]) H2.registerSvg(k, k);
+    const entry = H2._svgCache[k];
+    const dw = w || 380, dh = h || 320;
+    const bob = t != null ? Math.sin(t * 2.6) * 6 : 0;
+    H2.focus(x, y);
+    ctx.save();
+    ctx.translate(x, y + bob);
+    shadow(0, dh * 0.48 - bob, dw * 0.34);
+    if (entry && entry.ready && entry.img && entry.img.naturalWidth > 0){
+      ctx.drawImage(entry.img, -dw / 2, -dh / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.restore();
+      H2.asset(H2._guessAssetKind(k, H2._curShotId), x, y, clamp(dw / 220, 0.75, 1.75), t || 0);
+    }
+  },
+  asset: function(kind, x, y, s, t){
+    const k = String(kind || 'house').toLowerCase().trim();
+    const sc = s || 1, tt = t || 0;
+    const bob = Math.sin(tt * 2.6 + (x || 0) * 0.02) * 5;
+    H2.focus(x, y);
+    ctx.save(); ctx.translate(x, y + bob); ctx.scale(sc, sc);
+    shadow(0, 122 - bob, 110);
+    if (k === 'house' || k === 'rumah' || k === 'void'){
+      rr(-96, -18, 192, 128, 10, '#fff3d6', '#1e293b', 5);
+      H2.poly([[-122, -16], [-18, -110], [-18, -76], [-96, -6]], '#c8553d', '#1e293b', 4);
+      H2.poly([[122, -16], [18, -110], [18, -76], [96, -6]], '#c8553d', '#1e293b', 4);
+      rr(-70, 18, 48, 48, 6, '#7dd3fc', '#1e293b', 4); line(-46, 18, -46, 66, '#1e293b', 3); line(-70, 42, -22, 42, '#1e293b', 3);
+      rr(16, 40, 48, 70, 6, '#8a5a33', '#1e293b', 4); circ(54, 78, 5, '#facc15');
+      const ay = -18 - ((tt * 55) % 92);
+      line(0, ay + 48, 0, ay, '#10b981', 10); H2.poly([[-16, ay + 12], [0, ay - 14], [16, ay + 12]], '#10b981', '#065f46', 3);
+    } else if (k === 'fan' || k === 'kipas'){
+      rr(-56, 86, 112, 26, 12, '#0284c7', '#1e293b', 4);
+      rr(-14, 10, 28, 82, 6, '#64748b', '#1e293b', 4);
+      circ(0, -28, 78, 'rgba(224,242,254,0.85)', '#1e293b', 6);
+      ctx.save(); ctx.translate(0, -28); ctx.rotate(tt * 8);
+      for (let i = 0; i < 4; i++){ ctx.rotate(Math.PI / 2); ell(0, -34, 16, 30, '#0ea5e9', '#0369a1', 3); }
+      circ(0, 0, 16, '#facc15', '#1e293b', 4); ctx.restore();
+    } else if (k === 'window' || k === 'jendela'){
+      rr(-92, -82, 184, 164, 12, '#f8fafc', '#1e293b', 6);
+      rr(-74, -64, 68, 60, 4, '#7dd3fc', '#0284c7', 3); rr(6, -64, 68, 60, 4, '#bae6fd', '#0284c7', 3);
+      rr(-74, 4, 68, 60, 4, '#bae6fd', '#0284c7', 3); rr(6, 4, 68, 60, 4, '#7dd3fc', '#0284c7', 3);
+      for (let i = 0; i < 3; i++){
+        const wy = -40 + i * 38, wx = -90 + ((tt * 90 + i * 60) % 190);
+        line(wx, wy, wx + 48, wy + Math.sin(tt * 5 + i) * 6, '#ffffff', 6);
+      }
+    } else if (k === 'door' || k === 'pintu'){
+      rr(-64, -104, 128, 206, 10, '#7c4d2b', '#1e293b', 6);
+      rr(-50, -90, 100, 182, 6, '#b4784a', '#1e293b', 4);
+      rr(-36, -72, 72, 64, 6, '#9c6644', '#5c3a21', 3); rr(-36, 8, 72, 68, 6, '#9c6644', '#5c3a21', 3);
+      circ(36, 2, 9, '#facc15', '#92400e', 3);
+      H2.poly([[-76, 104], [76, 104], [92, 128], [-92, 128]], '#e4572e', '#7c2d12', 4);
+    } else if (k === 'atm' || k === 'card' || k === 'kartu'){
+      rr(-86, -108, 172, 212, 16, '#0284c7', '#1e293b', 6);
+      rr(-68, -86, 136, 88, 10, '#bae6fd', '#0369a1', 4);
+      txt('Rp', 0, -42, 34, '#0369a1', 'center', '900');
+      rr(-62, 22, 124, 24, 6, '#0f172a');
+      const dy = 28 + ((tt * 62) % 72);
+      rr(-34, dy, 68, 42, 6, '#22c55e', '#14532d', 3); txt('$', 0, dy + 22, 22, '#fff', 'center', '900');
+    } else if (k === 'wallet' || k === 'dompet'){
+      rr(-92, -48, 184, 124, 18, '#9a3412', '#1e293b', 6);
+      rr(-68, -84 + Math.sin(tt * 3) * 8, 118, 52, 8, '#16a34a', '#14532d', 4);
+      rr(16, -6, 86, 44, 12, '#7c2d12', '#1e293b', 4); circ(38, 16, 8, '#facc15', '#78350f', 3);
+    } else if (k === 'brain' || k === 'otak'){
+      ell(-34, -8, 58, 72, '#f472b6', '#831843', 5); ell(34, -8, 58, 72, '#fb7185', '#831843', 5);
+      line(-48, -32, -16, -12, '#9d174d', 5); line(48, -32, 16, -12, '#9d174d', 5);
+      line(-52, 18, -18, 4, '#9d174d', 5); line(52, 18, 18, 4, '#9d174d', 5);
+      circ(Math.sin(tt * 4) * 34, -46 + Math.cos(tt * 5) * 14, 10 + Math.sin(tt * 8) * 3, '#facc15', '#92400e', 2);
+    } else if (k === 'lungs' || k === 'paru' || k === 'udara'){
+      const br = 1 + Math.sin(tt * 2.8) * 0.08;
+      ctx.save(); ctx.scale(br, br);
+      rr(-10, -96, 20, 74, 8, '#fda4af', '#9f1239', 4);
+      ell(-48, 4, 42, 72, '#fb7185', '#9f1239', 5); ell(48, 4, 42, 72, '#fb7185', '#9f1239', 5);
+      ctx.restore();
+      const oy = -110 + ((tt * 48) % 60);
+      circ(-16, oy, 8, '#38bdf8', '#0369a1', 2); circ(16, oy + 12, 6, '#7dd3fc', '#0369a1', 2);
+    } else if (k === 'heart' || k === 'jantung'){
+      const hb = 1 + Math.pow(Math.abs(Math.sin(tt * 3.8)), 4) * 0.16;
+      ctx.save(); ctx.scale(hb, hb); heart(0, -10, 4.6, '#ef4444'); ctx.restore();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 6; ctx.beginPath();
+      ctx.moveTo(-64, 4); ctx.lineTo(-28, 4); ctx.lineTo(-14, -30); ctx.lineTo(2, 34); ctx.lineTo(18, -10); ctx.lineTo(32, 4); ctx.lineTo(64, 4); ctx.stroke();
+    } else if (k === 'trash' || k === 'sampah' || k === 'bin'){
+      H2.poly([[-66, -44], [66, -44], [52, 96], [-52, 96]], '#0ea5e9', '#1e293b', 5);
+      ctx.save(); ctx.translate(0, -48); ctx.rotate(Math.sin(tt * 2.5) * 0.12);
+      rr(-76, -24, 152, 26, 8, '#0284c7', '#1e293b', 5); rr(-22, -40, 44, 18, 6, '#0f172a'); ctx.restore();
+      line(-24, -18, -20, 72, '#bae6fd', 7); line(0, -18, 0, 72, '#bae6fd', 7); line(24, -18, 20, 72, '#bae6fd', 7);
+    } else if (k === 'phone' || k === 'hp'){
+      rr(-62, -108, 124, 216, 22, '#1e293b', '#0f172a', 6);
+      rr(-50, -90, 100, 178, 12, '#38bdf8', '#0284c7', 3);
+      rr(-38, -56, 76, 32, 8, '#ffffff'); rr(-38, -10, 76, 32, 8, '#facc15');
+      circ(36, -68 + Math.sin(tt * 5) * 4, 12, '#ef4444', '#fff', 3);
+    } else if (k === 'laptop' || k === 'komputer'){
+      rr(-92, -74, 184, 118, 10, '#334155', '#0f172a', 5);
+      rr(-78, -60, 156, 90, 6, '#bae6fd', '#0284c7', 3);
+      for (let i = 0; i < 4; i++){ const h2 = 22 + (i * 14) + Math.sin(tt * 3 + i) * 10; rr(-56 + i * 32, 22 - h2, 22, h2, 4, PALETTE[i % PALETTE.length]); }
+      H2.poly([[-108, 48], [108, 48], [126, 78], [-126, 78]], '#64748b', '#1e293b', 5);
+    } else if (k === 'clock' || k === 'jam'){
+      circ(0, 0, 88, '#2563eb', '#1e293b', 6); circ(0, 0, 70, '#ffffff', '#1e3a8a', 4);
+      for (let i = 0; i < 12; i++){ const a = i * TAU / 12; line(Math.cos(a) * 54, Math.sin(a) * 54, Math.cos(a) * 64, Math.sin(a) * 64, '#1e293b', 4); }
+      line(0, 0, Math.cos(tt * 2.4 - Math.PI / 2) * 50, Math.sin(tt * 2.4 - Math.PI / 2) * 50, '#ef4444', 6);
+      line(0, 0, Math.cos(tt * 0.4 - Math.PI / 2) * 34, Math.sin(tt * 0.4 - Math.PI / 2) * 34, '#0f172a', 8);
+      circ(0, 0, 8, '#0f172a');
+    } else if (k === 'thermometer' || k === 'panas' || k === 'suhu'){
+      rr(-26, -104, 52, 166, 26, '#f8fafc', '#1e293b', 5);
+      const lvl = 0.42 + 0.44 * (0.5 + 0.5 * Math.sin(tt * 2.6));
+      rr(-12, 44 - lvl * 124, 24, lvl * 124 + 14, 12, '#ef4444');
+      circ(0, 62, 36, '#ef4444', '#1e293b', 5); circ(-10, 52, 9, 'rgba(255,255,255,0.65)');
+    } else if (k === 'earth' || k === 'bumi' || k === 'dunia'){
+      circ(0, 0, 86, '#0ea5e9', '#1e293b', 6);
+      ctx.save(); ctx.beginPath(); ctx.arc(0, 0, 82, 0, TAU); ctx.clip();
+      const shift = Math.sin(tt * 0.8) * 18;
+      ell(-34 + shift, -22, 38, 28, '#22c55e'); ell(38 + shift, 24, 42, 32, '#16a34a'); ell(18 + shift, -44, 22, 16, '#4ade80');
+      ctx.restore();
+      circ(0, 0, 86, null, '#1e293b', 6);
+      circ(Math.cos(tt * 1.4) * 108, Math.sin(tt * 1.4) * 28, 12, '#facc15', '#92400e', 3);
+    } else {
+      // shield / tameng
+      H2.poly([[0, -96], [82, -56], [68, 36], [0, 102], [-68, 36], [-82, -56]], '#22c55e', '#1e293b', 6);
+      H2.poly([[0, -76], [60, -44], [50, 26], [0, 78], [-50, 26], [-60, -44]], '#4ade80');
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 12; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(-28, 4); ctx.lineTo(-4, 28); ctx.lineTo(32, -20); ctx.stroke();
+    }
+    ctx.restore();
+  },
   shotIndex: function(si){
     const sb = (DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
     if (sb.length){
@@ -2764,6 +3639,7 @@ const H2 = {
     ctx.restore();
   },
   stickman: function(x,y,s,pose,t,speaking,accent){
+    H2.focus(x, y - 40 * (s || 1));
     s=s||1; const bob=Math.sin((t||0)*4)*5*s, sw=Math.sin((t||0)*5);
     const ac=accent||'#e4572e';
     shadow(x,y+195*s,55*s);
@@ -2773,6 +3649,8 @@ const H2 = {
     line(x,y-72*s+bob,x,y-22*s+bob,ac,7*s);
     if(pose==='point'){line(x,y-65*s+bob,x-54*s,y-15*s+bob,'#161616',8*s);line(x,y-65*s+bob,x+88*s,y-92*s+bob,'#161616',8*s);}
     else if(pose==='eureka'){line(x,y-65*s+bob,x-64*s,y-125*s+bob,'#161616',8*s);line(x,y-65*s+bob,x+64*s,y-125*s+bob,'#161616',8*s);}
+    else if(pose==='shrug'){line(x,y-65*s+bob,x-58*s,y-85*s+bob,'#161616',8*s);line(x,y-65*s+bob,x+58*s,y-85*s+bob,'#161616',8*s);}
+    else if(pose==='think'){line(x,y-65*s+bob,x-44*s,y-18*s+bob,'#161616',8*s);line(x,y-65*s+bob,x+30*s,y-112*s+bob,'#161616',8*s);}
     else {line(x,y-65*s+bob,x-54*s,y-10*s+bob+sw*14*s,'#161616',8*s);line(x,y-65*s+bob,x+54*s,y-10*s+bob-sw*14*s,'#161616',8*s);}
     circ(x,y-135*s+bob,42*s,'#fff','#161616',8*s);
     circ(x-13*s,y-143*s+bob,4.5*s,'#161616'); circ(x+13*s,y-143*s+bob,4.5*s,'#161616');
@@ -2780,6 +3658,7 @@ const H2 = {
     else{ctx.beginPath();ctx.arc(x,y-127*s+bob,13*s,0.2,Math.PI-0.2);ctx.strokeStyle='#161616';ctx.lineWidth=4*s;ctx.stroke();}
   },
   car2D: function(x,y,s,color,wheelAng){
+    H2.focus(x, y);
     s=s||1; ctx.save(); ctx.translate(x,y); ctx.scale(s,s);
     shadow(0,36,84);
     rr(-78,-18,156,42,14,color||'#e4572e','#161616',5);
@@ -2794,57 +3673,64 @@ const H2 = {
     ctx.restore();
   },
   skyGround: function(theme, t){
-    const th = String(theme || 'meadow').toLowerCase();
-    const tt = t || 0;
-    if (th === 'paper'){
-      ctx.fillStyle = grad(0, H, '#fefdf7', '#f5f1e3'); ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = 'rgba(148,163,184,0.22)';
-      for (let gx = 36; gx < W; gx += 42){ for (let gy = 36; gy < H; gy += 42){ ctx.fillRect(gx, gy, 3, 3); } }
-      return;
-    }
-    if (th === 'room'){
-      ctx.fillStyle = grad(0, 820, '#fff7e6', '#fdeccb'); ctx.fillRect(0, 0, W, 820);
-      ctx.fillStyle = grad(820, H, '#e5c89b', '#caa16f'); ctx.fillRect(0, 820, W, H - 820);
-      rr(210, 230, 300, 250, 14, '#9bdcff', '#ffffff', 14);
-      line(360, 230, 360, 480, '#ffffff', 10); line(210, 355, 510, 355, '#ffffff', 10);
-      cloud(290 + Math.sin(tt * 0.4) * 16, 300, 0.55, '#ffffff');
-      rr(0, 810, W, 24, 0, '#c09362');
-      return;
-    }
-    const skyTop = th === 'ocean' ? '#63ccf8' : (th === 'mountain' ? '#79ccff' : '#8ad8ff');
-    const skyBot = th === 'ocean' ? '#dff6ff' : '#eef9ff';
-    ctx.fillStyle = grad(0, 820, skyTop, skyBot); ctx.fillRect(0, 0, W, 820);
-    circ(590, 240, 56, '#ffd43b', '#f59e0b', 5);
-    for (let i = 0; i < 8; i++){
-      const a = i / 8 * TAU + tt * 0.35;
-      line(590 + Math.cos(a) * 70, 240 + Math.sin(a) * 70, 590 + Math.cos(a) * 92, 240 + Math.sin(a) * 92, '#facc15', 6);
-    }
-    cloud(((160 + tt * 18) % 860) - 70, 280, 1.05, '#ffffff');
-    cloud(((520 + tt * 12) % 860) - 70, 390, 0.78, '#f8fafc');
-    if (th === 'ocean'){
-      ctx.fillStyle = grad(760, H, '#12b4d4', '#0b7ea8'); ctx.fillRect(0, 760, W, H - 760);
-      ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
-      for (let wi = 0; wi < 8; wi++){
-        const wy = 805 + wi * 56, wx = ((wi * 120 + tt * 26) % 780) - 60;
-        ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 42, wy - 12, wx + 84, wy); ctx.stroke();
+    H2._bgCalled = true;
+    H2._inBg = true;
+    try {
+      const th = String(theme || 'meadow').toLowerCase();
+      const tt = t || 0;
+      if (th === 'paper'){
+        ctx.fillStyle = grad(0, H, '#fefdf7', '#f5f1e3'); ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = 'rgba(148,163,184,0.22)';
+        for (let gx = 36; gx < W; gx += 42){ for (let gy = 36; gy < H; gy += 42){ ctx.fillRect(gx, gy, 3, 3); } }
+        return;
       }
-      return;
-    }
-    if (th === 'city'){
-      ctx.fillStyle = '#86c86b'; ctx.fillRect(0, 740, W, 80);
-      ctx.fillStyle = '#475569'; ctx.fillRect(0, 790, W, H - 790);
-      ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 780, W, 16);
-      for (let di = -1; di < 6; di++){
-        const dx = ((di * 150 - (tt * 140) % 150) + 900) % 900 - 100;
-        rr(dx, 940, 82, 16, 6, '#facc15');
+      if (th === 'room'){
+        ctx.fillStyle = grad(0, 820, '#fff7e6', '#fdeccb'); ctx.fillRect(0, 0, W, 820);
+        ctx.fillStyle = grad(820, H, '#e5c89b', '#caa16f'); ctx.fillRect(0, 820, W, H - 820);
+        rr(210, 230, 300, 250, 14, '#9bdcff', '#ffffff', 14);
+        line(360, 230, 360, 480, '#ffffff', 10); line(210, 355, 510, 355, '#ffffff', 10);
+        cloud(290 + Math.sin(tt * 0.4) * 16, 300, 0.55, '#ffffff');
+        rr(0, 810, W, 24, 0, '#c09362');
+        return;
       }
-      return;
+      const skyTop = th === 'ocean' ? '#63ccf8' : (th === 'mountain' ? '#79ccff' : '#8ad8ff');
+      const skyBot = th === 'ocean' ? '#dff6ff' : '#eef9ff';
+      ctx.fillStyle = grad(0, 820, skyTop, skyBot); ctx.fillRect(0, 0, W, 820);
+      circ(590, 240, 56, '#ffd43b', '#f59e0b', 5);
+      for (let i = 0; i < 8; i++){
+        const a = i / 8 * TAU + tt * 0.35;
+        line(590 + Math.cos(a) * 70, 240 + Math.sin(a) * 70, 590 + Math.cos(a) * 92, 240 + Math.sin(a) * 92, '#facc15', 6);
+      }
+      cloud(((160 + tt * 18) % 860) - 70, 280, 1.05, '#ffffff');
+      cloud(((520 + tt * 12) % 860) - 70, 390, 0.78, '#f8fafc');
+      if (th === 'ocean'){
+        ctx.fillStyle = grad(760, H, '#12b4d4', '#0b7ea8'); ctx.fillRect(0, 760, W, H - 760);
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+        for (let wi = 0; wi < 8; wi++){
+          const wy = 805 + wi * 56, wx = ((wi * 120 + tt * 26) % 780) - 60;
+          ctx.beginPath(); ctx.moveTo(wx, wy); ctx.quadraticCurveTo(wx + 42, wy - 12, wx + 84, wy); ctx.stroke();
+        }
+        return;
+      }
+      if (th === 'city'){
+        ctx.fillStyle = '#86c86b'; ctx.fillRect(0, 740, W, 80);
+        ctx.fillStyle = '#475569'; ctx.fillRect(0, 790, W, H - 790);
+        ctx.fillStyle = '#e2e8f0'; ctx.fillRect(0, 780, W, 16);
+        for (let di = -1; di < 6; di++){
+          const dx = ((di * 150 - (tt * 140) % 150) + 900) % 900 - 100;
+          rr(dx, 940, 82, 16, 6, '#facc15');
+        }
+        return;
+      }
+      ell(140, 880, 360, 165, '#86ce72');
+      ell(590, 900, 340, 160, '#6ebc5b');
+      ctx.fillStyle = grad(840, H, '#7bc466', '#56a34a'); ctx.fillRect(0, 840, W, H - 840);
+    } finally {
+      H2._inBg = false;
     }
-    ell(140, 880, 360, 165, '#86ce72');
-    ell(590, 900, 340, 160, '#6ebc5b');
-    ctx.fillStyle = grad(840, H, '#7bc466', '#56a34a'); ctx.fillRect(0, 840, W, H - 840);
   },
   person2D: function(x, y, s, o){
+    H2.focus(x, y);
     o = o || {}; s = s || 1;
     const t = o.t || 0, mode = String(o.pose || 'wave').toLowerCase();
     const skin = o.skin || '#ffd6b0', shirt = o.shirt || '#2563eb', pants = o.pants || '#334155', hair = o.hair || '#3b2618';
@@ -2914,6 +3800,7 @@ const H2 = {
     ctx.restore();
   },
   archipelago2D: function(x, y, s, t){
+    H2.focus(x, y);
     s = s || 1; const tt = t || 0;
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
     rr(-275, -140, 550, 280, 34, grad(-140, 140, '#1cc5dc', '#0ea5c6'), '#0c4a6e', 6);
@@ -2942,6 +3829,7 @@ const H2 = {
     ctx.restore();
   },
   mountain2D: function(x, y, s, o){
+    H2.focus(x, y);
     o = o || {}; s = s || 1;
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
     ctx.beginPath(); ctx.moveTo(-220, 120); ctx.lineTo(-92, -62); ctx.lineTo(42, 120); ctx.closePath();
@@ -2965,6 +3853,7 @@ const H2 = {
     ctx.restore();
   },
   fruit2D: function(kind, x, y, s){
+    H2.focus(x, y);
     s = s || 1; const k = String(kind || 'apple').toLowerCase();
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
     shadow(0, 86, 52);
@@ -3023,6 +3912,7 @@ const H2 = {
     tree(42, 460, 0.56, '#2f9e44'); tree(678, 460, 0.56, '#40c057');
   },
   shop2D: function(x, y, s, o){
+    H2.focus(x, y);
     o = o || {}; s = s || 1;
     const stripe = o.stripe || '#e4572e', nm = String(o.name || 'KEDAI CUAN').slice(0, 14);
     ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
@@ -3058,6 +3948,7 @@ const H2 = {
     ctx.restore();
   },
   nalaMascot2D: function(x, y, s, t){
+    H2.focus(x, y);
     s = s || 1; const tt = t || 0;
     const bounce = Math.sin(tt * 3.8) * 8;
     ctx.save(); ctx.translate(x, y + bounce); ctx.scale(s, s);
@@ -3421,17 +4312,17 @@ let _CAM_CHAIN = [];
 (function buildCamChain(){
   const raw = Array.isArray(window.SCENE_CAM) && window.SCENE_CAM.length ? window.SCENE_CAM : [];
   const sb = (DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
-  let prevZ = 0.96;
+  let prevZ = 1.0;
   for (let i = 0; i < SCENES.length; i++){
     const hasExactRaw = raw[i] && typeof raw[i] === 'object';
     const sbShot = sb.length ? sb[H2.shotIndex(i)] : null;
     const sbCam = (sbShot && sbShot.cam_focus_2d) ? sbShot.cam_focus_2d : null;
     const src = hasExactRaw ? raw[i] : (sbCam || raw[raw.length - 1] || {});
-    let targetZ = (typeof src.z1 === 'number' && src.z1 >= 0.94 && src.z1 <= 1.42) ? src.z1 : (i % 3 === 0 ? 0.96 : (i % 3 === 1 ? 1.32 : 1.02));
+    let targetZ = (typeof src.z1 === 'number' && src.z1 >= 1.0 && src.z1 <= 1.42) ? src.z1 : (i % 3 === 0 ? 1.0 : (i % 3 === 1 ? 1.30 : 1.04));
     if (!hasExactRaw && sbShot){
       const span = Math.max(1, (sbShot.end_si - sbShot.start_si + 1));
       const rel = (i - sbShot.start_si) / span;
-      const zWide = (sbCam && typeof sbCam.z0 === 'number') ? clamp(sbCam.z0, 0.94, 1.02) : 0.96;
+      const zWide = (sbCam && typeof sbCam.z0 === 'number') ? clamp(sbCam.z0, 1.0, 1.04) : 1.0;
       const zClose = (sbCam && typeof sbCam.z1 === 'number') ? clamp(sbCam.z1, 1.18, 1.38) : 1.28;
       targetZ = rel < 0.34 ? zWide : (rel < 0.72 ? zClose : lerp(zClose, zWide, 0.75));
     }
@@ -3447,14 +4338,39 @@ let _CAM_CHAIN = [];
   }
 })();
 
-function camAt(si, p){
-  const c = _CAM_CHAIN[Math.min(si, _CAM_CHAIN.length - 1)];
-  const prev = _CAM_CHAIN[Math.max(0, si - 1)];
-  const ez = smooth(p), ef = smooth(clamp(p * 1.7, 0, 1));
-  const z = lerp(c.z0, c.z1, ez), fx = lerp(prev.x, c.x, ef), fy = lerp(prev.y, c.y, ef);
+function camAt(si, p, tNow){
+  const c = _CAM_CHAIN[Math.min(si, _CAM_CHAIN.length - 1)] || { x: 360, y: 560, r: 165, z0: 1.0, z1: 1.28, cue: '', icon: 'star' };
+  const shotId = H2.shotIndex(si);
+  const sb = (DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
+  const sbShot = sb[shotId] || null;
+  const sp = typeof tNow === 'number' ? H2.shotProgress(tNow) : p;
+  const u = sp * sp * sp * (sp * (sp * 6 - 15) + 10);
+  const motion = String((sbShot && sbShot.cam_motion) || ['wide_to_closeup', 'pan_right_zoom', 'orbit_focus', 'pan_left_zoom', 'closeup_to_wide'][shotId % 5]);
+  const zW = 1.0;
+  const zC = clamp(typeof c.z1 === 'number' && c.z1 > 1.08 ? c.z1 : 1.28, 1.18, 1.36);
+  const autoF = H2._shotFocus[shotId];
+  const sbF = (sbShot && sbShot.cam_focus_2d) ? sbShot.cam_focus_2d : null;
+  const baseFx = clamp(autoF ? autoF.x : (sbF ? sbF.x : c.x), 180, 540);
+  const baseFy = clamp(autoF ? autoF.y : (sbF ? sbF.y : c.y), 340, 780);
+  let z, fx = baseFx, fy = baseFy;
+  if (motion === 'closeup_to_wide'){
+    z = lerp(zC, zW, u);
+    fx = lerp(baseFx, 360, u);
+  } else if (motion === 'pan_left_zoom'){
+    z = lerp(1.08, zC, u);
+    fx = clamp(baseFx + lerp(38, -28, u), 180, 540);
+  } else if (motion === 'pan_right_zoom'){
+    z = lerp(1.08, zC, u);
+    fx = clamp(baseFx + lerp(-38, 28, u), 180, 540);
+  } else if (motion === 'orbit_focus'){
+    z = 1.14 + 0.16 * Math.sin(sp * Math.PI);
+    fx = clamp(baseFx + Math.sin(sp * Math.PI * 2) * 24, 180, 540);
+  } else {
+    z = lerp(zW, zC, u);
+  }
   const tx = z >= 1 ? clamp(W / 2 - fx * z, W - W * z, 0) : (W - W * z) / 2;
-  const ty = z >= 1 ? clamp(620 - fy * z, H - H * z, 0) : (H - H * z) / 2;
-  return { c, z, fx, fy, tx, ty, sx: tx + c.x * z, sy: ty + c.y * z };
+  const ty = z >= 1 ? clamp(560 - fy * z, H - H * z, 0) : (H - H * z) / 2;
+  return { c, z, fx, fy, tx, ty, sx: tx + fx * z, sy: ty + fy * z };
 }
 function drawIcon(kind, x, y, s, t){
   ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
@@ -3594,17 +4510,31 @@ function render(t){
   ctx.fillRect(0, 0, CW, CH);
   const fit = Math.min(CW / W, CH / H);
   const ox = (CW - W * fit) / 2, oy = (CH - H * fit) / 2;
-  const cam = camAt(si, p);
+  H2._curShotId = H2.shotIndex(si);
+  const cam = camAt(si, p, curT);
   ctx.save();
   ctx.translate(ox, oy);
   ctx.scale(fit, fit);
   ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
   ctx.translate(cam.tx, cam.ty); ctx.scale(cam.z, cam.z);
-  if (typeof window.drawCustomScene === 'function'){ window.drawCustomScene(ctx, curT, si, p, H2, DATA); }
+  H2._bgCalled = false;
+  H2._drawCount = 0;
+  H2._inCustomScene = true;
+  try {
+    if (typeof window.drawCustomScene === 'function'){ window.drawCustomScene(ctx, curT, si, p, H2, DATA); }
+  } finally {
+    H2._inCustomScene = false;
+  }
+  if (H2._bgCalled && H2._drawCount === 0){
+    const sbList = (DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
+    const sbCur = sbList[H2._curShotId] || null;
+    const hintTxt = (sbCur ? ((sbCur.hero_object || '') + ' ' + (sbCur.scene_title || '') + ' ' + (sbCur.voice_text || '')) : ((scene && (scene.visual_keyword || scene.label || scene.text)) || ''));
+    H2.asset(H2._guessAssetKind(hintTxt, H2._curShotId), 360, 560, 1.45, curT);
+  }
   ctx.restore();
   if (!_clean){
-    if (si > 0 && (curT - scene.start) < 0.18){
-      const fxA = 0.24 * (1 - (curT - scene.start) / 0.18);
+    if (si > 0 && (curT - scene.start) < 0.14){
+      const fxA = 0.12 * (1 - (curT - scene.start) / 0.14);
       ctx.fillStyle = 'rgba(255,255,255,' + fxA.toFixed(3) + ')';
       ctx.fillRect(0, 0, CW, CH);
     }
@@ -3625,9 +4555,24 @@ btn.onclick = () => setPlay(!playing);
 document.getElementById('bar').oninput = e => { setPlay(false); render(e.target.value / 1000 * TOTAL); };
 const q = new URLSearchParams(location.search);
 if (q.has('record')){ document.body.classList.add('record'); setPlay(false); }
-if (q.has('t')){ setPlay(false); render(parseFloat(q.get('t')) || 0); } else render(0);
-window.__animReady = true;
-if (!q.has('record')) requestAnimationFrame(frame);
+function _warmFocusAndStart(){
+  const sb = (DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard : [];
+  for (let i = 0; i < sb.length; i++){
+    const mid = (Number(sb[i].start_sec || 0) + Number(sb[i].end_sec || 0)) * 0.5;
+    if (isFinite(mid)) render(mid);
+  }
+  if (q.has('t')){ setPlay(false); render(parseFloat(q.get('t')) || 0); } else render(0);
+  window.__animReady = true;
+  if (!q.has('record')) requestAnimationFrame(frame);
+}
+if (H2._svgPromises && H2._svgPromises.length){
+  Promise.race([
+    Promise.all(H2._svgPromises),
+    new Promise(r => setTimeout(r, 1500))
+  ]).then(_warmFocusAndStart);
+} else {
+  _warmFocusAndStart();
+}
 </script></body></html>
 """
 
@@ -3674,6 +4619,10 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
     existing = plan.get("storyboard")
     if isinstance(existing, list) and existing:
         return existing
+
+    from .local_agent import get_local_agent_mode, local_plan_storyboard
+    if get_local_agent_mode() in ("local", "local_only"):
+        return local_plan_storyboard(plan, mode)
 
     scenes = plan.get("scenes") or []
     duration = float(plan.get("duration") or 14.0)
@@ -3806,6 +4755,18 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
     except Exception as exc:
         print(f"[Storyboard] Fallback lokal deterministik ({exc})", flush=True)
 
+    # Pastikan setiap shot punya hero_object unik & tidak kosong
+    seen_heroes: set[str] = set()
+    for sh in shots_seed:
+        ho = str(sh.get("hero_object") or sh.get("scene_title") or "Objek").strip()
+        key = ho.lower()
+        if key in seen_heroes:
+            words_v = [w for w in str(sh.get("voice_text") or "").split() if len(w) >= 4]
+            extra = " ".join(words_v[:2]) if words_v else f"Tahap {sh['shot_id'] + 1}"
+            ho = f"{ho} ({extra})"[:48]
+        seen_heroes.add(ho.lower())
+        sh["hero_object"] = ho
+
     # Sinkronkan label beat agar tidak ada label kosong / BONUS
     for sh in shots_seed:
         for j in range(sh["start_si"], sh["end_si"] + 1):
@@ -3817,6 +4778,17 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
     plan["storyboard"] = shots_seed
     print(f"[Storyboard] {len(shots_seed)} shot berurutan sinkron suara disusun (mode={mode})", flush=True)
     return shots_seed
+
+
+def _glb_names_hint() -> str:
+    try:
+        from .glb_assets import list_available_glb_names
+        names = list_available_glb_names()
+        if names:
+            return ", ".join(f"'{n}'" for n in names)
+    except Exception:
+        pass
+    return "'house_void', 'modern_car', 'smart_phone', 'coffee_cup', 'tree_stylized', 'rocket'"
 
 
 def _format_storyboard_block(storyboard: list[dict], is_3d: bool) -> str:
@@ -3839,37 +4811,20 @@ def _format_storyboard_block(storyboard: list[dict], is_3d: bool) -> str:
 
 
 def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
-    topic = plan.get("topic") or plan.get("title") or ""
+    topic = str(plan.get("topic") or plan.get("title") or "").strip()
+    title = str(plan.get("title") or topic).strip()
     scenes = plan.get("scenes") or []
     storyboard = plan.get("storyboard") or []
     sb_block = _format_storyboard_block(storyboard, is_3d=True)
     n_shots = max(1, len(storyboard))
     brief = "\n".join(
-        f"si={i} ({s['start']:.1f}s - {s['start']+s['dur']:.1f}s): \"{s['text']}\""
+        f"si={i} ({s['start']:.1f}s-{s['start']+s['dur']:.1f}s): \"{s['text']}\""
         for i, s in enumerate(scenes)
     )
     char_key = str(plan.get("character") or "nala").strip().lower()
+    companion_key = "siti" if char_key != "siti" else "raka"
     lang_key = str(plan.get("language") or "id").strip().lower()
     lang_label = {"id": "Bahasa Indonesia", "en": "English", "zh": "简体中文 (Chinese)", "ja": "日本語 (Japanese)"}.get(lang_key, "Bahasa Indonesia")
-    lang_rule = f"   - **BAHASA LABEL/SIGN/THUMBNAIL**: WAJIB menulis seluruh teks `H.sign(...)`, `SCENE_META`, dan `THUMB_META` dalam **{lang_label}**!\n"
-    if mode == "html_nala_3d":
-        nala_note = (
-            "IDENTITAS VISUAL MUTLAK — **STUDIO 3D MINIMALIS ALA 'KOK BISA?' (BUKAN DISNEY, BUKAN DIORAMA LUAR!)**:\n"
-            "- WAJIB awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang'|'dapur'|'teras');` — studio edukasi modern cerah flat-pastel minimalis! **DILARANG KERAS** memakai `H.env('meadow'|'city'|'ocean'|'archipelago')`!\n"
-            f"- WAJIB hadirkan host pilihan pengguna: `var host = H.nalaChar(H.world, -1.9, 0, -0.5, {{preset: DATA.character || '{char_key}', scale: 1.0, expr: 'semangat', talking: true}});` dan teman pendamping `var teman = H.nalaChar(H.world, 2.0, 0, -0.6, {{preset: '{'siti' if char_key != 'siti' else 'raka'}', scale: 0.94, expr: 'senyum'}});`!\n"
-            f"- **WAJIB {n_shots} BABAK UNIK (`H.createAct(0)..H.createAct({n_shots - 1})`) — 1 SHOT STORYBOARD = 1 BABAK & OBJEK HERO BERBEDA!**:\n"
-            "  * Letakkan **miniatur 3D LITERAL sesuai HERO shot** tepat di atas meja studio (`y = rm.tableY, z = rm.tableZ`): pakai `H.prop(act, 'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'gear'|'gift'|'lamp', ...)`, `H.bowl(...)`, `H.plant(...)`, `H.sun3D(...)`, `H.fruit(...)`, `H.animal(...)` skala `0.42`, `H.coinStack(...)`, `H.barChart3D(...)`!\n"
-            "  * **DILARANG** meletakkan `H.sign(...)` menutupi wajah karakter (taruh di atas meja `y = rm.tableY + 2.35` atau samping, ukuran ringkas `w <= 2.4, h <= 0.52`).\n"
-            "  * **Simpan objek hero tiap shot ke `_S.heroes[shot_id]`** agar `H.camShot(sp, _S.heroes[shotId], ...)` langsung mengunci & men-zoom objek yang sedang diucapkan!\n"
-            "- Ubah ekspresi `host.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` & `teman.setExpr(...)` tiap shot!\n\n"
-        )
-    else:
-        nala_note = (
-            "IDENTITAS VISUAL MUTLAK — **DIORAMA DUNIA MINIATUR LUAR RUANGAN (`H.env(...)`)**:\n"
-            "- WAJIB memakai latar luar ruangan penuh 360° `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (atau `H.narrowLot`/`H.tJunction` untuk properti). **DILARANG** memakai `H.cozyRoom`!\n"
-            f"- **WAJIB {n_shots} BABAK UNIK (`H.createAct(0)..H.createAct({n_shots - 1})`)** — simpan objek hero tiap shot ke `_S.heroes[shot_id]` & kunci kamera memakai `H.camShot(sp, _S.heroes[shotId], ...)`!\n"
-            "- **WAJIB BANYAK KARAKTER NPC**: tambahkan `H.crowd(H.world, 5..7, cx, cz, 5.5)` di ruang terbuka agar dunia terasa hidup & ramai!\n\n"
-        )
     ar_key = str(plan.get("aspect_ratio") or "9:16").strip()
     ar_desc = {
         "9:16": "vertikal 9:16 (YouTube Shorts / TikTok / Reels)",
@@ -3877,135 +4832,602 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "1:1": "kotak 1:1 (Feed Instagram / Square)",
         "4:5": "potret 4:5 (Feed Instagram Portrait)",
     }.get(ar_key, f"rasio {ar_key}")
-    sys_p = (
-        f"Kamu adalah senior Three.js storyboard director & animator 3D {ar_desc} bergaya CERAH, PENUH WARNA, "
-        f"EXACT {n_shots} BABAK UNIK SESUAI STORYBOARD, dan LITERAL seperti animasi edukasi viral. "
-        "Keluarkan HANYA kode JavaScript murni (tanpa markdown lain, tanpa import/fetch/eval)."
-    )
-    usr_p = (
-        f"TOPIK VIDEO: {topic}\n"
-        f"JUDUL: {plan.get('title')}\n"
-        f"RASIO LAYAR: {ar_desc}\n"
-        f"DURASI TOTAL: {plan.get('duration')} detik\n\n"
-        f"STORYBOARD RESMI ({n_shots} SHOT BERURUTAN — WAJIB IKUTI 1-TO-1, JANGAN DIULANG!):\n{sb_block}\n\n"
-        f"DAFTAR {len(scenes)} BEAT NARASI:\n{brief}\n\n"
-        f"{nala_note}"
-        "6 ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
-        "1. **WAJIB CERAH & HIDUP**:\n"
-        + (
-            "   - Karena mode adalah **3D Kok Bisa (Studio)**, pakai `H.cozyRoom(...)` studio flat-pastel bersih (BUKAN `H.env('city'|'meadow')`).\n"
-            if mode == "html_nala_3d"
-            else "   - Awali `buildWorld(H, DATA)` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (langit biru `#aee2ff`, matahari hangat, awan putih bergerak, bukit hijau, & tanah/laut bertekstur).\n"
+
+    if mode == "html_nala_3d":
+        visual_arch = (
+            "<visual_architecture mode=\"studio_3d_minimal\">\n"
+            "- WAJIB awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang');` (atau `'dapur'|'teras'`). DILARANG memakai `H.env('meadow'|'city'|'ocean'|'archipelago')`.\n"
+            f"- Host: `var host = H.nalaChar(H.world, -1.9, 0, -0.5, {{preset: DATA.character || '{char_key}', scale: 1.0, expr: 'semangat', talking: true}});`\n"
+            f"- Teman: `var teman = H.nalaChar(H.world, 2.0, 0, -0.6, {{preset: '{companion_key}', scale: 0.94, expr: 'senyum'}});`\n"
+            f"- Buat tepat {n_shots} babak unik `H.createAct(0)`..`H.createAct({n_shots - 1})`! Di tiap babak, taruh miniatur 3D LITERAL sesuai HERO shot di atas meja (`x = 0, y = rm.tableY, z = rm.tableZ`, lebar <= 2.6, tinggi <= 1.8).\n"
+            "- Gunakan `H.prop(...)`, `H.loadGlb(...)`, `H.bowl(...)`, `H.plant(...)`, `H.sun3D(...)`, `H.fruit(...)`, `H.animal(..., 0.42)`, `H.coinStack(...)`, `H.barChart3D(...)`.\n"
+            "- DILARANG meletakkan `H.sign(...)` menutupi wajah karakter atau terlalu tinggi (`y > rm.tableY + 1.8`). Bila perlu, ringkas `w <= 2.2, h <= 0.44`.\n"
+            "- Ubah ekspresi `host.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` & `teman.setExpr(...)` tiap shot.\n"
+            "</visual_architecture>"
         )
-        + "   - DILARANG KERAS memakai latar hitam/gelap (`0x0a0c16`, `0x050510`, `0x111111`) kecuali topik benar-benar luar angkasa/lubang hitam!\n"
-        + "2. **VISUAL LITERAL 100% MIRIP BENTUK NYATA (DILARANG BOLA/KUBUS ABSTRAK!)**:\n"
-        "   - **HEWAN / SATWA (WAJIB `H.animal(...)`, DILARANG KERAS merakit hewan dari `H.box`!)**:\n"
-        "     * Topik **kuda nil / hippo / paus / lumba-lumba / kuda / gajah / kucing / burung / ikan** -> WAJIB pakai `H.animal(parent, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk:bool, mouthOpen:bool})`!\n"
-        "     * Contoh topik **Kuda Nil**: tampilkan `H.animal(act0, 'hippo', 0, 0, 0, 1.35, {mouthOpen:true})` di kolam sungai jernih (plane air biru transparan + tepi rumput + pohon + batu kali!). Saat narasi membandingkan dengan kuda atau paus/lumba-lumba, **ganti babak** (`H.setAct`) dan tampilkan perbandingan nyata `H.animal(..., 'hippo', ...)` vs `H.animal(..., 'horse', ...)` atau `H.animal(..., 'whale', ...)` & `H.animal(..., 'dolphin', ...)`!\n"
-        "   - Topik **manusia / psikologi / sosial / perasaan / dihargai / kerja** -> WAJIB tampilkan **2-4 karakter manusia utuh** dengan `H.person(parent, x, 0, z, {shirt, pants, hijab, female, hat, pose, scale})` yang melambai (`wave`), berbicara (`talk`), bersorak (`cheer`), berjalan (`walk`), menunjuk (`point`), plus `H.heart3D` / bangunan `H.building` / meja taman!\n"
-        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! **DILARANG** memakai bendera/peta Indonesia bila topik BUKAN tentang Indonesia!\n"
-        "   - Topik **buah / makanan / tumbuhan** -> WAJIB bentuk asli buahnya dengan `H.fruit(parent, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, s)`!\n"
-        "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(parent, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
-        "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(parent, color, isBus)` yang melaju dengan roda berputar! **ATURAN ANTI NABRAK TEMBOK**: mobil yang bergerak **HANYA** boleh melaju sejajar jalan raya sumbu-X pada jalur aspal **`z = 10.0` (ke kanan) atau `z = 12.5` (ke kiri)**! DILARANG menggerakkan mobil masuk ke zona rumah/pagar (`z < 9.2`) agar TIDAK pernah menabrak tembok!\n"
-        "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Mobil melaju di jalur jalan raya yang benar, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
-        "   - **ATURAN LINGKUNGAN 360° PENUH (ANTI LAHAN KOSONG!)**:\n"
-        "     * Topik **lahan sempit (lebar 3m / 4m / 5m / 6m)** -> WAJIB awali dengan `var lot = H.narrowLot(H.world, 4.2);`! Untuk rumah utama di tengah (`x = 0`), pakai `H.neighborHouse(H.world, 0, 0, -1.0, {w:3.5, d:6.4, stories:2, wall:0xffffff, roof:0x2a9d8f, toren:false, fence:false})`. Mobil statis di carport harus diam di `x=0, z=4.2` (sejajar jalan, JANGAN maju nabrak rumah/pagar!), mobil lalu lintas melaju HANYA di jalan depan `z = 10.0..12.5`!\n"
-        "     * Topik **properti & bisnis** -> WAJIB `H.env('city')` + `H.building`, `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, `H.dimLabel`, `H.wrongX`, `H.flowPath`!\n"
-        "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.prop(...)`, `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
-        "   - **PAPAN TANDA `H.sign`**: warna `bg` dan `fg` WAJIB string hex CSS seperti `'#0e9594'` dan `'#ffffff'` (BUKAN `0x0e9594`!) agar tidak hitam! **DILARANG** meletakkan sign tepat di depan wajah karakter!\n"
-        "   - **ATURAN JARAK RAPI**: Beri jarak minimal `3.8` unit antar rumah/pohon/orang/hewan/buah agar utuh & rapi.\n"
-        f"3. **WAJIB {n_shots} BABAK BERBEDA SINKRON STORYBOARD (NO REPETITION!)**:\n"
-        f"   - Buat tepat **{n_shots} babak panggung unik**: `for` / eksplisit `H.createAct(0)` sampai `H.createAct({n_shots - 1})`! Simpan hero object tiap babak di `_S.heroes = []; _S.heroes[shot_id] = heroObj;`.\n"
-        "   - Di `updateWorld(t, si, p, sc, H, DATA)`, WAJIB tulis:\n"
-        "     ```js\n"
-        "     var shotId = H.shotIndex(si);\n"
-        "     var sp = H.shotProgress(t);\n"
-        "     H.setAct(shotId);\n"
-        "     ```\n"
-        "   - **DILARANG** hanya membuat 3–4 babak lalu mengulang-ulang! Setiap `shot_id` WAJIB menampilkan objek hero & prop yang BERBEDA sesuai tabel STORYBOARD di atas.\n"
-        "4. **KAMERA TRACKING OBJEK OTOMATIS (`H.camShot` — ANTI POTONG & SINKRON SUARA!)**:\n"
-        "   - Panggil `H.camShot(sp, _S.heroes[shotId], { az0: -26, az1: 26, distWide: ..., distClose: ... });` tiap frame! Helper ini otomatis menghitung bounding-box objek hero asli (`H.focusObj`) sehingga kamera:\n"
-        "     * `0%..24%` shot: WIDE establishing shot (seluruh studio/diorama & karakter kelihatan)\n"
-        "     * `24%..74%` shot: ZOOM IN & PAN mulus tepat ke objek hero yang sedang dibicarakan suara\n"
-        "     * `74%..100%` shot: ZOOM OUT mulus kembali ke wide framing!\n"
-        "5. **DILARANG MEJA BUNDAR (TURNTABLE), DILARANG SLIDE TULISAN BESAR & DILARANG LABEL `'BONUS'`**!\n"
-        "6. **ANIMASI PADAT & THUMBNAIL SETIA JUDUL**:\n"
-        + lang_rule
-        + "   - Gunakan `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath` (deterministik murni dari `t, si, p`, TANPA `Math.random()` di `updateWorld`). Objek lama WAJIB hilang saat `shotId` berganti (`H.setAct(shotId)`).\n"
-        "   - **ATURAN THUMBNAIL `window.THUMB_META`**: `line1` dan `line2` WAJIB memakai **kata kunci asli dari JUDUL/TOPIK**! DILARANG mengarang topik sampingan. Jika tidak ada angka nyata di topik, kosongkan `stat: ''`!\n\n"
-        "API HELPER `H` TERSEDIA:\n"
-        "- Storyboard & Kamera Tracking Objek: `H.shotIndex(si)`, `H.shotProgress(t)`, `H.focusObj(obj, azDeg, elDeg, dist, fov)`, `H.camShot(shotP, heroObj, {az0, az1, elWide, elClose, distWide, distClose, fov})`, `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`\n"
-        "- Babak multi-adegan: `H.createAct(idx)` -> Group, `H.setAct(idx)`\n"
-        "- Objek nyata detail: `H.plant(p, x, y, z, s, 'pot'|'sprout'|'flower'|'bush')` -> Group | `H.bowl(p, x, y, z, s, {fill:'soup'|'rice'|'fruit'|'water'|'seeds', color, rimColor})` -> Group | `H.sun3D(p, x, y, z, s)` -> Group | `H.crowd(p, count, cx, cz, spread)` -> Group\n"
-        "- Properti sehari-hari & grafik: `H.prop(p, 'house'|'void'|'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
-        "- Hewan 3D organik halus: `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
-        "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
-        "- `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` -> Group (`setExpr(expr, isTalk)`)\n"
-        "- Animasi: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
-        "- Diorama arsitektur v4 & lingkungan 360°: `H.narrowLot(p, lotWidth)`, `H.neighborHouse(p, x, y, z, {stories, w, d, wall, roof, ry, toren, fence})`, `H.fence(p, x1, z1, x2, z2, h, color)`, `H.gableRoof`, `H.windowUnit`, `H.doorUnit`, `H.motorbike`, `H.lampPost`, `H.flowerBed`, `H.contactShadow`, `H.wrongX`, `H.flowPath`, `H.dimLabel`, `H.tJunction`, `H.lotOutline`, `H.shop`\n"
-        "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})`, `H.flag`, `H.archipelago`, `H.island`, `H.mountain`, `H.boat`, `H.fruit`, `H.heart3D`, `H.building`, `H.car`, `H.tree`, `H.cloud`, `H.sign(p, txt, w, h, x, y, z, '#0e9594', '#ffffff')`\n"
-        "- Geometri: `H.box`, `H.cyl`, `H.sphere`, `H.cone`, `H.torus`, `H.plane`, `H.tube`, `H.lathe`, `H.extrude`, `H.setSky`, `H.mat`, `H.speckleTex`, `H.stripesTex`, `H.checkerTex`, `H.group`\n\n"
-        "WAJIB DEFINISIKAN:\n"
-        "- `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI JUDUL', hook: 'kalimat pendek utuh <= 34 huruf', stat: '' };`\n"
-        "- `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA OBJEK' }, ... ];` (panjang tepat " + str(len(scenes)) + ", DILARANG menulis `'Bonus 1'`!)\n"
-        "- `window.buildWorld = function(H, DATA) { ... };` (simpan `_S.heroes = [];` ke variabel luar!)\n"
-        "- `window.updateWorld = function(t, si, p, sc, H, DATA) { var shotId = H.shotIndex(si); var sp = H.shotProgress(t); H.setAct(shotId); ... H.camShot(sp, _S.heroes[shotId], ...); };`\n"
+        backdrop_rule = "Gunakan `H.cozyRoom(...)` studio flat-pastel bersih cerah (BUKAN latar gelap & BUKAN `H.env`)."
+    else:
+        visual_arch = (
+            "<visual_architecture mode=\"diorama_outdoor_3d\">\n"
+            "- WAJIB awali `buildWorld` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (atau `H.narrowLot` / `H.tJunction` untuk properti). DILARANG memakai `H.cozyRoom`.\n"
+            "- DILARANG latar hitam/gelap kecuali topik luar angkasa/lubang hitam.\n"
+            "- Tambahkan `H.crowd(H.world, 5, 0, 4.5, 5.5)` di ruang terbuka agar dunia terasa hidup & ramai (sesuaikan posisi agar tidak menabrak bangunan/jalan).\n"
+            f"- Buat tepat {n_shots} babak unik `H.createAct(0)`..`H.createAct({n_shots - 1})` dengan objek hero & prop berbeda di setiap shot!\n"
+            "- Topik hewan/satwa -> WAJIB `H.animal(...)`, DILARANG merakit hewan dari `H.box`.\n"
+            "- Topik mobil/jalan -> mobil bergerak HANYA sejajar sumbu-X di aspal `z = 10.0` atau `z = 12.5` (DILARANG masuk `z < 9.2`).\n"
+            "- Topik Indonesia/kepulauan -> `H.archipelago(H.world)`. DILARANG menambah bendera/peta Indonesia jika topik bukan tentang Indonesia!\n"
+            "- Topik properti/tanah sempit -> `H.narrowLot(H.world, 4.2)` atau `H.tJunction(H.world)` + `H.building`, `H.shop`, `H.coinStack`, `H.motorbike`, `H.dimLabel`, `H.wrongX`, `H.flowPath`.\n"
+            "- Beri jarak >= 3.8 unit antar objek besar agar rapi.\n"
+            "</visual_architecture>"
+        )
+        backdrop_rule = "Gunakan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` cerah penuh 360 derajat."
+
+    sys_p = (
+        "<role>\n"
+        f"Anda adalah principal Three.js storyboard director & animator 3D {ar_desc}. "
+        "Anda menghasilkan kode JavaScript produksi yang RINGKAS, 100% BEBAS SyntaxError, "
+        f"cerah, literal, dan memetakan tepat {n_shots} shot storyboard ke {n_shots} babak 3D unik.\n"
+        "</role>\n"
+        "<output_contract>\n"
+        "- Keluarkan HANYA kode JavaScript murni yang siap dieksekusi di dalam tag `<script>` browser.\n"
+        "- Mulai langsung dengan `var _S =` atau `window.THUMB_META =`. DILARANG markdown fence (```), DILARANG teks pengantar/penutup, DILARANG `import`/`export`/`fetch`/`eval`/`new Function`.\n"
+        "- Target panjang: **160-300 baris** yang bersih & modular (10-18 baris per shot, pakai array spec/helper bila efisien) agar output SELALU selesai tuntas tanpa terpotong token limit.\n"
+        "</output_contract>\n"
+        "<syntax_rules>\n"
+        "- String WAJIB 1 baris ASCII dengan tanda kutip lurus `'...'` atau `\"...\"` saja. DILARANG kutip keriting, DILARANG newline mentah di dalam string, hindari template literal multiline.\n"
+        "- Pastikan semua kurung `{}`, `()`, `[]` seimbang dan ditutup tuntas sampai baris terakhir.\n"
+        "- Warna mesh Three.js pakai hex integer `0xRRGGBB`; warna `H.sign(p, txt, w, h, x, y, z, bgCss, fgCss)` WAJIB string CSS `'#RRGGBB'`.\n"
+        "- Deterministik murni dari `(t, si, p, sp)`; DILARANG `Math.random()` di `updateWorld`.\n"
+        "- Semua builder `H.*` (`H.car`, `H.person`, `H.flag`, `H.tJunction`, `H.narrowLot`, `H.cozyRoom`, `H.env`, `H.archipelago`, dll.) mengembalikan `THREE.Group` yang mendukung `.position.set(x,y,z)`, `.rotation.set(...)`, `.scale.set(...)`, `.visible`, sekaligus `.group`.\n"
+        "</syntax_rules>"
+    )
+
+    usr_p = (
+        "<project_context>\n"
+        f"TOPIK: {topic}\n"
+        f"JUDUL: {title}\n"
+        f"RASIO: {ar_desc}\n"
+        f"DURASI: {plan.get('duration')} detik\n"
+        f"BAHASA TEKS (H.sign, SCENE_META, THUMB_META): {lang_label}\n"
+        f"LATAR: {backdrop_rule}\n"
+        "</project_context>\n\n"
+        f"<storyboard count=\"{n_shots}\">\n"
+        f"{sb_block}\n"
+        "</storyboard>\n\n"
+        f"<narration_beats count=\"{len(scenes)}\">\n"
+        f"{brief}\n"
+        "</narration_beats>\n\n"
+        f"{visual_arch}\n\n"
+        "<api_reference>\n"
+        "- **Model 3D `.glb` Offline & Multi-Zone**: `H.loadGlb(name, p, x, y, z, s, o)` (tersedia: " + _glb_names_hint() + ") | `H.createZone(idx, x, z)` -> Group | `H.focusZone(idx, shotP, opts)`\n"
+        "- **Storyboard & Kamera**: `H.shotIndex(si)`, `H.shotProgress(t)`, `H.camShot(shotP, heroObj, opts)`, `H.focusObj(obj, azDeg, elDeg, dist, fov)`, `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`\n"
+        "- **Babak**: `H.createAct(idx)` -> Group, `H.setAct(idx)`\n"
+        "- **Objek Nyata**: `H.plant(p, x, y, z, s, 'pot'|'sprout'|'flower'|'bush')`, `H.bowl(p, x, y, z, s, {fill:'soup'|'rice'|'fruit'|'water'|'seeds', color, rimColor})`, `H.sun3D(p, x, y, z, s)`, `H.crowd(p, count, cx, cz, spread)`\n"
+        "- **Properti & Grafik**: `H.prop(p, 'house'|'void'|'fan'|'window'|'door'|'pan'|'thermometer'|'brain'|'clock'|'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
+        "- **Hewan**: `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
+        "- **Environment & Host**: `H.env(theme)`, `H.cozyRoom(p, 'ruang'|'dapur'|'teras')`, `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` (`setExpr(expr, isTalk)`)\n"
+        "- **Arsitektur & Dunia**: `H.narrowLot(p, lotWidth)`, `H.neighborHouse(p, x, y, z, {stories, w, d, wall, roof, ry, toren, fence})`, `H.fence(p, x1, z1, x2, z2, h, color)`, `H.gableRoof`, `H.windowUnit`, `H.doorUnit`, `H.motorbike`, `H.lampPost`, `H.flowerBed`, `H.contactShadow`, `H.wrongX`, `H.flowPath`, `H.dimLabel`, `H.tJunction`, `H.lotOutline`, `H.shop`, `H.building`, `H.car`, `H.person`, `H.flag`, `H.archipelago`, `H.island`, `H.mountain`, `H.boat`, `H.fruit`, `H.heart3D`, `H.tree`, `H.cloud`, `H.sign(p, txt, w, h, x, y, z, '#0e9594', '#ffffff')`\n"
+        "- **Animasi**: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
+        "- **Geometri (WAJIB URUTAN PARAMETER)**:\n"
+        "  * `H.box(p, w, h, d, x, y, z, colorHex, o)`\n"
+        "  * `H.cyl(p, rTop, rBot, h, x, y, z, colorHex, o)`\n"
+        "  * `H.sphere(p, radius, x, y, z, colorHex, o)`\n"
+        "  * `H.cone(p, radius, h, x, y, z, colorHex, o)`\n"
+        "  * `H.torus(p, radius, tube, x, y, z, colorHex, o)`\n"
+        "  * `H.plane`, `H.tube`, `H.lathe`, `H.extrude`, `H.setSky`, `H.mat`, `H.speckleTex`, `H.stripesTex`, `H.checkerTex`, `H.group`\n"
+        "</api_reference>\n\n"
+        "<required_exports>\n"
+        "- `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI', hook: 'kalimat <= 34 huruf', stat: '' };` (pakai kata dari JUDUL asli; kosongkan `stat` jika tidak ada angka nyata)\n"
+        f"- `window.SCENE_META = [ {{ label: '2-3 KATA', cue: '1-2 KATA' }}, ... ];` (panjang tepat {len(scenes)}, DILARANG label 'Bonus 1')\n"
+        "- `window.buildWorld = function(H, DATA) { ... };` (simpan setiap hero shot di `_S.heroes[shotId]`)\n"
+        "- `window.updateWorld = function(t, si, p, sc, H, DATA) { var shotId = H.shotIndex(si); var sp = H.shotProgress(t); H.setAct(shotId); ... H.camShot(sp, _S.heroes[shotId]); };`\n"
+        "</required_exports>\n\n"
+        "<self_verification_checklist>\n"
+        f"1. Tepat {n_shots} `H.createAct(0..{n_shots - 1})` unik sesuai `<storyboard>` (tanpa pengulangan modulo).\n"
+        "2. Tidak ada markdown fence, tidak ada newline di dalam string, tidak ada kutip keriting, semua kurung tertutup.\n"
+        "3. `H.camShot(sp, _S.heroes[shotId])` dipanggil di `updateWorld` agar kamera selalu menyorot hero yang aktif.\n"
+        "4. `window.THUMB_META`, `window.SCENE_META`, `window.buildWorld`, dan `window.updateWorld` semuanya terdefinisi lengkap.\n"
+        "</self_verification_checklist>"
     )
     return sys_p, usr_p
 
 
 def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
     art = STYLE_ART_DIRECTIONS.get(mode, STYLE_ART_DIRECTIONS["tpl_kartun"])
-    topic = plan.get("topic") or plan.get("title") or ""
+    topic = str(plan.get("topic") or plan.get("title") or "").strip()
+    title = str(plan.get("title") or topic).strip()
     scenes = plan.get("scenes") or []
     storyboard = plan.get("storyboard") or []
     sb_block = _format_storyboard_block(storyboard, is_3d=False)
     n_shots = max(1, len(storyboard))
     brief = "\n".join(
-        f"si={i} ({s['start']:.1f}s - {s['start']+s['dur']:.1f}s): \"{s['text']}\""
+        f"si={i} ({s['start']:.1f}s-{s['start']+s['dur']:.1f}s): \"{s['text']}\""
         for i, s in enumerate(scenes)
     )
+
     sys_p = (
-        f"Kamu adalah illustrator & animator HTML5 Canvas2D vertikal 9:16 (720x1280) ahli gaya {art['name']}. "
-        f"WAJIB buat {n_shots} adegan visual UNIK sesuai storyboard tanpa pengulangan modulo. "
-        "Keluarkan HANYA kode JavaScript murni kompatibel browser (tanpa markdown lain, tanpa import/fetch/eval)."
+        "<role>\n"
+        f"Anda adalah illustrator & animator HTML5 Canvas2D vertikal 9:16 (720x1280) ahli gaya {art['name']}. "
+        f"Anda menulis kode JavaScript produksi yang RINGKAS, 100% BEBAS SyntaxError, cerah, dan membuat {n_shots} adegan unik sesuai storyboard.\n"
+        "</role>\n"
+        "<output_contract>\n"
+        "- Keluarkan HANYA kode JavaScript murni siap jalan di `<script>` browser.\n"
+        "- Mulai langsung dengan `window.THUMB_META =` atau `H2.registerSvg(`. DILARANG markdown fence (```), DILARANG prosa pengantar/penutup, DILARANG `import`/`export`/`fetch`/`eval`/`new Function`.\n"
+        "- Target panjang: **160-320 baris** (ringkas, padat visual, gunakan helper `H2.asset` / `H2.person2D` / `H2.shop2D` / SVG pendek yang bersih agar selesai tuntas tanpa terpotong token limit).\n"
+        "</output_contract>\n"
+        "<syntax_rules>\n"
+        "- String WAJIB 1 baris dengan kutip lurus `'...'` atau `\"...\"` saja. DILARANG kutip keriting, DILARANG newline mentah di dalam string, hindari template literal multiline.\n"
+        "- Di dalam SVG string (`H2.registerSvg`), pakai `&amp;` alih-alih `&` mentah dan pastikan tag `<svg>...</svg>` ringkas & valid.\n"
+        "- Pastikan semua kurung `{}`, `()`, `[]` seimbang dan ditutup tuntas.\n"
+        "- Deterministik murni dari `(t, si, p, sp)`, TANPA `Math.random()` per frame.\n"
+        "- DILARANG menulis `switch (si % N)` atau `switch (shotId % N)`!\n"
+        "</syntax_rules>"
     )
+
     usr_p = (
-        f"GAYA VISUAL WAJIB: {art['name']}\n"
-        f"ARAHAN SENI: {art['direction']}\n\n"
-        f"TOPIK VIDEO: {topic}\n"
-        f"JUDUL: {plan.get('title')}\n"
-        f"DURASI TOTAL: {plan.get('duration')} detik\n\n"
-        f"STORYBOARD RESMI ({n_shots} SHOT BERURUTAN — 100% UNIK, DILARANG DIULANG!):\n{sb_block}\n\n"
-        f"DAFTAR {len(scenes)} BEAT NARASI:\n{brief}\n\n"
-        "ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
-        "1. **WAJIB LATAR CERAH BERTEKSTUR PENUH 720x1280**: WAJIB panggil `H2.skyGround('meadow'|'ocean'|'city'|'mountain'|'paper'|'room', t)` di baris pertama `drawCustomScene` agar latar selalu kaya (langit biru, awan, gedung/pohon/lantai) — DILARANG latar hitam/gelap atau krem polos kosong!\n"
-        "2. **VISUAL LITERAL NYATA & AKURAT TOPIK (ANTI HALUSINASI NEGARA!)**:\n"
-        "   - **DILARANG KERAS** menggambar bendera/peta Indonesia (`H2.flagID`, `H2.archipelago2D`) jika topik BUKAN tentang Indonesia! (Mis. topik Jepang -> jalanan/gedung Jepang, gerbang torii sederhana, tempat sampah pilah, karakter bawa tas sampah, buku panduan!)\n"
-        "   - **DILARANG** menggambar teks judul `txt(...)` di area atas `y < 180` (karena pil judul atas sudah otomatis menampilkan `scene_title`!) dan DILARANG menumpuk kotak teks besar di tengah kanvas!\n"
-        "   - Gunakan objek fisik bergerak sesuai topik: `H2.person2D`, `H2.shop2D`, `H2.coinStack2D`, `H2.car2D`, `H2.fruit2D`, `H2.mountain2D`, `H2.stepCard`, `H2.phoneUI`, `H2.rubeStage`, `H2.morphShape`, `H2.kitchenStage`, `H2.weatherStage`, `H2.origamiShape`, `H2.popupBook`, plus primitive Canvas2D (`rr`, `circ`, `ell`, `line`, `H2.poly`, `txt`).\n"
-        "3. Pastikan objek utama & karakter **berkumpul rapi di tengah kanvas (`x = 240..480, y = 320..900`)** agar TIDAK terpotong ke pinggir saat kamera zoom-in, dan tidak tertutup pil atas (`y=92`) maupun subtitle bawah (`y=1080..1210`).\n"
-        f"4. **WAJIB {n_shots} ADEGAN UNIK DENGAN `H2.shotIndex(si)` (DILARANG `si % N`!)**:\n"
-        f"   - Di dalam `window.drawCustomScene = function(ctx, t, si, p, H2, DATA)`, WAJIB tulis:\n"
-        "     ```js\n"
-        "     var shotId = H2.shotIndex(si);\n"
-        "     var sp = H2.shotProgress(t);\n"
-        "     switch (shotId) {\n"
-        f"       case 0: /* visual unik shot 0 sesuai HERO */ break;\n"
-        f"       ... sampai case {n_shots - 1}: /* visual unik shot {n_shots - 1} */\n"
-        "     }\n"
-        "     ```\n"
-        "   - **DILARANG KERAS** menulis `switch (si % 4)`, `var idx = si % 5`, atau mengulang gambar yang sama di shot berbeda!\n"
-        "   - Gambar **objek HERO setiap shot tepat di sekitar koordinat `(cam_focus_2d.x, cam_focus_2d.y)`** agar zoom kamera langsung menyorot objek yang sedang dibicarakan suara!\n"
-        "   - Deterministik murni dari `t, si, p, sp`, tanpa `Math.random()` per frame; cek index array agar tidak pernah `undefined`.\n"
-        "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud(x,y,s,c)`, `tree(x,y,s,leaf)`, `house(x,y,s,wall,roof)` (`s=0.8..1.6`, BUKAN piksel!), `star`, `heart`, `sign(x,y,w,h,text,bg)`, `shadow`, `H2.shotIndex(si)`, `H2.shotProgress(t)`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.skyGround(theme, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`.\n"
-        "6. WAJIB DEFINISIKAN:\n"
-        "   - `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI JUDUL', hook: 'kalimat pendek utuh <= 34 huruf', stat: '' };`\n"
-        "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ", DILARANG `'Bonus 1'`!)\n"
-        "   - `window.SCENE_CAM = [ { x:360, y:540, r:140, z0:0.96, z1:1.30, cue:'', icon:'' }, ... ];` (sinkron dengan `cam_focus_2d` tiap shot, `z1 <= 1.42`, TANPA lingkaran kuning!)\n"
-        "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"
+        "<project_context>\n"
+        f"GAYA: {art['name']}\n"
+        f"ARAHAN SENI: {art['direction']}\n"
+        f"TOPIK: {topic}\n"
+        f"JUDUL: {title}\n"
+        f"DURASI: {plan.get('duration')} detik\n"
+        "</project_context>\n\n"
+        f"<storyboard count=\"{n_shots}\">\n"
+        f"{sb_block}\n"
+        "</storyboard>\n\n"
+        f"<narration_beats count=\"{len(scenes)}\">\n"
+        f"{brief}\n"
+        "</narration_beats>\n\n"
+        "<visual_architecture>\n"
+        "1. Awali `drawCustomScene` dengan `H2.skyGround('meadow'|'ocean'|'city'|'mountain'|'paper'|'room', t)` (latar cerah penuh 720x1280, bukan hitam/kosong!).\n"
+        "2. DILARANG menggambar bendera/peta Indonesia (`H2.flagID`, `H2.archipelago2D`) jika topik bukan tentang Indonesia!\n"
+        "3. DILARANG menggambar judul `txt(...)` di `y < 180` (sudah ada pil judul otomatis) dan hindari kotak teks besar di tengah kanvas.\n"
+        "4. Zona aman hero: `x = 220..500, y = 380..760` (bebas dari pil atas `y=92` dan subtitle bawah `y=1050..1210`).\n"
+        f"5. Gunakan `var shotId = H2.shotIndex(si); var sp = H2.shotProgress(t); switch (shotId)` dengan tepat `case 0:` sampai `case {n_shots - 1}:` yang 100% UNIK (tanpa `si % N` / `shotId % N`).\n"
+        "6. Panggil `H2.focus(x, y)` (otomatis dipanggil oleh `H2.asset`, `H2.drawSvg`, `H2.person2D`, `H2.car2D`, `H2.shop2D`) agar kamera zoom selalu mengunci hero.\n"
+        "7. Argumen ke-4 `tree(x, y, s, '#3fae5a')` WAJIB string warna hex (bukan boolean!).\n"
+        "</visual_architecture>\n\n"
+        "<api_reference>\n"
+        "- Aset Vektor Siap Pakai: `H2.asset('house'|'void'|'fan'|'window'|'door'|'atm'|'wallet'|'brain'|'lungs'|'heart'|'trash'|'phone'|'laptop'|'clock'|'thermometer'|'earth'|'shield', x, y, s, t)`\n"
+        "- SVG Kustom: `H2.registerSvg(id, svgMarkup)`, `H2.drawSvg(id, x, y, w, h, t)`\n"
+        "- Storyboard & Kamera: `H2.shotIndex(si)`, `H2.shotProgress(t)`, `H2.focus(x, y)`\n"
+        "- Primitif Global: `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud(x,y,s,c)`, `tree(x,y,s,'#3fae5a')`, `house(x,y,s,wall,roof)`, `star`, `heart`, `sign(x,y,w,h,text,bg)`, `shadow`\n"
+        "- Panggung & Objek H2: `H2.skyGround(theme, t)`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`\n"
+        "</api_reference>\n\n"
+        "<required_exports>\n"
+        "- `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI', hook: 'kalimat <= 34 huruf', stat: '' };`\n"
+        f"- `window.SCENE_META = [ {{ label: '2-3 KATA', cue: '1-2 KATA' }}, ... ];` (panjang tepat {len(scenes)}, DILARANG 'Bonus 1')\n"
+        "- `window.SCENE_CAM = [ { x:360, y:540, r:140, z0:0.96, z1:1.30, cue:'', icon:'' }, ... ];` (`z1 <= 1.42`)\n"
+        "- `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"
+        "</required_exports>\n\n"
+        "<self_verification_checklist>\n"
+        f"1. Tepat `case 0:`..`case {n_shots - 1}:` dengan gambar nyata unik berwarna di tiap shot.\n"
+        "2. Tidak ada `si % N` atau `shotId % N`, tidak ada markdown fence, tidak ada newline di string.\n"
+        "3. `window.THUMB_META`, `window.SCENE_META`, `window.SCENE_CAM`, dan `window.drawCustomScene` semuanya lengkap.\n"
+        "</self_verification_checklist>"
     )
     return sys_p, usr_p
+
+
+def _pick_unique_3d_spec(text: str, idx: int, used: set[str], is_indonesia: bool) -> dict:
+    """Petakan teks shot storyboard ke spesifikasi objek hero 3D unik tanpa pengulangan."""
+    low = (text or "").lower()
+    catalog: list[dict] = [
+        {"key": "glb:house_void", "kind": "glb", "name": "house_void", "kw": ("void", "rumah", "hunian", "ventilasi", "pengap", "atap", "lantai", "rumah sakit")},
+        {"key": "shop", "kind": "shop", "name": "RUKO CUAN", "kw": ("ruko", "toko", "kedai", "warung", "kafe", "usaha", "bisnis", "sewa", "dagang")},
+        {"key": "building", "kind": "building", "name": "HUNIAN", "kw": ("kos", "kontrakan", "gedung", "bangunan", "properti", "tanah", "hook", "kavling", "perempatan")},
+        {"key": "glb:modern_car", "kind": "glb", "name": "modern_car", "kw": ("mobil", "car", "parkir", "garasi", "kendaraan", "macet", "jalan", "tol")},
+        {"key": "coinStack", "kind": "coinStack", "name": "profit", "kw": ("untung", "cuan", "profit", "uang", "modal", "harga", "investasi", "rp", "juta", "miliar", "untung besar")},
+        {"key": "barChart3D", "kind": "barChart3D", "name": "grafik", "kw": ("data", "grafik", "naik", "turun", "persen", "banding", "angka", "statistik", "rasio")},
+        {"key": "prop:fan", "kind": "prop", "name": "fan", "kw": ("kipas", "fan", "angin", "sejuk", "sirkulasi", "ac")},
+        {"key": "prop:window", "kind": "prop", "name": "window", "kw": ("jendela", "window", "cahaya", "sinar", "terang", "udara")},
+        {"key": "prop:door", "kind": "prop", "name": "door", "kw": ("pintu", "door", "masuk", "gerbang", "akses", "keluar")},
+        {"key": "prop:pan", "kind": "prop", "name": "pan", "kw": ("masak", "wajan", "dapur", "goreng", "kompor", "panas masak")},
+        {"key": "prop:thermometer", "kind": "prop", "name": "thermometer", "kw": ("panas", "suhu", "gerah", "dingin", "demam", "derajat", "iklim")},
+        {"key": "prop:brain", "kind": "prop", "name": "brain", "kw": ("otak", "pikir", "psikologi", "fokus", "stres", "mental", "kebiasaan", "ingat", "lupa")},
+        {"key": "prop:clock", "kind": "prop", "name": "clock", "kw": ("jam", "waktu", "menit", "detik", "pagi", "malam", "cepat", "lambat", "hari")},
+        {"key": "prop:wallet", "kind": "prop", "name": "wallet", "kw": ("dompet", "gaji", "hemat", "bayar", "cicil", "budget", "belanja", "boros")},
+        {"key": "prop:atm", "kind": "prop", "name": "atm", "kw": ("atm", "bank", "saldo", "kartu", "rekening", "tabung", "transfer", "kredit")},
+        {"key": "glb:smart_phone", "kind": "glb", "name": "smart_phone", "kw": ("hp", "ponsel", "aplikasi", "whatsapp", "layar", "notif", "android", "iphone", "smartphone")},
+        {"key": "prop:laptop", "kind": "prop", "name": "laptop", "kw": ("laptop", "komputer", "kerja", "kantor", "online", "digital", "kode", "sistem")},
+        {"key": "glb:coffee_cup", "kind": "glb", "name": "coffee_cup", "kw": ("kopi", "teh", "minum", "gelas", "cangkir", "kafein", "cafe")},
+        {"key": "glb:rocket", "kind": "glb", "name": "rocket", "kw": ("roket", "luar angkasa", "cepat", "target", "lonjak", "meluncur", "sukses", "pertumbuhan")},
+        {"key": "glb:tree_stylized", "kind": "glb", "name": "tree_stylized", "kw": ("pohon", "hutan", "alam", "daun", "hijau", "taman", "lingkungan", "oksigen")},
+        {"key": "prop:trash", "kind": "prop", "name": "trash", "kw": ("sampah", "limbah", "bersih", "daur ulang", "kotor", "polusi")},
+        {"key": "prop:book", "kind": "prop", "name": "book", "kw": ("buku", "belajar", "aturan", "panduan", "ilmu", "tips", "strategi", "rencana")},
+        {"key": "prop:gear", "kind": "prop", "name": "gear", "kw": ("mesin", "cara", "teknis", "mekanik", "proses", "kerja", "atur")},
+        {"key": "prop:gift", "kind": "prop", "name": "gift", "kw": ("hadiah", "bonus", "promo", "nilai", "kejutan", "rekomendasi")},
+        {"key": "prop:lamp", "kind": "prop", "name": "lamp", "kw": ("lampu", "listrik", "ide", "terang", "solusi", "hemat energi")},
+        {"key": "bowl:soup", "kind": "bowl", "name": "soup", "kw": ("makan", "sup", "kuliner", "rasa", "menu", "makanan", "nasi")},
+        {"key": "bowl:fruit", "kind": "bowl", "name": "fruit", "kw": ("buah", "sehat", "vitamin", "apel", "jeruk", "pisang", "mangga")},
+        {"key": "sun3D", "kind": "sun3D", "name": "sun", "kw": ("matahari", "siang", "cerah", "terik", "energi", "surya")},
+        {"key": "plant:flower", "kind": "plant", "name": "flower", "kw": ("bunga", "tanaman", "tumbuh", "subur", "bibit")},
+        {"key": "mountain", "kind": "mountain", "name": "mountain", "kw": ("gunung", "bukit", "puncak", "vulkan", "lereng", "tinggi")},
+        {"key": "animal:hippo", "kind": "animal", "name": "hippo", "kw": ("kuda nil", "hippo")},
+        {"key": "animal:horse", "kind": "animal", "name": "horse", "kw": ("kuda", "horse")},
+        {"key": "animal:whale", "kind": "animal", "name": "whale", "kw": ("paus", "whale")},
+        {"key": "animal:dolphin", "kind": "animal", "name": "dolphin", "kw": ("lumba", "dolphin")},
+        {"key": "animal:cat", "kind": "animal", "name": "cat", "kw": ("kucing", "cat")},
+        {"key": "animal:elephant", "kind": "animal", "name": "elephant", "kw": ("gajah", "elephant")},
+        {"key": "animal:bird", "kind": "animal", "name": "bird", "kw": ("burung", "bird")},
+        {"key": "animal:fish", "kind": "animal", "name": "fish", "kw": ("ikan", "fish", "laut")},
+        {"key": "person:wave", "kind": "person", "name": "wave", "kw": ("orang", "warga", "pembeli", "pelanggan", "manusia", "teman", "keluarga", "penghuni")},
+        {"key": "heart3D", "kind": "heart3D", "name": "heart", "kw": ("jantung", "hati", "nyaman", "senang", "cinta", "bahagia", "puas")},
+        {"key": "car", "kind": "car", "name": "car", "kw": ("truk", "bus", "lalu lintas", "ramai", "motor", "kendaraan")},
+    ]
+    if is_indonesia:
+        catalog.insert(0, {"key": "flag", "kind": "flag", "name": "ID", "kw": ("indonesia", "nusantara", "merah putih", "bendera", "pulau", "negara")})
+
+    best = None
+    best_score = 0
+    for item in catalog:
+        if item["key"] in used:
+            continue
+        score = sum(len(kw) for kw in item["kw"] if kw in low)
+        if score > best_score:
+            best_score = score
+            best = item
+    if best is None:
+        pool = [c for c in catalog if c["key"] not in used]
+        if pool:
+            best = pool[idx % len(pool)]
+        else:
+            best = catalog[idx % len(catalog)]
+    used.add(best["key"])
+    return best
+
+
+def _fallback_thumb_meta(plan: dict) -> dict:
+    title = str(plan.get("title") or plan.get("topic") or "Fakta Menarik").strip()
+    words = [re.sub(r"[^\w%.,+-]", "", w).upper() for w in title.split()]
+    words = [w for w in words if w]
+    if not words:
+        words = ["FAKTA", "UNIK"]
+    l1 = " ".join(words[:2])[:18] or "FAKTA"
+    l2 = " ".join(words[2:5])[:20] or (" ".join(words[:3])[:20])
+    hook = re.sub(r"\s+", " ", title)[:34]
+    m_num = re.search(r"\b\d[\d.,]*\s*(?:%|x|m|km|rb|jt|juta|miliar)?\b", title, re.I)
+    stat = m_num.group(0).upper()[:12] if m_num else ""
+    return {"line1": l1, "line2": l2, "hook": hook, "stat": stat}
+
+
+def _compile_storyboard_fallback_3d_js(mode: str, plan: dict) -> str:
+    """Kompiler prosedural 3D terjamin 100% bebas SyntaxError & sinkron penuh dengan storyboard."""
+    topic_full = f"{plan.get('title') or ''} {plan.get('topic') or ''}".lower()
+    is_id = bool(re.search(r"\b(indonesia|nusantara|jakarta|bali|jawa|sumatera|garuda|merah putih|17\.000)\b", topic_full))
+    is_studio = mode == "html_nala_3d"
+    scenes = plan.get("scenes") or [{"label": "POIN 1", "text": topic_full}]
+    storyboard = plan.get("storyboard") or []
+    if not storyboard:
+        storyboard = [
+            {
+                "shot_id": i,
+                "start_si": i,
+                "end_si": i,
+                "scene_title": str(sc.get("label") or f"SHOT {i + 1}")[:24],
+                "hero_object": str(sc.get("visual_keyword") or sc.get("label") or f"Objek {i + 1}"),
+                "voice_text": str(sc.get("text") or ""),
+            }
+            for i, sc in enumerate(scenes)
+        ]
+
+    char_key = str(plan.get("character") or "nala").strip().lower()
+    if char_key not in ("nala", "raka", "siti", "prof", "koko", "robo"):
+        char_key = "nala"
+    companion = "siti" if char_key != "siti" else "raka"
+
+    if re.search(r"dapur|masak|makan|kuliner|kopi|kafe|umkm|resep", topic_full):
+        room_var = "dapur"
+    elif re.search(r"taman|kebun|teras|tanaman|udara|luar|hujan|cuaca", topic_full):
+        room_var = "teras"
+    else:
+        room_var = "ruang"
+
+    if re.search(r"pulau|laut|pantai|samudra|kapal|paus|lumba|ikan|indonesia", topic_full):
+        env_theme = "archipelago" if is_id else "ocean"
+    elif re.search(r"rumah|ruko|tanah|hook|lahan|properti|kota|jalan|mobil|toko|bisnis|kantor|gedung|parkir", topic_full):
+        env_theme = "city"
+    elif re.search(r"gunung|hutan|alam|bukit|pohon|pendaki|udara|sejuk", topic_full):
+        env_theme = "mountain"
+    else:
+        env_theme = "meadow"
+
+    acc_hex = [0x38bdf8, 0xf59e0b, 0x10b981, 0xe4572e, 0x8b5cf6, 0xec4899, 0x0ea5e9, 0xfacc15, 0x22c55e, 0xf97316, 0x2563eb, 0x14b8a6]
+    exprs = ["semangat", "kaget", "pikir", "senyum"]
+    used: set[str] = set()
+    shot_specs = []
+    for i, sh in enumerate(storyboard):
+        hint = f"{sh.get('hero_object') or ''} {sh.get('scene_title') or ''} {sh.get('voice_text') or ''}"
+        sp = _pick_unique_3d_spec(hint, i, used, is_id)
+        shot_specs.append({
+            "kind": sp["kind"],
+            "name": sp["name"],
+            "accent": acc_hex[i % len(acc_hex)],
+            "expr": exprs[i % len(exprs)],
+            "side": -1 if i % 2 == 0 else 1,
+            "idx": i,
+        })
+
+    thumb_meta = _fallback_thumb_meta(plan)
+    scene_meta = [
+        {
+            "label": str(sc.get("label") or f"POIN {i + 1}").upper()[:24],
+            "cue": str(sc.get("visual_keyword") or "").upper()[:18],
+        }
+        for i, sc in enumerate(scenes)
+    ]
+
+    lines = [
+        "window.THUMB_META = " + json.dumps(thumb_meta, ensure_ascii=False) + ";",
+        "window.SCENE_META = " + json.dumps(scene_meta, ensure_ascii=False) + ";",
+        "var _S = { heroes: [], host: null, teman: null, specs: " + json.dumps(shot_specs, ensure_ascii=False) + " };",
+        "function _buildHero(act, sp, isStudio, ty, tz){",
+        "  var k = sp.kind, nm = sp.name, ac = sp.accent, h = null;",
+        "  var scBase = isStudio ? 0.85 : 1.35;",
+        "  var hy = isStudio ? ty : 0;",
+        "  var hz = isStudio ? tz : 1.2;",
+        "  if (k === 'glb'){ h = H.loadGlb(nm, act, 0, hy, hz, isStudio ? 1.05 : 1.85); }",
+        "  else if (k === 'prop'){ h = H.prop(act, nm, 0, hy, hz, isStudio ? 0.95 : 1.55); }",
+        "  else if (k === 'shop'){ h = H.shop(act, 0, hy, hz, { name: nm, stripe: '#' + ac.toString(16).padStart(6, '0') }); if (isStudio) h.scale.setScalar(0.38); }",
+        "  else if (k === 'building'){ h = H.building(act, 0, hy, hz, { wall: 0xfff3d6, roof: ac, w: 4.2, d: 3.4, h: 2.6 }); if (isStudio) h.scale.setScalar(0.42); }",
+        "  else if (k === 'car'){ h = H.car(act, ac, false); h.position.set(0, hy, hz); h.rotation.y = Math.PI * 0.35; if (isStudio) h.scale.setScalar(0.48); }",
+        "  else if (k === 'coinStack'){ h = H.coinStack(act, 0, hy, hz, 5 + (sp.idx % 4)); h.scale.setScalar(isStudio ? 0.95 : 1.75); }",
+        "  else if (k === 'barChart3D'){ h = H.barChart3D(act, 0, hy, hz, [1.0, 1.8 + (sp.idx % 3) * 0.4, 2.4], [0x38bdf8, ac, 0x22c55e]); if (isStudio) h.scale.setScalar(0.68); }",
+        "  else if (k === 'bowl'){ h = H.bowl(act, 0, hy, hz, isStudio ? 0.85 : 1.5, { fill: nm }); }",
+        "  else if (k === 'sun3D'){ h = H.sun3D(act, 0, hy + (isStudio ? 0.9 : 2.8), hz, isStudio ? 0.42 : 0.95); }",
+        "  else if (k === 'plant'){ h = H.plant(act, 0, hy, hz, isStudio ? 0.95 : 1.65, nm); }",
+        "  else if (k === 'mountain'){ h = H.mountain(act, 0, hy, hz, isStudio ? 0.24 : 0.9, { volcano: sp.idx % 2 === 1 }); }",
+        "  else if (k === 'animal'){ h = H.animal(act, nm, 0, hy, hz, isStudio ? 0.44 : 1.15, { walk: true, mouthOpen: sp.idx % 2 === 0 }); }",
+        "  else if (k === 'person'){ h = H.person(act, 0, hy, hz, { shirt: ac, scale: isStudio ? 0.56 : 1.15, pose: sp.idx % 2 ? 'cheer' : 'wave' }); }",
+        "  else if (k === 'heart3D'){ h = H.heart3D(act, 0, hy + (isStudio ? 0.85 : 1.8), hz, isStudio ? 0.72 : 1.35, 0xef4444); }",
+        "  else if (k === 'flag'){ h = H.flag(act, 0, hy, hz, { scale: isStudio ? 0.34 : 1.0 }); }",
+        "  else { h = H.prop(act, 'clock', 0, hy, hz, scBase); }",
+        "  return h;",
+        "}",
+        "window.buildWorld = function(H, DATA){",
+        "  var isStudio = " + ("true" if is_studio else "false") + ";",
+        "  var ty = 0, tz = 1.2;",
+        "  if (isStudio){",
+        "    var rm = H.cozyRoom(H.world, " + json.dumps(room_var) + ");",
+        "    ty = rm.tableY; tz = rm.tableZ;",
+        "    _S.host = H.nalaChar(H.world, -1.9, 0, -0.5, { preset: " + json.dumps(char_key) + ", scale: 1.0, expr: 'semangat', talking: true });",
+        "    _S.teman = H.nalaChar(H.world, 2.0, 0, -0.6, { preset: " + json.dumps(companion) + ", scale: 0.94, expr: 'senyum' });",
+        "  } else {",
+        "    H.env(" + json.dumps(env_theme) + ");",
+        "    H.crowd(H.world, 5, 0, 5.2, 6.2);",
+        "  }",
+        "  for (var i = 0; i < _S.specs.length; i++){",
+        "    var sp = _S.specs[i];",
+        "    var act = H.createAct(i);",
+        "    var ac = sp.accent;",
+        "    if (isStudio){",
+        "      H.cyl(act, 1.35, 1.48, 0.14, 0, ty + 0.07, tz, ac, { seg: 20, plain: true, roughness: 0.45 });",
+        "      H.sphere(act, 0.24, sp.side * 1.55, ty + 0.24, tz - 0.15, ac, { plain: true, roughness: 0.35 });",
+        "    } else {",
+        "      var pad = H.cyl(act, 3.2, 3.6, 0.18, 0, 0.09, 1.2, ac, { seg: 24, roughness: 0.72, cast: false });",
+        "      H.tree(act, sp.side * 4.8, 0, -1.8, 0.95 + (i % 3) * 0.18, i % 2 ? 0x2f9e44 : 0x51cf66);",
+        "      H.coinStack(act, -sp.side * 3.8, 0, 2.4, 3 + (i % 3));",
+        "      if (pad) pad.receiveShadow = true;",
+        "    }",
+        "    var hero = _buildHero(act, sp, isStudio, ty + (isStudio ? 0.14 : 0.18), tz);",
+        "    if (hero){",
+        "      if (i % 3 === 0) H.animBob(hero, 0.08, 2.2);",
+        "      else if (i % 3 === 1) H.animSpin(hero, 0.45);",
+        "      else H.animPulse(hero, 0.04, 2.6);",
+        "    }",
+        "    _S.heroes[i] = hero;",
+        "  }",
+        "};",
+        "window.updateWorld = function(t, si, p, sc, H, DATA){",
+        "  var shotId = H.shotIndex(si);",
+        "  var sp = H.shotProgress(t);",
+        "  H.setAct(shotId);",
+        "  var spec = _S.specs[shotId] || _S.specs[0];",
+        "  if (_S.host && spec) _S.host.setExpr(spec.expr, true);",
+        "  if (_S.teman && spec) _S.teman.setExpr(shotId % 2 === 0 ? 'senyum' : 'pikir', false);",
+        "  H.camShot(sp, _S.heroes[shotId]);",
+        "};",
+    ]
+    return "\n".join(lines)
+
+
+def _pick_unique_2d_kind(text: str, idx: int, used: set[str], is_indonesia: bool) -> str:
+    low = (text or "").lower()
+    mapping = [
+        ("house", ("rumah", "void", "hunian", "atap", "tanah", "hook", "properti", "kavling")),
+        ("shop2D", ("ruko", "toko", "kedai", "warung", "kafe", "usaha", "bisnis", "dagang")),
+        ("car2D", ("mobil", "jalan", "parkir", "macet", "garasi", "kendaraan")),
+        ("coinStack2D", ("untung", "cuan", "profit", "modal", "harga", "investasi", "uang")),
+        ("fan", ("kipas", "fan", "angin", "ventilasi", "sirkulasi", "sejuk")),
+        ("window", ("jendela", "window", "cahaya", "sinar", "terang")),
+        ("door", ("pintu", "door", "masuk", "gerbang", "akses")),
+        ("atm", ("atm", "bank", "saldo", "kartu", "rekening", "tabung")),
+        ("wallet", ("dompet", "gaji", "hemat", "bayar", "cicil", "budget")),
+        ("brain", ("otak", "pikir", "psikologi", "fokus", "stres", "mental")),
+        ("lungs", ("paru", "napas", "udara", "oksigen", "asap", "polusi")),
+        ("heart", ("jantung", "hati", "nyaman", "cinta", "bahagia", "sehat")),
+        ("trash", ("sampah", "limbah", "bersih", "daur ulang", "kotor")),
+        ("phone", ("hp", "ponsel", "aplikasi", "whatsapp", "layar", "notif")),
+        ("laptop", ("laptop", "komputer", "kerja", "online", "digital", "data")),
+        ("clock", ("jam", "waktu", "menit", "detik", "pagi", "malam")),
+        ("thermometer", ("panas", "suhu", "gerah", "dingin", "demam", "iklim")),
+        ("mountain2D", ("gunung", "bukit", "puncak", "vulkan", "alam")),
+        ("fruit2D", ("buah", "apel", "jeruk", "pisang", "mangga", "makan")),
+        ("earth", ("bumi", "dunia", "global", "planet", "negara")),
+        ("shield", ("aman", "tameng", "proteksi", "lindung", "risiko", "rugi")),
+        ("person2D", ("orang", "warga", "pembeli", "pelanggan", "teman", "keluarga")),
+    ]
+    if is_indonesia:
+        mapping.insert(0, ("archipelago2D", ("indonesia", "nusantara", "pulau")))
+        mapping.insert(1, ("flagID", ("bendera", "merah putih")))
+    for kind, kws in mapping:
+        if kind in used:
+            continue
+        if any(kw in low for kw in kws):
+            used.add(kind)
+            return kind
+    for kind, _kws in mapping:
+        if kind not in used:
+            used.add(kind)
+            return kind
+    return mapping[idx % len(mapping)][0]
+
+
+def _compile_storyboard_fallback_2d_js(mode: str, plan: dict) -> str:
+    """Kompiler prosedural 2D terjamin 100% bebas SyntaxError & sinkron penuh dengan storyboard."""
+    topic_full = f"{plan.get('title') or ''} {plan.get('topic') or ''}".lower()
+    is_id = bool(re.search(r"\b(indonesia|nusantara|jakarta|bali|jawa|sumatera|garuda|merah putih|17\.000)\b", topic_full))
+    scenes = plan.get("scenes") or [{"label": "POIN 1", "text": topic_full}]
+    storyboard = plan.get("storyboard") or []
+    if not storyboard:
+        storyboard = [
+            {
+                "shot_id": i,
+                "start_si": i,
+                "end_si": i,
+                "scene_title": str(sc.get("label") or f"SHOT {i + 1}")[:24],
+                "hero_object": str(sc.get("visual_keyword") or sc.get("label") or f"Objek {i + 1}"),
+                "voice_text": str(sc.get("text") or ""),
+            }
+            for i, sc in enumerate(scenes)
+        ]
+
+    used: set[str] = set()
+    palette = ["#38bdf8", "#f59e0b", "#10b981", "#e4572e", "#8b5cf6", "#ec4899", "#0ea5e9", "#facc15"]
+    if mode in ("html_whiteboard", "html_stickman", "html_origami", "html_tutorial"):
+        bg_cycle = ["paper"]
+    elif mode == "html_dapur":
+        bg_cycle = ["room"]
+    else:
+        bg_cycle = ["city", "meadow", "room", "ocean", "mountain", "paper"]
+
+    shot_defs = []
+    for i, sh in enumerate(storyboard):
+        hint = f"{sh.get('hero_object') or ''} {sh.get('scene_title') or ''} {sh.get('voice_text') or ''}"
+        kind = _pick_unique_2d_kind(hint, i, used, is_id)
+        shot_defs.append({
+            "shot_id": i,
+            "kind": kind,
+            "title": str(sh.get("scene_title") or f"POIN {i + 1}")[:22],
+            "hero": str(sh.get("hero_object") or "Fakta")[:24],
+            "bg": bg_cycle[i % len(bg_cycle)],
+            "col": palette[i % len(palette)],
+            "fx": 310 + (i % 3) * 50,
+            "fy": 520 + (i % 2) * 55,
+            "pose": ["point", "eureka", "shrug", "think", "wave"][i % 5],
+        })
+
+    thumb_meta = _fallback_thumb_meta(plan)
+    scene_meta = [
+        {
+            "label": str(sc.get("label") or f"POIN {i + 1}").upper()[:24],
+            "cue": str(sc.get("visual_keyword") or "").upper()[:18],
+        }
+        for i, sc in enumerate(scenes)
+    ]
+    scene_cam = [
+        {
+            "x": 310 + (i % 3) * 50,
+            "y": 520 + (i % 2) * 45,
+            "r": 145,
+            "z0": 1.0,
+            "z1": 1.24 + (i % 2) * 0.06,
+            "cue": "",
+            "icon": "",
+        }
+        for i in range(len(scenes))
+    ]
+
+    case_lines = []
+    for sd in shot_defs:
+        sid = sd["shot_id"]
+        fx, fy = sd["fx"], sd["fy"]
+        col = json.dumps(sd["col"])
+        bg = json.dumps(sd["bg"])
+        k = sd["kind"]
+        t_lbl = json.dumps(sd["title"], ensure_ascii=False)
+        h_lbl = json.dumps(sd["hero"], ensure_ascii=False)
+        pose = json.dumps(sd["pose"])
+        if k == "shop2D":
+            draw_hero = f"H2.shop2D({fx}, {fy + 30}, 1.22, {{ name: {h_lbl}, stripe: {col} }});"
+        elif k == "car2D":
+            draw_hero = f"H2.car2D({fx}, {fy + 40}, 1.45, {col}, t * 5);"
+        elif k == "coinStack2D":
+            draw_hero = f"H2.coinStack2D({fx}, {fy + 90}, 1.65, {5 + (sid % 4)});"
+        elif k == "mountain2D":
+            draw_hero = f"H2.mountain2D({fx}, {fy + 40}, 1.05, {{ volcano: {'true' if sid % 2 else 'false'}, t: t }});"
+        elif k == "fruit2D":
+            fr = ["apple", "orange", "banana", "watermelon", "mango"][sid % 5]
+            draw_hero = f"H2.fruit2D({json.dumps(fr)}, {fx}, {fy}, 1.45);"
+        elif k == "person2D":
+            draw_hero = f"H2.person2D({fx}, {fy + 25}, 1.32, {{ shirt: {col}, pose: 'wave', t: t }});"
+        elif k == "flagID":
+            draw_hero = f"H2.flagID({fx}, {fy + 140}, 1.35, t);"
+        elif k == "archipelago2D":
+            draw_hero = f"H2.archipelago2D({fx}, {fy + 15}, 1.05, t);"
+        else:
+            draw_hero = f"H2.asset({json.dumps(k)}, {fx}, {fy}, 1.45, t);"
+
+        extra_layer = ""
+        if mode == "html_rube":
+            extra_layer = f"H2.rubeStage({(sid + 0.5) / max(1, len(shot_defs)):.3f}, t); "
+        elif mode == "html_morph":
+            extra_layer = f"H2.skyGround({bg}, t); H2.morphShape({sid * 0.9:.2f} + sp, 360, 560, 1.0, t); "
+        elif mode == "html_fpv":
+            fv = ["road", "river", "village"][sid % 3]
+            extra_layer = f"H2.fpvStage(t, {json.dumps(fv)}); "
+        elif mode == "html_popup":
+            extra_layer = f"H2.popupBook(360, 790, H2.seg(sp, 0, 0.42), t); "
+        elif mode == "html_origami":
+            orig = ["boat", "bird", "plane", "house"][sid % 4]
+            extra_layer = f"H2.skyGround('paper', t); H2.origamiShape({json.dumps(orig)}, {fx}, {fy}, 1.15, H2.seg(sp, 0, 0.5), {col}); "
+        elif mode == "html_dapur":
+            extra_layer = f"H2.skyGround('room', t); H2.kitchenStage(360, 680, 0.95, t); "
+        elif mode == "html_siklus":
+            extra_layer = f"H2.weatherStage(t, {sid % 5}); "
+        elif mode == "html_platformer":
+            extra_layer = f"H2.platformerStage(t, {120 + sid * 25}); "
+        elif mode == "html_tutorial":
+            items = json.dumps([sd2["title"][:16] for sd2 in shot_defs[:4]], ensure_ascii=False)
+            extra_layer = f"H2.skyGround('paper', t); H2.phoneUI(360, 620, {t_lbl}, {items}, {sid % max(1, min(4, len(shot_defs)))}, sp, t); "
+        elif mode == "html_stickman":
+            extra_layer = f"H2.skyGround('paper', t); H2.stickman({190 if sid % 2 == 0 else 530}, 650, 1.1, {pose}, t, true, {col}); "
+        elif mode == "html_whiteboard":
+            extra_layer = f"H2.skyGround('paper', t); H2.markerPen({fx + 100} + Math.sin(t * 3) * 18, {fy - 80} + Math.cos(t * 2.4) * 14, {col}, sp); "
+        elif mode == "tpl_komik":
+            extra_layer = f"H2.skyGround({bg}, t); H2.comicPanel(80, 320, 560, 540, '#fff7d6', '#e0f2fe', {0.03 if sid % 2 else -0.03}); H2.burst(550, 380, 74, 'ZOOM!', '#facc15', '#161616'); "
+        elif mode == "html_dinamis":
+            extra_layer = f"H2.skyGround({bg}, t); H2.particles2D('confetti', t, 22); "
+        else:
+            extra_layer = f"H2.skyGround({bg}, t); "
+
+        if mode in ("html_platformer", "html_tutorial"):
+            body = f"{extra_layer}H2.stepCard(360, 315, {sid + 1}, {t_lbl}, {h_lbl}, sp, {col});"
+        else:
+            body = f"{extra_layer}circ({120 if sid % 2 == 0 else 600}, 340, 42, {col}, '#1e293b', 4); {draw_hero}"
+        case_lines.append(f"    case {sid}: {body} break;")
+
+    lines = [
+        "window.THUMB_META = " + json.dumps(thumb_meta, ensure_ascii=False) + ";",
+        "window.SCENE_META = " + json.dumps(scene_meta, ensure_ascii=False) + ";",
+        "window.SCENE_CAM = " + json.dumps(scene_cam, ensure_ascii=False) + ";",
+        "window.drawCustomScene = function(ctx, t, si, p, H2, DATA){",
+        "  var shotId = H2.shotIndex(si);",
+        "  var sp = H2.shotProgress(t);",
+        "  switch (shotId){",
+        *case_lines,
+        "    default: H2.skyGround('meadow', t); H2.asset('house', 360, 560, 1.4, t); break;",
+        "  }",
+        "};",
+    ]
+    return "\n".join(lines)
+
+
+def compile_storyboard_fallback_js(mode: str, plan: dict) -> str:
+    """Wrapper publik: hasilkan JS animasi 3D/2D prosedural yang dijamin valid sintaks & sinkron storyboard."""
+    if mode in ("html_diorama", "html_nala_3d"):
+        return _compile_storyboard_fallback_3d_js(mode, plan)
+    return _compile_storyboard_fallback_2d_js(mode, plan)
 
 
 def _run_validator(html_path: Path, render_mode: str, duration: float) -> dict:
@@ -4038,16 +5460,36 @@ def _run_validator(html_path: Path, render_mode: str, duration: float) -> dict:
     return parsed
 
 
+def _apply_validated_meta(plan: dict, val: dict) -> None:
+    if isinstance(val.get("thumbMeta"), dict):
+        plan["thumb_meta"] = val["thumbMeta"]
+    if isinstance(val.get("sceneMeta"), list):
+        for i, ov in enumerate(val["sceneMeta"]):
+            if i < len(plan.get("scenes", [])) and isinstance(ov, dict):
+                if ov.get("label"):
+                    plan["scenes"][i]["label"] = str(ov["label"]).strip().upper()[:26]
+                if ov.get("cue"):
+                    plan["scenes"][i]["visual_keyword"] = str(ov["cue"]).strip().upper()[:20]
+
+
 def generate_validated_bespoke_html(
     mode: str,
     plan: dict,
     out_html_path: Path,
     *,
     max_attempts: int = 3,
+    allow_fallback: bool = True,
+    allow_provider_fallback: bool = False,
 ) -> tuple[Path, dict]:
-    """Generate HTML 3D/2D khusus topik via AI + self-healing validasi Chromium (TANPA fallback statis!)."""
+    """Generate HTML 3D/2D khusus topik via AI + fast syntax pre-check + validasi Chromium
+    dengan 3-tier fail-safe (AI -> Storyboard Procedural Compiler -> Offline Hybrid 2.5D Cinema).
+    """
     out_html_path = Path(out_html_path)
     out_html_path.parent.mkdir(parents=True, exist_ok=True)
+    from .local_agent import get_local_agent_mode, run_local_scene_agent
+    if get_local_agent_mode() in ("local", "local_only"):
+        return run_local_scene_agent(mode, plan, out_html_path, use_local_llm=True)
+
     render_mode = "3d" if mode in ("html_diorama", "html_nala_3d") else "2d"
     storyboard = plan_storyboard_from_voice(plan, mode)
     sb_len = len(storyboard)
@@ -4069,46 +5511,81 @@ def generate_validated_bespoke_html(
                     hi = min(len(html_lines), ln_no + 4)
                     if lo < hi:
                         snippet = "\n".join(f"{k + 1}: {html_lines[k][:180]}" for k in range(lo, hi))
-                        err_ctx = f"\nBARIS BERMASALAH DI SEKITAR LINE {ln_no}:\n```\n{snippet}\n```\n"
+                        err_ctx = f"\n<error_snippet line=\"{ln_no}\">\n{snippet}\n</error_snippet>\n"
                 except Exception:
                     pass
             usr_p = (
                 base_usr_p
-                + f"\n\nPERBAIKI ERROR PADA PERCOBAAN SEBELUMNYA:\nERROR: {last_err}\n{err_ctx}\n"
-                + f"KODE SEBELUMNYA:\n```js\n{last_code[:9000]}\n```\n"
-                + "Keluarkan ulang HANYA kode JavaScript lengkap yang sudah diperbaiki tanpa error (ikuti seluruh SHOT storyboard dengan adegan UNIK berbeda)!"
+                + "\n\n<fix_request>\n"
+                + "PERBAIKI ERROR PADA PERCOBAAN SEBELUMNYA:\n"
+                + f"<error>{last_err}</error>\n"
+                + err_ctx
+                + f"<previous_code>\n{last_code[:9000]}\n</previous_code>\n"
+                + "Perbaiki error di atas dan kembalikan HANYA kode JavaScript lengkap, RINGKAS (160-300 baris), "
+                + "bebas SyntaxError, tanpa markdown fence, dan dengan seluruh SHOT storyboard yang UNIK!\n"
+                + "</fix_request>"
             )
         try:
-            js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.32 if attempt > 1 else 0.42)
+            js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.28 if attempt > 1 else 0.38)
             js_code = _sanitize_meta_quote_newlines(js_code)
             last_code = js_code
             _validate_js_safety(js_code, render_mode, storyboard_len=sb_len)
+            syn_err = _check_js_syntax_node(js_code)
+            if syn_err:
+                raise ValueError(syn_err)
             html_src = build_bespoke_3d_html(plan, js_code) if render_mode == "3d" else build_bespoke_2d_html(mode, plan, js_code)
             out_html_path.write_text(html_src, encoding="utf-8")
 
             val = _run_validator(out_html_path, render_mode, float(plan.get("duration") or 14.0))
             if val.get("ok"):
-                if isinstance(val.get("thumbMeta"), dict):
-                    plan["thumb_meta"] = val["thumbMeta"]
-                if isinstance(val.get("sceneMeta"), list):
-                    for i, ov in enumerate(val["sceneMeta"]):
-                        if i < len(plan.get("scenes", [])) and isinstance(ov, dict):
-                            if ov.get("label"):
-                                plan["scenes"][i]["label"] = str(ov["label"]).strip().upper()[:26]
-                            if ov.get("cue"):
-                                plan["scenes"][i]["visual_keyword"] = str(ov["cue"]).strip().upper()[:20]
+                _apply_validated_meta(plan, val)
                 plan["ai_coder_model"] = used_model
                 plan["bespoke_ai"] = True
                 print(f"[AI Scene Coder] SUKSES percobaan {attempt}/{max_attempts} ({used_model}, mode={mode})", flush=True)
                 return out_html_path, plan
             last_err = str(val.get("error") or "Validasi Chromium gagal.")
-        except AIProviderError:
+        except AIProviderError as exc:
+            if allow_provider_fallback:
+                last_err = str(exc)
+                print(f"[AI Scene Coder] Provider AI tidak tersedia ({last_err[:160]}) -> beralih ke fallback terjamin.", flush=True)
+                break
             raise
         except Exception as exc:
             last_err = str(exc)
 
         print(f"[AI Scene Coder] Percobaan {attempt}/{max_attempts} perlu perbaikan ({last_err[:180]}) -> auto-fix...", flush=True)
 
-    raise RuntimeError(
-        f"AI Scene Coder gagal membuat animasi HTML valid setelah {max_attempts} percobaan: {last_err}"
-    )
+    if not allow_fallback:
+        raise RuntimeError(
+            f"AI Scene Coder gagal membuat animasi HTML valid setelah {max_attempts} percobaan: {last_err}"
+        )
+
+    # Tier 2: Storyboard Procedural Compiler (100% bebas SyntaxError & sinkron suara)
+    print(f"[AI Scene Coder] Mengaktifkan Storyboard Procedural Compiler (jaminan 100% jadi, mode={mode})...", flush=True)
+    try:
+        fb_js = _sanitize_ai_js(compile_storyboard_fallback_js(mode, plan))
+        syn_fb = _check_js_syntax_node(fb_js)
+        if syn_fb:
+            raise ValueError(f"Fallback syntax error: {syn_fb}")
+        fb_html = build_bespoke_3d_html(plan, fb_js) if render_mode == "3d" else build_bespoke_2d_html(mode, plan, fb_js)
+        out_html_path.write_text(fb_html, encoding="utf-8")
+        val_fb = _run_validator(out_html_path, render_mode, float(plan.get("duration") or 14.0))
+        if val_fb.get("ok"):
+            _apply_validated_meta(plan, val_fb)
+            plan["ai_coder_model"] = "storyboard-compiler/guaranteed"
+            plan["bespoke_ai"] = True
+            plan["fallback_reason"] = last_err[:200]
+            print(f"[AI Scene Coder] SUKSES Tier-2 Storyboard Compiler (mode={mode})", flush=True)
+            return out_html_path, plan
+        print(f"[AI Scene Coder] Tier-2 validator gagal ({str(val_fb.get('error') or '')[:160]}) -> beralih ke Tier-3 Hybrid 2.5D.", flush=True)
+    except Exception as fb_exc:
+        print(f"[AI Scene Coder] Tier-2 error ({str(fb_exc)[:160]}) -> beralih ke Tier-3 Hybrid 2.5D.", flush=True)
+
+    # Tier 3: Offline Hybrid 2.5D Parallax Cinema (ultimate fail-safe)
+    from .hybrid_25d import build_hybrid_25d_html
+    res_path, res_plan = build_hybrid_25d_html(plan, out_html_path, out_dir=out_html_path.parent, allow_cloud=False)
+    res_plan["ai_coder_model"] = "hybrid-25d/guaranteed"
+    res_plan["bespoke_ai"] = True
+    res_plan["fallback_reason"] = last_err[:200]
+    print(f"[AI Scene Coder] SUKSES Tier-3 Hybrid 2.5D Cinema (mode={mode})", flush=True)
+    return res_path, res_plan

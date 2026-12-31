@@ -42,6 +42,7 @@ import requests
 
 from .config import ROOT, env
 from .ai import check_ai_health, find_active_local_llm
+from .local_agent import get_local_agent_mode, get_local_agent_status, set_local_agent_mode
 from .main import cmd_auto, cmd_batch
 from .radar import (
     fetch_google_trends_id,
@@ -174,6 +175,7 @@ STYLE_PRESETS = {
     30: ("Siklus Alam", "Infografis alam bergerak: penguapan, awan, hujan, sungai mengalir, & pelangi"),
     31: ("Game Platformer", "NALA berlari & melompat di platform paralaks mengumpulkan koin & bintang"),
     32: ("Tutorial Interaktif", "Mockup layar HP, tombol ditekan, efek ketik, dan kartu langkah demi langkah"),
+    33: ("Hybrid 2.5D Cinema", "Gambar AI khusus tiap kalimat suara + animasi 2.5D parallax, partikel & transisi mulus 30fps"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -331,6 +333,7 @@ class TelegramShortsAgent:
         self._pending_gen: dict[str, dict] = {}
         self._chat_types: dict[str, str] = {}
         self.state = self._load_state()
+        self.local_agent_mode = set_local_agent_mode(self.state.get("local_agent_mode") or get_local_agent_mode())
         self._apply_voice_env()
         from .upload_queue import UploadQueueManager
         self.upload_queue = UploadQueueManager(on_event=self._on_upload_queue_event)
@@ -1134,7 +1137,7 @@ class TelegramShortsAgent:
             "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
             "/pixel", "/clay", "/komik", "/peta", "/cerita3d", "/dinamis",
             "/rube", "/morph", "/fpv", "/popup", "/origami", "/dapur",
-            "/siklus", "/game", "/tutorial",
+            "/siklus", "/game", "/tutorial", "/hybrid",
             "/3d", "/diorama", "/anime",
         ):
             style_map = {
@@ -1162,6 +1165,7 @@ class TelegramShortsAgent:
                 "/siklus": 30,
                 "/game": 31,
                 "/tutorial": 32,
+                "/hybrid": 33,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -1181,6 +1185,33 @@ class TelegramShortsAgent:
                 self.show_clipper_hub(chat_id)
                 return
             self.execute_clipper_analysis(chat_id, arg)
+        elif cmd in ("/lokal", "/local", "/agentlokal"):
+            low_arg = arg.strip().lower()
+            if not low_arg:
+                self.show_local_agent_menu(chat_id)
+                return
+            if low_arg in ("on", "aktif", "local", "local_first", "lokal"):
+                self.local_agent_mode = set_local_agent_mode("local")
+                self.state["local_agent_mode"] = self.local_agent_mode
+                self._save_state()
+                self.show_local_agent_menu(chat_id)
+                return
+            if low_arg in ("only", "offline", "local_only"):
+                self.local_agent_mode = set_local_agent_mode("local_only")
+                self.state["local_agent_mode"] = self.local_agent_mode
+                self._save_state()
+                self.show_local_agent_menu(chat_id)
+                return
+            if low_arg in ("off", "auto", "cloud"):
+                self.local_agent_mode = set_local_agent_mode("auto")
+                self.state["local_agent_mode"] = self.local_agent_mode
+                self._save_state()
+                self.show_local_agent_menu(chat_id)
+                return
+            self.local_agent_mode = set_local_agent_mode("local")
+            self.state["local_agent_mode"] = self.local_agent_mode
+            self._save_state()
+            self.execute_generation_flow(chat_id, arg, preset=self.preset, check_suitability=True)
         elif cmd in ("/buat", "/cepat"):
             from .clipper import is_youtube_url
             preset = "fast" if cmd == "/cepat" else ("balanced" if self.preset == "fast" else self.preset)
@@ -1378,14 +1409,15 @@ class TelegramShortsAgent:
             )
         else:
             rows = [
+                [_sbtn(33), _sbtn(22)],
                 [_sbtn(11), _sbtn(7)],
-                [_sbtn(22), _sbtn(23)],
-                [_sbtn(8), _sbtn(12)],
-                [_sbtn(13), _sbtn(14)],
-                [_sbtn(15), _sbtn(16)],
-                [_sbtn(17), _sbtn(18)],
-                [_sbtn(19), _sbtn(20)],
-                [_sbtn(21), {"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
+                [_sbtn(23), _sbtn(8)],
+                [_sbtn(12), _sbtn(13)],
+                [_sbtn(14), _sbtn(15)],
+                [_sbtn(16), _sbtn(17)],
+                [_sbtn(18), _sbtn(19)],
+                [_sbtn(20), _sbtn(21)],
+                [{"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
                 [{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
                 self._back_row(),
             ]
@@ -1543,7 +1575,7 @@ class TelegramShortsAgent:
     def show_style_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
         rows = []
-        for sid in (11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
+        for sid in (33, 11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
             label, _desc = STYLE_PRESETS[sid]
             mark = "[Aktif] " if sid == cur else ""
             rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
@@ -2033,6 +2065,14 @@ class TelegramShortsAgent:
             self.show_preset(chat_id, message_id=message_id)
         elif action == "voice_menu":
             self.show_voice_menu(chat_id, message_id=message_id)
+        elif action == "local_agent_menu":
+            self.show_local_agent_menu(chat_id, message_id=message_id)
+        elif action in ("local_mode_auto", "local_mode_local", "local_mode_local_only"):
+            new_mode = action.replace("local_mode_", "", 1)
+            self.local_agent_mode = set_local_agent_mode(new_mode)
+            self.state["local_agent_mode"] = self.local_agent_mode
+            self._save_state()
+            self.show_local_agent_menu(chat_id, message_id=message_id)
         elif action.startswith("veng_"):
             veng = action.split("_", 1)[1]
             if veng in ("auto", "edge", "gemini"):
@@ -2462,10 +2502,33 @@ class TelegramShortsAgent:
             self._back_row(),
         ]})
 
+    def show_local_agent_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        st = get_local_agent_status()
+        cur = st["mode"]
+        llm_txt = f"ONLINE ({st['local_llm_model']})" if st["local_llm_online"] else "Siaga (Agent Offline Built-in aktif)"
+        msg = (
+            "<b>🤖 AGENT LOKAL (ANIMASI TANPA LIMIT TOKEN)</b>\n\n"
+            f"- Mode aktif     : <b>{E(st['mode_label'])}</b>\n"
+            f"- LLM lokal      : <b>{E(llm_txt)}</b>\n"
+            f"- Engine offline : <b>Siap 100% ($0 API)</b>\n\n"
+            "• <b>Auto</b>: Cloud AI → LLM lokal → Offline Agent\n"
+            "• <b>Agent Lokal Utama</b>: LLM lokal (Ollama/LM Studio) → Offline Agent\n"
+            "• <b>100% Lokal Offline</b>: tanpa panggilan AI cloud untuk storyboard/animasi\n\n"
+            "Perintah cepat: <code>/lokal on</code> • <code>/lokal offline</code> • <code>/lokal auto</code>"
+        )
+        kb = {"inline_keyboard": [
+            [{"text": f"{'✅ ' if cur == 'auto' else ''}Auto (Cloud → Lokal)", "callback_data": "local_mode_auto"}],
+            [{"text": f"{'✅ ' if cur == 'local' else ''}Agent Lokal Utama", "callback_data": "local_mode_local"}],
+            [{"text": f"{'✅ ' if cur == 'local_only' else ''}100% Lokal Offline", "callback_data": "local_mode_local_only"}],
+            self._back_row(),
+        ]}
+        self.edit_message(chat_id, message_id, msg, kb)
+
     def send_status(self, chat_id) -> None:
         from .publishers import get_monetization_platforms_status
         local_target = find_active_local_llm()
         local_info = f"ONLINE ({local_target[1]})" if local_target else "Siaga (fallback otomatis)"
+        la_status = get_local_agent_status()
         connected = [r["label"] for r in get_monetization_platforms_status() if r["connected"]]
         msg = (
             f"<b>Status Studio</b>\n\n"
@@ -2473,6 +2536,7 @@ class TelegramShortsAgent:
             f"- Job render       : <b>{E(self.current_job) if self.current_job else 'Idle'}</b>\n"
             f"- Gaya aktif       : <b>{E(STYLE_PRESETS[self.active_style][0])}</b>\n"
             f"- Preset render    : <b>{self.preset.upper()}</b>\n"
+            f"- Agent lokal      : <b>{E(la_status['mode_label'])}</b>\n"
             f"- Model lokal      : <b>{E(local_info)}</b>\n"
             f"- Total video siap : <b>{len(self.list_videos(999))}</b>\n"
             f"- Sosmed tersambung: <b>{E(', '.join(connected)) or 'belum ada (/sosmed)'}</b>\n"

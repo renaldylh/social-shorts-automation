@@ -101,6 +101,10 @@ jobs:
           GEMINI_TTS_MODEL: ${{ secrets.GEMINI_TTS_MODEL }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          LOCAL_AGENT_MODE: ${{ secrets.LOCAL_AGENT_MODE }}
+          LOCAL_AI_BASE_URL: ${{ secrets.LOCAL_AI_BASE_URL }}
+          LOCAL_AI_MODEL: ${{ secrets.LOCAL_AI_MODEL }}
           VOICE_PROVIDER: ${{ secrets.VOICE_PROVIDER }}
           EDGE_TTS_VOICE: ${{ secrets.EDGE_TTS_VOICE }}
           EDGE_TTS_MOMO_VOICE: ${{ secrets.EDGE_TTS_MOMO_VOICE }}

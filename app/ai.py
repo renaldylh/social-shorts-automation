@@ -407,6 +407,7 @@ def check_ai_health() -> dict:
     if env("AI_API_KEY").strip() and provider_name not in configured:
         configured.insert(0, provider_name)
 
+    from .local_agent import get_local_agent_mode
     local_llm = find_active_local_llm()
     ready = bool(configured or local_llm or "localhost" in base_url or "127.0.0.1" in base_url)
     guidance = (
@@ -422,6 +423,8 @@ def check_ai_health() -> dict:
         "has_primary_key": bool(api_key),
         "configured_providers": configured,
         "local_llm": f"{local_llm[1]} @ {local_llm[0]}" if local_llm else None,
+        "local_agent_mode": get_local_agent_mode(),
+        "local_agent_ready": True,
         "guidance": guidance,
     }
 
@@ -638,14 +641,29 @@ def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2
 
 
 def _extract_code_block(raw_text: str) -> str:
-    """Bersihkan blok <think> dan markdown fence dari output kode JavaScript LLM."""
-    text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text or "", flags=re.IGNORECASE).strip()
-    m = re.search(r"```(?:javascript|js|mjs)?\s*\n([\s\S]*?)```", text, flags=re.IGNORECASE)
-    if m:
-        return m.group(1).strip()
-    m2 = re.search(r"```(?:javascript|js|mjs)?([\s\S]*?)```", text, flags=re.IGNORECASE)
-    if m2:
-        return m2.group(1).strip()
+    """Bersihkan blok <think>, markdown fence (termasuk yang terpotong), dan prosa pembuka."""
+    text = re.sub(r"<think>[\s\S]*?</think>", "", raw_text or "", flags=re.IGNORECASE)
+    text = re.sub(r"<think>[\s\S]*$", "", text, flags=re.IGNORECASE).strip()
+
+    # Jika ada blok markdown tertutup, ambil blok terbesar
+    closed = re.findall(r"```(?:javascript|js|mjs|ts)?\s*\r?\n?([\s\S]*?)```", text, flags=re.IGNORECASE)
+    if closed:
+        text = max(closed, key=len).strip()
+    else:
+        # Tangani opening fence yang tidak tertutup akibat MAX_TOKENS
+        if re.search(r"```(?:javascript|js|mjs|ts)?", text, flags=re.IGNORECASE):
+            text = re.sub(r"^[\s\S]*?```(?:javascript|js|mjs|ts)?\s*\r?\n?", "", text, count=1, flags=re.IGNORECASE)
+        text = re.sub(r"```\s*$", "", text).strip()
+
+    # Buang prosa pembuka sebelum statement JS pertama
+    js_start_re = re.compile(
+        r"^\s*(?:var\b|let\b|const\b|function\b|window\.|H2\.|H\.|//|/\*|\(function\b|['\"]use strict['\"])"
+    )
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if js_start_re.match(ln):
+            text = "\n".join(lines[i:]).strip()
+            break
     return text.strip()
 
 
@@ -657,24 +675,64 @@ def ai_code_completion(
     user_prompt: str,
     *,
     temperature: float = 0.35,
-    max_output_tokens: int = 10240,
+    max_output_tokens: int = 16384,
 ) -> tuple[str, str]:
-    """Hasilkan kode JavaScript animasi HTML via Gemini Native API (prioritas Pro -> Flash -> Lite)
-    dengan failover otomatis ke provider non-Gemini bila tersedia. Mengembalikan (js_code, model_label).
+    """Hasilkan kode JavaScript animasi HTML via Anthropic Claude (jika API key ada) atau
+    Gemini Native API (prioritas Pro -> Flash -> Lite) dengan failover provider non-Gemini
+    serta deteksi output terpotong (MAX_TOKENS / length). Mengembalikan (js_code, model_label).
     """
     import time as _time
     errors: list[str] = []
+
+    anthropic_key = env("ANTHROPIC_API_KEY").strip()
+    if anthropic_key:
+        anth_model = (env("ANTHROPIC_MODEL") or "claude-sonnet-4-20250514").strip()
+        try:
+            print(f"[AI Code] Meminta kode animasi ke anthropic/{anth_model}...")
+            resp = requests.post(
+                "https://api.anthropic.com/v1/messages",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-api-key": anthropic_key,
+                    "anthropic-version": "2023-06-01",
+                },
+                json={
+                    "model": anth_model,
+                    "max_tokens": min(max_output_tokens, 16384),
+                    "temperature": temperature,
+                    "system": system_prompt,
+                    "messages": [{"role": "user", "content": user_prompt}],
+                },
+                timeout=75,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                stop_reason = str(data.get("stop_reason") or "").lower()
+                if stop_reason == "max_tokens":
+                    errors.append(f"anthropic/{anth_model}: output terpotong max_tokens")
+                else:
+                    blocks = data.get("content") or []
+                    raw_text = "\n".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+                    code = _extract_code_block(raw_text)
+                    if len(code) >= 120:
+                        return code, f"anthropic/{anth_model}"
+                    errors.append(f"anthropic/{anth_model}: output kode terlalu pendek ({len(code)} char)")
+            else:
+                errors.append(f"anthropic/{anth_model}: HTTP {resp.status_code} ({resp.text[:120].strip()})")
+        except Exception as exc:
+            errors.append(f"anthropic/{anth_model}: {exc}")
+
     gemini_key = env("GEMINI_API_KEY").strip()
     if gemini_key:
         thinking_models = {"gemini-3.1-pro-preview", "gemini-3.5-flash", "gemini-3-flash-preview"}
         native_models = [
-            ("gemini-pro-latest", 55),
-            ("gemini-3.1-pro-preview", 55),
+            ("gemini-pro-latest", 60),
+            ("gemini-3.1-pro-preview", 60),
             ("gemini-3.5-flash", 55),
             ("gemini-3-flash-preview", 55),
-            ("gemini-3.5-flash-lite", 40),
-            ("gemini-3.1-flash-lite", 40),
-            ("gemini-flash-lite-latest", 40),
+            ("gemini-3.5-flash-lite", 45),
+            ("gemini-3.1-flash-lite", 45),
+            ("gemini-flash-lite-latest", 45),
         ]
         now_mono = _time.monotonic()
         active_models = [(m, t) for m, t in native_models if _NATIVE_MODEL_COOLDOWN.get(m, 0.0) <= now_mono]
@@ -719,6 +777,11 @@ def ai_code_completion(
                     continue
                 data = resp.json()
                 cands = data.get("candidates") or []
+                finish_reason = str(cands[0].get("finishReason") or "").upper() if cands else ""
+                if finish_reason == "MAX_TOKENS":
+                    print(f"[AI Code] Peringatan: gemini-native/{model} terpotong MAX_TOKENS, pindah model...")
+                    errors.append(f"gemini-native/{model}: output terpotong MAX_TOKENS")
+                    continue
                 parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
                 non_thought = [str(p.get("text") or "") for p in parts if p.get("text") and not p.get("thought")]
                 raw_text = "\n".join(non_thought).strip()
@@ -758,7 +821,11 @@ def ai_code_completion(
             if resp.status_code != 200:
                 errors.append(f"{pname} ({model}): HTTP {resp.status_code}")
                 continue
-            raw_text = resp.json()["choices"][0]["message"]["content"]
+            choice = (resp.json().get("choices") or [{}])[0]
+            if str(choice.get("finish_reason") or "").lower() == "length":
+                errors.append(f"{pname} ({model}): output terpotong length")
+                continue
+            raw_text = (choice.get("message") or {}).get("content") or ""
             code = _extract_code_block(raw_text)
             if len(code) < 120:
                 errors.append(f"{pname} ({model}): output kode terlalu pendek ({len(code)} char)")
@@ -766,6 +833,40 @@ def ai_code_completion(
             return code, f"{pname}/{model}"
         except Exception as exc:
             errors.append(f"{pname} ({model}): {exc}")
+
+    # Failover otomatis ke LLM lokal (Ollama / LM Studio / llama.cpp) bila aktif
+    try:
+        from .local_agent import detect_local_coder_llm
+        local_target = detect_local_coder_llm()
+        if local_target:
+            local_url, local_model = local_target
+            print(f"[AI Code] Failover ke LLM lokal ({local_model} @ {local_url})...")
+            resp = requests.post(
+                f"{local_url.rstrip('/')}/chat/completions",
+                headers={"Content-Type": "application/json"},
+                json={
+                    "model": local_model,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "temperature": min(temperature, 0.3),
+                    "max_tokens": min(max_output_tokens, 8192),
+                },
+                timeout=120,
+            )
+            if resp.status_code == 200:
+                choice = (resp.json().get("choices") or [{}])[0]
+                if str(choice.get("finish_reason") or "").lower() != "length":
+                    raw_text = (choice.get("message") or {}).get("content") or ""
+                    code = _extract_code_block(raw_text)
+                    if len(code) >= 120:
+                        return code, f"local-llm/{local_model}"
+                errors.append(f"local-llm/{local_model}: output terpotong/pendek")
+            else:
+                errors.append(f"local-llm/{local_model}: HTTP {resp.status_code}")
+    except Exception as exc:
+        errors.append(f"local-llm: {exc}")
 
     detail = "; ".join(errors[-6:]) if errors else "Tidak ada provider AI yang aktif."
     raise AIProviderError(f"Semua model AI gagal menulis kode animasi HTML: {detail}")

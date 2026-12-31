@@ -1436,7 +1436,7 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "wrongX: function(" in html_3d
             and "skyDome" in html_3d
             and "antialias: true" in html_3d
-            and "minDist = H._isCozyRoom ? 7.5 : 8.5" in html_3d
+            and "minDist = (camera.aspect || 0.5625) < 0.8 ? 10.2 : 8.4" in html_3d
             and "PCFSoftShadowMap" in html_3d
             and "neighborHouse: function(" in html_3d
             and "narrowLot: function(" in html_3d
@@ -1907,6 +1907,713 @@ def test_round4_storyboard_tracking_and_antirepeat():
         assert tok in html_2d, f"Token 2D Round 4 hilang: {tok!r}"
 
 
+def test_round5_camera_tracking_and_geometry_guards():
+    """Uji Round 5: guard urutan argumen geometri 3D, room enclosure, kamera tracking stabil, prop baru, & deteksi frame kosong di validator."""
+    import shutil
+    from app.ai_scene_coder import _build_3d_prompt, _run_validator, build_bespoke_3d_html
+
+    scenes = [
+        {"start": round(i * 3.0, 2), "dur": 3.0, "label": f"SHOT {i + 1}", "text": f"Narasi shot {i + 1}."}
+        for i in range(8)
+    ]
+    motions = ["wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide", "wide_to_closeup", "pan_right_zoom", "orbit_focus"]
+    storyboard = [
+        {
+            "shot_id": i,
+            "start_si": i,
+            "end_si": i,
+            "start_sec": round(i * 3.0, 2),
+            "end_sec": round((i + 1) * 3.0, 2),
+            "scene_title": f"SHOT {i + 1}",
+            "hero_object": f"Objek {i + 1}",
+            "voice_text": f"Narasi shot {i + 1}.",
+            "props": [f"p{i}"],
+            "cam_motion": motions[i],
+            "cam_focus_2d": {"x": 360, "y": 540, "z0": 1.0, "z1": 1.28},
+            "cam_focus_3d": {"az": -15 + i * 4, "el": 18, "dist_wide": 18, "dist_close": 11.5},
+        }
+        for i in range(8)
+    ]
+    plan = {
+        "title": "Kenapa rumah terasa pengap?",
+        "topic": "Kenapa rumah terasa pengap tanpa ventilasi?",
+        "character": "siti",
+        "aspect_ratio": "9:16",
+        "duration": 24.0,
+        "language": "id",
+        "scenes": scenes,
+        "storyboard": storyboard,
+        "words": [],
+    }
+
+    # 1. Prompt memuat signature geometri eksplisit & prop baru
+    _sys_p, usr_p = _build_3d_prompt(plan, mode="html_nala_3d")
+    for tok in (
+        "H.box(p, w, h, d, x, y, z",
+        "H.cyl(p, rTop, rBot, h, x, y, z",
+        "H.sphere(p, radius, x, y, z",
+        "H.cone(p, radius, h, x, y, z",
+        "'house'|'void'|'fan'|'window'|'door'|'pan'|'thermometer'|'brain'|'clock'",
+    ):
+        assert tok in usr_p, f"Token prompt Round 5 hilang: {tok!r}"
+
+    # 2. Runtime 3D memuat defensive helpers, ceiling/walls, & cam_motion dispatch
+    js_case_a = """
+window.THUMB_META = { line1: 'RUMAH PENGAP', line2: 'SOLUSI VOID', hook: 'Kenapa pengap?', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'SHOT ' + (i+1), cue: 'OBJEK ' + (i+1) }; });
+var _S = { heroes: [] };
+window.buildWorld = function(H, DATA){
+  _S.heroes = [];
+  var rm = H.cozyRoom(H.world, 'ruang');
+  H.nalaChar(H.world, -1.9, 0, -0.5, {preset: 'siti', scale: 1.0, expr: 'semangat', talking: true});
+  H.nalaChar(H.world, 2.0, 0, -0.6, {preset: 'raka', scale: 0.94, expr: 'senyum'});
+  var ty = rm.tableY, tz = rm.tableZ;
+  var specs = ['house', 'fan', 'window', 'door'];
+  for (var i = 0; i < 4; i++){
+    var a = H.createAct(i);
+    _S.heroes[i] = H.prop(a, specs[i], 0, ty, tz, 1.0);
+  }
+  var a4 = H.createAct(4), g4 = H.group(a4, 0, 0, 0);
+  H.sphere(g4, 0, ty + 0.6, tz, 0.5, 0xef4444);
+  _S.heroes[4] = g4;
+  var a5 = H.createAct(5), g5 = H.group(a5, 0, 0, 0);
+  H.box(g5, 0, ty + 0.5, tz, 1.0, 1.2, 0.3, 0x2a9d8f);
+  _S.heroes[5] = g5;
+  var a6 = H.createAct(6), g6 = H.group(a6, 0, 0, 0);
+  H.cyl(g6, 0.3, 1.0, 0, ty + 0.5, tz, 0xf59e0b);
+  _S.heroes[6] = g6;
+  var a7 = H.createAct(7), g7 = H.group(a7, 0, 0, 0);
+  H.cone(g7, 0, ty + 0.7, tz, 0.5, 0.8, 16, 0x2563eb);
+  _S.heroes[7] = g7;
+};
+window.updateWorld = function(t, si, p, sc, H, DATA){
+  var shotId = H.shotIndex(si);
+  var sp = H.shotProgress(t);
+  H.setAct(shotId);
+  H.camShot(sp, _S.heroes[shotId]);
+};
+"""
+    html_a = build_bespoke_3d_html(plan, js_case_a)
+    for tok in ("_safeObjTarget:", "_restTarget", "_resolveMat(", "ceiling.position.set(0, 22.0, 8)", "sbShot.cam_motion"):
+        assert tok in html_a, f"Token runtime Round 5 hilang: {tok!r}"
+
+    # 3. Validasi nyata di Headless Chromium (jika node tersedia)
+    if shutil.which("node"):
+        tmp_dir = ROOT / "data" / "output" / "_test_round5_val"
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            p_a = tmp_dir / "case_a.html"
+            p_a.write_text(html_a, encoding="utf-8")
+            res_a = _run_validator(p_a, "3d", 24.0)
+            assert res_a.get("ok") is True, f"Case A seharusnya lolos validator setelah self-healing! Hasil: {res_a}"
+
+            js_case_b = js_case_a.replace(
+                "H.camShot(sp, _S.heroes[shotId]);",
+                "if (shotId === 2) { H.camera.position.set(0, 80, 0); H.camera.lookAt(0, 120, 0); H._camCalled = true; } else { H.camShot(sp, _S.heroes[shotId]); }",
+            )
+            p_b = tmp_dir / "case_b.html"
+            p_b.write_text(build_bespoke_3d_html(plan, js_case_b), encoding="utf-8")
+            res_b = _run_validator(p_b, "3d", 24.0)
+            assert res_b.get("ok") is False, f"Case B (frame kosong/kamera kabur) WAJIB ditolak validator! Hasil: {res_b}"
+
+            # 4. Validasi 2D: H2.registerSvg + H2.drawSvg + H2.focus + H2.tree(..., true) guard + shotId % N ditolak
+            from app.ai_scene_coder import _validate_js_safety, build_bespoke_2d_html
+            try:
+                _validate_js_safety(
+                    "window.drawCustomScene=function(ctx,t,si,p,H2){ var shotId=H2.shotIndex(si); switch(shotId % 3){ case 0: break; } " + ("// pad\n" * 15) + "};",
+                    "2d",
+                    storyboard_len=8,
+                )
+                raise AssertionError("Harus menolak switch(shotId % 3) pada 2D!")
+            except ValueError as exc:
+                assert "modulo" in str(exc).lower()
+
+            js_2d = """
+window.THUMB_META = { line1: 'RUMAH PENGAP', line2: 'VENTILASI', hook: 'Kenapa pengap?', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'SHOT ' + (i+1), cue: 'OBJEK ' + (i+1) }; });
+window.SCENE_CAM = DATA.scenes.map(function(){ return { x: 360, y: 540, r: 140, z0: 1.0, z1: 1.30, cue: '', icon: 'star' }; });
+for (var k = 0; k < 8; k++) {
+  var c = ['#ef4444','#0ea5e9','#22c55e','#f59e0b','#8b5cf6','#ec4899','#14b8a6','#3b82f6'][k];
+  H2.registerSvg('s' + k, '<svg viewBox="0 0 320 260"><rect x="20" y="20" width="280" height="220" rx="24" fill="' + c + '"/><circle cx="160" cy="130" r="64" fill="#fff"/></svg>');
+}
+window.drawCustomScene = function(ctx, t, si, p, H2, DATA){
+  var shotId = H2.shotIndex(si);
+  H2.skyGround(['city','meadow','room','ocean'][shotId % 4], t);
+  H2.tree(140, 740, 1.0, true);
+  H2.drawSvg('s' + shotId, 260 + (shotId % 3) * 80, 560, 340, 270, t);
+  H2.person2D(520 - (shotId % 2) * 260, 620, 0.9, { t: t, pose: 'wave' });
+};
+"""
+            p_2d = tmp_dir / "case_2d.html"
+            p_2d.write_text(build_bespoke_2d_html("tpl_kartun", plan, js_2d), encoding="utf-8")
+            res_2d = _run_validator(p_2d, "2d", 24.0)
+            assert res_2d.get("ok") is True, f"2D SVG + focus seharusnya lolos validator! Hasil: {res_2d}"
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_round6_glb_2d_assets_and_hybrid_25d():
+    """Uji Round 6: starter .glb pack + inline GLB parser + multi-zone 3D, H2.asset 2D, & Hybrid 2.5D Cinema (Style 33)."""
+    import shutil
+    from pathlib import Path
+    from app.ai_scene_coder import (
+        _build_2d_prompt,
+        _build_3d_prompt,
+        _run_validator,
+        build_bespoke_2d_html,
+        build_bespoke_3d_html,
+    )
+    from app.glb_assets import ensure_starter_glb_pack, list_available_glb_names, load_glb_assets_b64
+    from app.html_studio import STYLE_GUIDES
+    from app.hybrid_25d import build_hybrid_25d_html
+    from app.telegram_bot import STYLE_PRESETS
+    from app.video import ANIMATION_STYLES
+    from app.web_ui import HTML_TEMPLATE
+
+    # 1. Starter .glb pack valid b"glTF"
+    paths = ensure_starter_glb_pack()
+    expected = {"house_void", "modern_car", "smart_phone", "coffee_cup", "tree_stylized", "rocket"}
+    names = set(list_available_glb_names())
+    assert expected.issubset(names), f"GLB starter kurang: {expected - names}"
+    for p in paths:
+        assert p.exists() and p.read_bytes()[:4] == b"glTF", f"GLB invalid: {p}"
+    b64_map = load_glb_assets_b64()
+    assert expected.issubset(set(b64_map.keys()))
+
+    # 2. Style 33 terdaftar di semua UI & config
+    assert 33 in STYLE_PRESETS
+    assert 33 in STYLE_GUIDES
+    assert 33 in ANIMATION_STYLES
+    assert 'value="33"' in HTML_TEMPLATE
+
+    scenes = [
+        {"start": round(i * 3.0, 2), "dur": 3.0, "label": f"SHOT {i + 1}", "text": f"Narasi shot {i + 1}."}
+        for i in range(8)
+    ]
+    motions = ["wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide", "wide_to_closeup", "pan_right_zoom", "orbit_focus"]
+    storyboard = [
+        {
+            "shot_id": i,
+            "start_si": i,
+            "end_si": i,
+            "start_sec": round(i * 3.0, 2),
+            "end_sec": round((i + 1) * 3.0, 2),
+            "scene_title": f"SHOT {i + 1}",
+            "hero_object": f"Objek {i + 1}",
+            "voice_text": f"Narasi shot {i + 1}.",
+            "props": [f"p{i}"],
+            "cam_motion": motions[i],
+            "cam_focus_2d": {"x": 360, "y": 540, "z0": 1.0, "z1": 1.28},
+            "cam_focus_3d": {"az": -15 + i * 4, "el": 18, "dist_wide": 18, "dist_close": 11.5},
+        }
+        for i in range(8)
+    ]
+    plan = {
+        "title": "Kenapa rumah terasa pengap?",
+        "topic": "Kenapa rumah terasa pengap tanpa ventilasi?",
+        "character": "nala",
+        "aspect_ratio": "9:16",
+        "duration": 24.0,
+        "language": "id",
+        "scenes": scenes,
+        "storyboard": storyboard,
+        "words": [
+            {"word": f"kata{i}", "start": round(i * 1.2, 2), "end": round(i * 1.2 + 0.9, 2)}
+            for i in range(20)
+        ],
+    }
+
+    # 3. Prompt & runtime tokens
+    _s3, u3 = _build_3d_prompt(plan, mode="html_diorama")
+    assert "H.loadGlb(" in u3 and "house_void" in u3 and "H.createZone(" in u3
+    _s2, u2 = _build_2d_prompt("tpl_kartun", plan)
+    assert "H2.asset(" in u2
+
+    html_3d_check = build_bespoke_3d_html(plan, "window.buildWorld=function(){};window.updateWorld=function(){};")
+    for tok in ("var GLB_ASSETS =", "function _parseGlbBase64(", "loadGlb: function(", "createZone: function(", "focusZone: function("):
+        assert tok in html_3d_check, f"Token 3D Round 6 hilang: {tok!r}"
+    assert len(html_3d_check.encode("utf-8")) < 2_000_000, "HTML 3D terlalu besar!"
+
+    html_2d_check = build_bespoke_2d_html("tpl_kartun", plan, "window.drawCustomScene=function(){};")
+    assert "asset: function(" in html_2d_check
+
+    # 4. Validasi nyata di Headless Chromium (jika node tersedia)
+    if shutil.which("node"):
+        tmp_dir = ROOT / "data" / "output" / "_test_round6_val"
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            # 4a. 3D GLB + Multi-Zone
+            plan_6 = dict(plan)
+            plan_6["duration"] = 18.0
+            plan_6["scenes"] = scenes[:6]
+            plan_6["storyboard"] = storyboard[:6]
+            js_glb = """
+window.THUMB_META = { line1: 'DEMO GLB', line2: 'MULTI ZONE', hook: 'Uji GLB!', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'GLB ' + (i+1), cue: 'MODEL' }; });
+window.buildWorld = function(H, DATA){
+  H.env('meadow');
+  var names = ['house_void', 'modern_car', 'smart_phone', 'coffee_cup', 'tree_stylized', 'rocket'];
+  for (var i = 0; i < names.length; i++){
+    var z = H.createZone(i, (i - 2.5) * 6.0, 0);
+    H.loadGlb(names[i], z, 0, 0, 0, 1.8);
+  }
+};
+window.updateWorld = function(t, si, p, sc, H, DATA){
+  var shotId = H.shotIndex(si);
+  var sp = H.shotProgress(t);
+  H.focusZone(shotId, sp, { distWide: 18, distClose: 10.5 });
+};
+"""
+            p_glb = tmp_dir / "glb_3d.html"
+            p_glb.write_text(build_bespoke_3d_html(plan_6, js_glb), encoding="utf-8")
+            res_glb = _run_validator(p_glb, "3d", 18.0)
+            assert res_glb.get("ok") is True, f"3D GLB + Multi-Zone gagal validator: {res_glb}"
+
+            # 4b. 2D H2.asset
+            js_2d_asset = """
+window.THUMB_META = { line1: 'ASET 2D', line2: 'KAYA VISUAL', hook: 'Uji H2.asset!', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'ASET ' + (i+1), cue: 'OBJEK' }; });
+window.SCENE_CAM = DATA.scenes.map(function(){ return { x: 360, y: 540, r: 140, z0: 1.0, z1: 1.28, cue: '', icon: 'star' }; });
+window.drawCustomScene = function(ctx, t, si, p, H2, DATA){
+  var shotId = H2.shotIndex(si);
+  var bgs = ['city', 'meadow', 'room', 'ocean', 'mountain', 'paper', 'city', 'meadow'];
+  var assets = ['house', 'fan', 'window', 'door', 'atm', 'brain', 'lungs', 'clock'];
+  H2.skyGround(bgs[shotId] || 'meadow', t);
+  H2.asset(assets[shotId] || 'house', 360, 560, 1.55, t);
+};
+"""
+            p_2da = tmp_dir / "asset_2d.html"
+            p_2da.write_text(build_bespoke_2d_html("tpl_kartun", plan, js_2d_asset), encoding="utf-8")
+            res_2da = _run_validator(p_2da, "2d", 24.0)
+            assert res_2da.get("ok") is True, f"2D H2.asset gagal validator: {res_2da}"
+
+            # 4c. Hybrid 2.5D Cinema (offline illustrated layers)
+            p_hyb = tmp_dir / "hybrid_25d.html"
+            build_hybrid_25d_html(dict(plan), p_hyb, out_dir=tmp_dir, allow_cloud=False)
+            assert p_hyb.exists()
+            res_hyb = _run_validator(p_hyb, "2d", 24.0)
+            assert res_hyb.get("ok") is True, f"Hybrid 2.5D Cinema gagal validator: {res_hyb}"
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_round7_3d_group_props_and_2d_empty_guards():
+    """Uji regresi Round 7: 3D H.* mengembalikan THREE.Group (.position/.rotation/.scale.set) & 2D anti-blank/SVG &."""
+    import shutil
+    from app.ai_scene_coder import (
+        _run_validator,
+        build_bespoke_2d_html,
+        build_bespoke_3d_html,
+    )
+
+    if not shutil.which("node"):
+        return
+
+    scenes = [
+        {"start": round(i * 3.0, 2), "dur": 3.0, "label": f"SHOT {i + 1}", "text": f"Tanah hook ruko shot {i + 1}."}
+        for i in range(6)
+    ]
+    motions = ["wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide", "orbit_focus"]
+    storyboard = [
+        {
+            "shot_id": i,
+            "start_si": i,
+            "end_si": i,
+            "start_sec": round(i * 3.0, 2),
+            "end_sec": round((i + 1) * 3.0, 2),
+            "scene_title": f"SHOT {i + 1}",
+            "hero_object": ["Tanah Hook", "Kipas", "Mobil", "Bendera", "Ruko", "Dompet"][i],
+            "voice_text": f"Tanah hook ruko shot {i + 1}.",
+            "props": [f"p{i}"],
+            "cam_motion": motions[i],
+            "cam_focus_2d": {"x": 360, "y": 540, "z0": 1.0, "z1": 1.28},
+            "cam_focus_3d": {"az": -20 + i * 8, "el": 20, "dist_wide": 24, "dist_close": 12.0},
+        }
+        for i in range(6)
+    ]
+    plan = {
+        "title": "Tanah Hook di Pojok Perempatan",
+        "topic": "Tanah hook di pojok perempatan untung besar buat ruko atau rumah?",
+        "character": "nala",
+        "aspect_ratio": "9:16",
+        "duration": 18.0,
+        "language": "id",
+        "scenes": scenes,
+        "storyboard": storyboard,
+        "words": [
+            {"word": f"kata{i}", "start": round(i * 1.2, 2), "end": round(i * 1.2 + 0.9, 2)}
+            for i in range(14)
+        ],
+    }
+
+    tmp_dir = ROOT / "data" / "output" / "_test_round7_val"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        # 1. 3D test: memanggil .position.set / .rotation.set / .scale.set langsung pada hasil H.*
+        js_3d = """
+var _S = { heroes: [] };
+window.THUMB_META = { line1: 'TANAH HOOK', line2: 'RUKO UNTUNG', hook: 'Pojok perempatan!', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'HOOK ' + (i+1), cue: 'PROPER' }; });
+window.buildWorld = function(H, DATA){
+  H.env('city');
+  var act0 = H.createAct(0);
+  var tj = H.tJunction(act0);
+  tj.position.set(0, 0, 0);
+  var c = H.car(act0, 0xe4572e);
+  c.position.set(0, 0, 10);
+  c.rotation.set(0, Math.PI / 2, 0);
+  var br = H.birds(act0, 3);
+  br.position.set(0, 0, 0);
+  _S.heroes[0] = c;
+
+  var act1 = H.createAct(1);
+  var p = H.person(act1, 0, 0, 2, { shirt: 0x2563eb, pose: 'wave' });
+  p.position.set(1, 0, 2);
+  p.rotation.set(0, 0.4, 0);
+  _S.heroes[1] = p;
+
+  var act2 = H.createAct(2);
+  var fl = H.flag(act2, 0, 0, 0, { topColor: 0x2563eb, botColor: 0xfacc15 });
+  fl.scale.set(1.1, 1.1, 1.1);
+  _S.heroes[2] = fl;
+
+  var act3 = H.createAct(3);
+  var nl = H.narrowLot(act3, 4.2);
+  nl.position.set(0, 0, 0);
+  _S.heroes[3] = nl;
+
+  var act4 = H.createAct(4);
+  var sh = H.shop(act4, 0, 0, 1.5, { name: 'RUKO HOOK', stripe: '#2563eb' });
+  _S.heroes[4] = sh;
+
+  var act5 = H.createAct(5);
+  var cs = H.coinStack(act5, 0, 0, 1.5, 7);
+  cs.scale.set(1.6, 1.6, 1.6);
+  _S.heroes[5] = cs;
+};
+window.updateWorld = function(t, si, p, sc, H, DATA){
+  var shotId = H.shotIndex(si);
+  var sp = H.shotProgress(t);
+  H.setAct(shotId);
+  H.camShot(sp, _S.heroes[shotId]);
+};
+"""
+        p_3d = tmp_dir / "round7_3d.html"
+        p_3d.write_text(build_bespoke_3d_html(plan, js_3d), encoding="utf-8")
+        res_3d = _run_validator(p_3d, "3d", 18.0)
+        assert res_3d.get("ok") is True, f"Round 7 3D H.* .set() crash: {res_3d}"
+
+        # 2. 2D test: whiteboard stickman + SVG berkarakter '&' + missing SVG + skipped case 1
+        js_2d = """
+window.THUMB_META = { line1: 'WHITEBOARD', line2: 'TANAH HOOK', hook: 'Uji 2D!', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'WB ' + (i+1), cue: 'GAMBAR' }; });
+window.SCENE_CAM = DATA.scenes.map(function(){ return { x: 360, y: 540, r: 140, z0: 1.0, z1: 1.25, cue: '', icon: '' }; });
+H2.registerSvg('amp_svg', '<svg viewBox="0 0 120 120"><rect width="120" height="120" rx="18" fill="#38bdf8"/><text x="60" y="68" text-anchor="middle" font-size="28" fill="#0f172a">A & B</text></svg>');
+window.drawCustomScene = function(ctx, t, si, p, H2, DATA){
+  var shotId = H2.shotIndex(si);
+  H2.skyGround('paper', t);
+  switch (shotId){
+    case 0:
+      H2.stickman(360, 620, 1.35, 'point', t, true, '#e4572e');
+      break;
+    // case 1 sengaja dilewati untuk uji auto-heal H2._drawCount === 0
+    case 2:
+      H2.drawSvg('missing_svg', 360, 560, 320, 260, t);
+      break;
+    case 3:
+      H2.drawSvg('amp_svg', 360, 560, 280, 280, t);
+      break;
+    case 4:
+      H2.shop2D(360, 560, 1.25, { name: 'RUKO', stripe: '#2563eb' });
+      break;
+    case 5:
+      H2.coinStack2D(360, 620, 1.6, 6);
+      break;
+  }
+};
+"""
+        p_2d = tmp_dir / "round7_2d_wb.html"
+        p_2d.write_text(build_bespoke_2d_html("html_whiteboard", plan, js_2d), encoding="utf-8")
+        res_2d = _run_validator(p_2d, "2d", 18.0)
+        assert res_2d.get("ok") is True, f"Round 7 2D whiteboard/SVG/self-heal gagal: {res_2d}"
+
+        # 3. 2D negative test: kanvas putih polos yang bypass H2 wajib DITOLAK validator
+        plan_empty = dict(plan)
+        plan_empty["duration"] = 12.0
+        plan_empty["scenes"] = scenes[:4]
+        plan_empty["storyboard"] = storyboard[:4]
+        js_empty = """
+window.THUMB_META = { line1: 'KOSONG', line2: 'TES', hook: 'Kosong', stat: '' };
+window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'K ' + (i+1), cue: '' }; });
+window.SCENE_CAM = DATA.scenes.map(function(){ return { x: 360, y: 540, r: 140, z0: 1.0, z1: 1.2, cue: '', icon: '' }; });
+window.drawCustomScene = function(ctx){ ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 720, 1280); };
+"""
+        p_empty = tmp_dir / "round7_2d_empty.html"
+        p_empty.write_text(build_bespoke_2d_html("html_whiteboard", plan_empty, js_empty), encoding="utf-8")
+        res_empty = _run_validator(p_empty, "2d", 12.0)
+        assert res_empty.get("ok") is False, f"Validator seharusnya menolak kanvas 2D kosong: {res_empty}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_round8_syntax_sanitizer_claude_prompt_and_guaranteed_fallback():
+    """Uji Round 8: ekstraksi fence terpotong, sanitizer token JS, node --check, prompt XML, & fallback 3-tier terjamin."""
+    import shutil
+    from unittest.mock import patch
+    from app.ai import AIProviderError, _extract_code_block
+    from app.ai_scene_coder import (
+        _build_2d_prompt,
+        _build_3d_prompt,
+        _check_js_syntax_node,
+        _run_validator,
+        _sanitize_ai_js,
+        generate_validated_bespoke_html,
+    )
+    from app.html_studio import build_html_animation
+
+    # 1. _extract_code_block menangani opening fence tak tertutup (MAX_TOKENS), <think>, & prosa pembuka
+    raw_llm = (
+        "<think>merencanakan adegan...</think>\n"
+        "Berikut kode animasi JavaScript Anda:\n"
+        "```javascript\n"
+        "var _S = { x: 1 };\n"
+        "window.buildWorld = function(H, DATA){};\n"
+    )
+    extracted = _extract_code_block(raw_llm)
+    assert extracted.startswith("var _S = { x: 1 };"), f"Gagal kupas prosa/fence: {extracted!r}"
+    assert "```" not in extracted and "<think>" not in extracted
+
+    # 2. _sanitize_ai_js memperbaiki smart quotes, NBSP, ZWS, newline mentah di string, </script>, & tetap menjaga regex
+    dirty_js = (
+        "\ufeffvar\u00a0msg\u200b = \u201cHalo\nDunia\u201d;\n"
+        "var tag = '</script>';\n"
+        "var cleaned = msg.replace(/['\"]/g, '');\n"
+        "var label = 'Baris 1\nBaris 2';\n"
+    )
+    fixed_js = _sanitize_ai_js(dirty_js)
+    assert "<\\/script" in fixed_js and "\u200b" not in fixed_js and "\ufeff" not in fixed_js
+    assert "/['\"]/g" in fixed_js, f"Regex rusak oleh sanitizer: {fixed_js}"
+    if shutil.which("node"):
+        assert _check_js_syntax_node(fixed_js) is None, f"Sanitized JS gagal node --check: {_check_js_syntax_node(fixed_js)}"
+        bad_err = _check_js_syntax_node("window.buildWorld = function({{{")
+        assert bad_err is not None and "SyntaxError" in bad_err, f"node --check gagal deteksi error: {bad_err}"
+
+    # 3. Prompt 3D & 2D memuat struktur XML ala Claude + kontrak sintaks
+    scenes = [
+        {"start": round(i * 3.0, 2), "dur": 3.0, "label": f"SHOT {i + 1}", "text": f"Tanah hook ruko untung shot {i + 1}."}
+        for i in range(6)
+    ]
+    storyboard = [
+        {
+            "shot_id": i,
+            "start_si": i,
+            "end_si": i,
+            "start_sec": round(i * 3.0, 2),
+            "end_sec": round((i + 1) * 3.0, 2),
+            "scene_title": f"SHOT {i + 1}",
+            "hero_object": ["Tanah Hook", "Ruko Cuan", "Mobil Ramai", "Dompet Untung", "Grafik Naik", "Rumah Nyaman"][i],
+            "voice_text": f"Tanah hook ruko untung shot {i + 1}.",
+            "props": [f"p{i}"],
+            "cam_motion": ["wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide", "orbit_focus"][i],
+            "cam_focus_2d": {"x": 360, "y": 540, "z0": 1.0, "z1": 1.26},
+            "cam_focus_3d": {"az": -20 + i * 8, "el": 20, "dist_wide": 24, "dist_close": 12.0},
+        }
+        for i in range(6)
+    ]
+    plan = {
+        "title": "Tanah Hook Pojok Perempatan",
+        "topic": "Tanah hook di pojok perempatan untung besar buat ruko atau rumah?",
+        "character": "nala",
+        "aspect_ratio": "9:16",
+        "duration": 18.0,
+        "language": "id",
+        "scenes": scenes,
+        "storyboard": storyboard,
+        "words": [{"word": f"kata{i}", "start": round(i * 1.2, 2), "end": round(i * 1.2 + 0.9, 2)} for i in range(14)],
+    }
+
+    s3, u3 = _build_3d_prompt(plan, mode="html_diorama")
+    s2, u2 = _build_2d_prompt("html_whiteboard", plan)
+    for txt_p in (s3, s2):
+        assert "<output_contract>" in txt_p and "<syntax_rules>" in txt_p
+    for txt_u in (u3, u2):
+        assert "<self_verification_checklist>" in txt_u and "<storyboard" in txt_u
+
+    # 4. Guaranteed Fallback saat AI 3x gagal SyntaxError (3D & 2D wajib valid di Chromium!)
+    tmp_dir = ROOT / "data" / "output" / "_test_round8_val"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        broken_resp = ("```javascript\nwindow.buildWorld = function({{{", "mock/broken")
+        for mode_name, rmode in (
+            ("html_diorama", "3d"),
+            ("html_nala_3d", "3d"),
+            ("html_whiteboard", "2d"),
+            ("tpl_kartun", "2d"),
+            ("html_tutorial", "2d"),
+        ):
+            p_copy = dict(plan)
+            p_copy["scenes"] = [dict(x) for x in scenes]
+            p_copy["storyboard"] = [dict(x) for x in storyboard]
+            out_h = tmp_dir / f"fb_{mode_name}.html"
+            with patch("app.ai_scene_coder.ai_code_completion", return_value=broken_resp):
+                res_p, res_pl = generate_validated_bespoke_html(mode_name, p_copy, out_h, max_attempts=3, allow_fallback=True)
+            assert res_p.exists()
+            assert res_pl.get("ai_coder_model") == "storyboard-compiler/guaranteed", f"Mode {mode_name} model: {res_pl.get('ai_coder_model')}"
+            if shutil.which("node"):
+                vr = _run_validator(res_p, rmode, 18.0)
+                assert vr.get("ok") is True, f"Fallback {mode_name} gagal validator: {vr}"
+
+        # 5. Guaranteed Fallback saat provider AI down (AIProviderError) dengan guaranteed=True
+        draft = {
+            "title": plan["title"],
+            "topic": plan["topic"],
+            "script_data": {"script": "Tanah hook di pojok perempatan sangat strategis buat ruko dan usaha ramai."},
+        }
+        words = plan["words"]
+        out_g = tmp_dir / "provider_down.html"
+        with patch("app.ai_scene_coder.ai_code_completion", side_effect=AIProviderError("quota habis")):
+            gp, gpl = build_html_animation(draft, words, 18.0, out_g, mode="html_whiteboard", require_ai=True, guaranteed=True)
+        assert gp.exists() and gpl.get("ai_coder_model") in ("storyboard-compiler/guaranteed", "hybrid-25d/guaranteed")
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_round9_local_agent_offline_and_llm():
+    """Uji Round 9: Local AI Agent (mode switch, offline storyboard + 3D/2D Chromium, local LLM self-repair, Bot/Web UI)."""
+    import os
+    import shutil
+    from unittest.mock import MagicMock, patch
+    from app.ai_scene_coder import _run_validator, generate_validated_bespoke_html
+    from app.local_agent import (
+        get_local_agent_mode,
+        get_local_agent_status,
+        local_plan_storyboard,
+        run_local_llm_code_agent,
+        run_local_scene_agent,
+        set_local_agent_mode,
+    )
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    from app.web_ui import HTML_TEMPLATE
+
+    old_mode = os.environ.get("LOCAL_AGENT_MODE")
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    tmp_dir = ROOT / "data" / "output" / "_test_round9_val"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        # 1. Mode switch & status
+        assert set_local_agent_mode("local") == "local"
+        assert get_local_agent_mode() == "local"
+        assert set_local_agent_mode("offline") == "local_only"
+        assert get_local_agent_mode() == "local_only"
+        st = get_local_agent_status()
+        assert st["mode"] == "local_only" and st["offline_agent_ready"] is True
+        assert set_local_agent_mode("auto") == "auto"
+
+        # 2. Local storyboard planner (0 cloud calls)
+        scenes = [
+            {"start": 0.0, "dur": 3.0, "label": "", "text": "Tanah hook di pojok perempatan jalan ramai banget."},
+            {"start": 3.0, "dur": 3.0, "label": "", "text": "Cocok buat ruko usaha dan kedai kopi modern."},
+            {"start": 6.0, "dur": 3.0, "label": "", "text": "Parkir mobil lebih lega dari dua arah jalan."},
+            {"start": 9.0, "dur": 3.0, "label": "", "text": "Bandingkan untung profit ruko versus rumah biasa."},
+            {"start": 12.0, "dur": 3.0, "label": "", "text": "Jendela cahaya masuk lebih terang dan sejuk."},
+            {"start": 15.0, "dur": 3.0, "label": "", "text": "Cek aturan dompet modal sebelum membeli kavling."},
+        ]
+        base_plan = {
+            "title": "Tanah Hook Pojok Perempatan",
+            "topic": "Tanah hook di pojok perempatan untung besar buat ruko atau rumah?",
+            "character": "nala",
+            "aspect_ratio": "9:16",
+            "duration": 18.0,
+            "language": "id",
+            "scenes": [dict(s) for s in scenes],
+            "words": [{"word": f"kata{i}", "start": round(i * 1.2, 2), "end": round(i * 1.2 + 0.9, 2)} for i in range(14)],
+        }
+        sb = local_plan_storyboard(base_plan, "html_diorama")
+        assert len(sb) == 6
+        assert len({s["hero_object"] for s in sb}) == 6, f"Hero storyboard lokal harus unik: {sb}"
+
+        # 3. Offline Local Scene Agent di Chromium (3D tJunction + 3D Studio + 2D Whiteboard + 2D Kartun)
+        with patch("app.local_agent.detect_local_coder_llm", return_value=None):
+            for mode_name, rmode in (
+                ("html_diorama", "3d"),
+                ("html_nala_3d", "3d"),
+                ("html_whiteboard", "2d"),
+                ("tpl_kartun", "2d"),
+            ):
+                p_copy = dict(base_plan)
+                p_copy["scenes"] = [dict(s) for s in scenes]
+                p_copy["storyboard"] = [dict(x) for x in sb]
+                out_h = tmp_dir / f"local_{mode_name}.html"
+                res_p, res_pl = run_local_scene_agent(mode_name, p_copy, out_h, use_local_llm=True)
+                assert res_p.exists() and res_pl.get("ai_coder_model") == "local-agent/offline"
+                if shutil.which("node"):
+                    vr = _run_validator(res_p, rmode, 18.0)
+                    assert vr.get("ok") is True, f"Offline Local Agent {mode_name} gagal validator: {vr}"
+
+        # 4. Local LLM Code Agent dengan self-repair node --check (attempt 1 SyntaxError -> attempt 2 OK)
+        bad_resp = MagicMock(status_code=200)
+        bad_resp.json.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": "```js\nwindow.drawCustomScene = function({{{"}}]}
+        good_js = (
+            "window.THUMB_META = { line1: 'TANAH', line2: 'HOOK', hook: 'Uji lokal', stat: '' };\n"
+            "window.SCENE_META = DATA.scenes.map(function(s, i){ return { label: 'S' + (i+1), cue: 'OK' }; });\n"
+            "window.SCENE_CAM = DATA.scenes.map(function(){ return { x: 360, y: 540, r: 140, z0: 1.0, z1: 1.25, cue: '', icon: '' }; });\n"
+            "window.drawCustomScene = function(ctx, t, si, p, H2, DATA){\n"
+            "  var shotId = H2.shotIndex(si);\n"
+            "  H2.skyGround('paper', t);\n"
+            "  H2.asset('house', 360, 560, 1.4, t + shotId);\n"
+            "};\n"
+        )
+        good_resp = MagicMock(status_code=200)
+        good_resp.json.return_value = {"choices": [{"finish_reason": "stop", "message": {"content": good_js}}]}
+        with patch("app.local_agent.detect_local_coder_llm", return_value=("http://127.0.0.1:11434/v1", "qwen2.5-coder:7b")), \
+             patch("app.local_agent.requests.post", side_effect=[bad_resp, good_resp]) as mock_post:
+            res_llm = run_local_llm_code_agent("sys", "usr", render_mode="2d", storyboard_len=4, max_repairs=2)
+            assert res_llm is not None and res_llm[1] == "local-llm/qwen2.5-coder:7b"
+            assert mock_post.call_count == 2
+
+        # 5. Mode local_only tidak pernah memanggil cloud ai_code_completion
+        set_local_agent_mode("local_only")
+        p_only = dict(base_plan)
+        p_only["scenes"] = [dict(s) for s in scenes]
+        p_only.pop("storyboard", None)
+        with patch("app.ai_scene_coder.ai_code_completion") as mock_cloud, \
+             patch("app.local_agent.detect_local_coder_llm", return_value=None):
+            rp, rpl = generate_validated_bespoke_html("html_whiteboard", p_only, tmp_dir / "only_local.html")
+            assert mock_cloud.call_count == 0
+            assert rp.exists() and rpl.get("ai_coder_model") == "local-agent/offline"
+
+        # 6. Telegram Bot /lokal & Web UI selector
+        set_local_agent_mode("auto")
+        assert 'id="localAgentSelect"' in HTML_TEMPLATE
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        sent = []
+        tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 77})
+        tg.handle_message(12345, "/lokal")
+        assert any("AGENT LOKAL" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        tg.handle_message(12345, "/lokal on")
+        assert tg.local_agent_mode == "local" and get_local_agent_mode() == "local"
+        tg.handle_callback(12345, "local_mode_local_only")
+        assert tg.local_agent_mode == "local_only" and get_local_agent_mode() == "local_only"
+        tg.handle_message(12345, "/lokal auto")
+        assert tg.local_agent_mode == "auto" and get_local_agent_mode() == "auto"
+        tg.upload_queue.stop(wait=True, timeout=3.0)
+    finally:
+        if old_mode is None:
+            os.environ.pop("LOCAL_AGENT_MODE", None)
+        else:
+            os.environ["LOCAL_AGENT_MODE"] = old_mode
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1934,4 +2641,9 @@ if __name__ == "__main__":
     test_turbo_cover_picker_style_guides_nala_duration_and_sequel()
     test_round3_lang_seo_zoom_kokbisa_autosend()
     test_round4_storyboard_tracking_and_antirepeat()
+    test_round5_camera_tracking_and_geometry_guards()
+    test_round6_glb_2d_assets_and_hybrid_25d()
+    test_round7_3d_group_props_and_2d_empty_guards()
+    test_round8_syntax_sanitizer_claude_prompt_and_guaranteed_fallback()
+    test_round9_local_agent_offline_and_llm()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

@@ -10,6 +10,7 @@ from pathlib import Path
 from flask import Flask, jsonify, render_template_string, request, send_file
 
 from .ai import AIProviderError, check_ai_health
+from .local_agent import get_local_agent_status, set_local_agent_mode
 from .config import ROOT
 from .main import cmd_auto, cmd_batch
 from .queue import OUTPUT
@@ -66,11 +67,17 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div>
           <label class="block text-xs font-bold text-amber-400 mb-1">🎨 GAYA ART</label>
           <select id="styleSelect" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white">
-            <option value="6" selected>✨ Motion Graphics 2D Viral 1080p (Kurzgesagt/Kok Bisa)</option>
+            <option value="33" selected>🎬 Hybrid 2.5D Cinema (Gambar AI Per-Shot + Parallax 30fps)</option>
+            <option value="22">🧪 3D Kok Bisa (Studio .glb &amp; Tokoh)</option>
+            <option value="11">🧊 3D Diorama (.glb Multi-Zone)</option>
+            <option value="7">✍️ Whiteboard 2D (SVG + Aset Kaya)</option>
+            <option value="8">🧍 Stickman 2D (Auto-Tracking + Aset)</option>
+            <option value="12">📊 Infografis 2D Modern</option>
+            <option value="6">✨ Motion Graphics 2D Viral 1080p (Remotion)</option>
             <option value="5">🎭 3D Toon Remotion (Three.js)</option>
-            <option value="2">🎌 Anime 2D (Doraemon Style)</option>
+            <option value="2">🎌 Anime 2D (ZeroGPU)</option>
             <option value="3">🎨 Kartun 2D Datar</option>
-            <option value="1">🧊 3D Low-poly</option>
+            <option value="1">🧊 3D Low-poly (ZeroGPU)</option>
             <option value="4">🎬 Sinematik Sains 4K</option>
           </select>
         </div>
@@ -86,6 +93,14 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
       <!-- Opsi Tambahan -->
       <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-2">
+        <div>
+          <label class="block text-xs font-bold text-cyan-400 mb-1">🤖 AGENT LOKAL (ANIMASI)</label>
+          <select id="localAgentSelect" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+            <option value="auto">Auto (Cloud AI → LLM Lokal → Offline Agent)</option>
+            <option value="local">Agent Lokal Utama (LLM Lokal / Offline Built-in)</option>
+            <option value="local_only">100% Lokal Offline (0 Token Cloud)</option>
+          </select>
+        </div>
         <label class="flex items-center gap-2 cursor-pointer text-xs text-sky-300 font-semibold">
           <input type="checkbox" id="globalDubCheck" class="rounded bg-slate-800 border-slate-700 text-sky-500">
           <span>🌎 Auto-Dubbing Global (US English & Spanish) — CPM 10x</span>
@@ -226,6 +241,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
       const style = document.getElementById('styleSelect').value;
       const voice = document.getElementById('voiceSelect').value;
       const globalDub = document.getElementById('globalDubCheck').checked;
+      const localAgentMode = document.getElementById('localAgentSelect').value;
 
       document.getElementById('btnGenerate').disabled = true;
       document.getElementById('statusBox').classList.remove('hidden');
@@ -235,7 +251,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         const res = await fetch('/api/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ topic, style: parseInt(style), voice, global_dub: globalDub })
+          body: JSON.stringify({ topic, style: parseInt(style), voice, global_dub: globalDub, local_agent_mode: localAgentMode })
         });
         const data = await res.json();
         if (data.success) {
@@ -429,6 +445,15 @@ def api_batch_weekly():
     return jsonify({"success": True, "message": "Pabrik Konten 7 Hari (21 Video) berhasil dijalankan di background!"})
 
 
+@app.route("/api/local-agent", methods=["GET", "POST"])
+def api_local_agent():
+    if request.method == "POST":
+        data = request.get_json() or {}
+        mode = str(data.get("mode") or "auto").strip().lower()
+        set_local_agent_mode(mode)
+    return jsonify(get_local_agent_status())
+
+
 @app.route("/api/generate", methods=["POST"])
 def api_generate():
     data = request.get_json() or {}
@@ -437,6 +462,9 @@ def api_generate():
     voice = data.get("voice", "id-ID-ArdiNeural")
     global_dub = bool(data.get("global_dub", False))
     demo_mode = bool(data.get("demo", False))
+    local_agent_mode = str(data.get("local_agent_mode") or "").strip().lower()
+    if local_agent_mode:
+        set_local_agent_mode(local_agent_mode)
 
     if not topic:
         return jsonify({"success": False, "error": "Topik wajib diisi"}), 400

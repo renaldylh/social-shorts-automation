@@ -309,6 +309,10 @@ ANIMATION_STYLES = {
         "name": "HTML Peta Perjalanan (Paket Template)",
         "description": "Template peta rute perjalanan animasi dengan kendaraan bergerak & pin 5 tahap dinamis.",
     },
+    33: {
+        "name": "Hybrid 2.5D Cinema (Gambar AI Per-Shot + Animasi 2.5D Parallax)",
+        "description": "1 gambar ilustrasi penuh per kalimat suara + dolly/zoom/pan 2.5D parallax, cross-dissolve cahaya & partikel bokeh 30fps.",
+    },
 }
 
 
