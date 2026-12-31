@@ -162,7 +162,7 @@ function buildBrowserGlFlags(renderMode) {
   return ["--enable-webgl", "--ignore-gpu-blocklist"];
 }
 
-function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4 }) {
+function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4, crf = 19 }) {
   const args = [
     "-y",
     "-v", "error",
@@ -184,7 +184,7 @@ function buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outM
   args.push(
     "-c:v", "libx264",
     "-preset", "veryfast",
-    "-crf", "19",
+    "-crf", String(crf),
     "-maxrate", "8M",
     "-bufsize", "16M",
     "-pix_fmt", "yuv420p",
@@ -206,6 +206,8 @@ async function renderChunk({
   outWidth,
   outHeight,
   outFps,
+  jpegQuality = 92,
+  crf = 19,
   startFrame,
   endFrame,
   captureCleanCover,
@@ -301,7 +303,7 @@ async function renderChunk({
 
     ffmpeg = spawn(
       "ffmpeg",
-      buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4: chunkMp4 }),
+      buildFfmpegArgs({ fps, width, height, outWidth, outHeight, outFps, outMp4: chunkMp4, crf }),
       { stdio: ["pipe", "pipe", "pipe"] }
     );
 
@@ -323,7 +325,7 @@ async function renderChunk({
       });
       const shot = await cdp.send("Page.captureScreenshot", {
         format: "jpeg",
-        quality: 94,
+        quality: Math.max(60, Math.min(98, Number(jpegQuality) || 92)),
         optimizeForSpeed: true,
       });
       const buf = Buffer.from(shot.data, "base64");
@@ -394,6 +396,8 @@ async function main() {
   const outFps = Math.max(10, Number(cli["out-fps"] || fps));
   const duration = Math.max(1, Number(cli.duration || 15));
   const renderMode = String(cli["render-mode"] || "3d").toLowerCase() === "2d" ? "2d" : "3d";
+  const jpegQuality = Math.max(60, Math.min(98, Number(cli["jpeg-quality"] || 92)));
+  const crf = Math.max(15, Math.min(30, Number(cli.crf || 19)));
   const fast = Boolean(cli.fast);
   const pr = cli.pr ? String(cli.pr) : "";
   const coverTime = Number(cli["cover-time"] || Math.min(1.8, Math.max(0.4, duration * 0.12)));
@@ -448,6 +452,8 @@ async function main() {
       outWidth,
       outHeight,
       outFps,
+      jpegQuality,
+      crf,
       startFrame: 0,
       endFrame: totalFrames,
       captureCleanCover: Boolean(coverPath),
@@ -479,6 +485,8 @@ async function main() {
             outWidth,
             outHeight,
             outFps,
+            jpegQuality,
+            crf,
             startFrame,
             endFrame,
             captureCleanCover: w === 0 && Boolean(coverPath),

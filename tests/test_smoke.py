@@ -970,7 +970,7 @@ def test_html_studio_and_clean_menus():
         assert sum(len(row) for row in kb["inline_keyboard"]) == 4
 
         tg.handle_message(12345, "/html")
-        assert any("Studio Animasi HTML" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
+        assert any("Studio Animasi" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
         tg.handle_message(12345, "/lainnya")
         for cb in ("menu_html", "menu_create", "menu_more", "menu_library", "menu_ideas", "menu_settings", "style_11", "style_12", "style_7", "style_8"):
             tg.handle_callback(12345, cb)
@@ -1436,7 +1436,7 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "wrongX: function(" in html_3d
             and "skyDome" in html_3d
             and "antialias: true" in html_3d
-            and "minDist = H._isCozyRoom ? 13.5 : 18.5" in html_3d
+            and "minDist = H._isCozyRoom ? 11.0 : 14.0" in html_3d
             and "PCFSoftShadowMap" in html_3d
             and "neighborHouse: function(" in html_3d
             and "narrowLot: function(" in html_3d
@@ -1623,6 +1623,141 @@ def test_multi_account_social_vault_and_upload_queue():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_voice_thumbnail_multiact_and_ratios():
+    """Uji fix suara anti-bocor prompt, thumbnail setia judul, engine multi-babak/hewan 3D, rasio layar, & menu bersih."""
+    from app.ai_scene_coder import build_bespoke_3d_html
+    from app.html_studio import resolve_html_render_profile
+    from app.telegram_bot import STATE_FILE, STYLE_PRESETS, TelegramShortsAgent
+    from app.thumbnail_studio import _build_thumb_copy
+
+    voice_src = (ROOT / "app" / "voice.py").read_text(encoding="utf-8")
+    assert "Say enthusiastically" not in voice_src, "Prompt bahasa Inggris masih ada di app/voice.py!"
+
+    copy_meta = _build_thumb_copy(
+        "Mengapa Kuda Nil Disebut Kuda?",
+        topic="Mengapa Kuda Nil Disebut Kuda?",
+        thumb_meta={"line1": "BUKAN KUDA", "line2": "PAUS & LUMBA", "stat": "100% NON-KUDA"},
+    )
+    joined_thumb = (copy_meta["line1"] + " " + copy_meta["line2"] + " " + copy_meta.get("stat", "")).upper()
+    assert "KUDA NIL" in joined_thumb, f"Thumbnail seharusnya memuat 'KUDA NIL', dapat: {copy_meta}"
+    assert "PAUS" not in joined_thumb and "LUMBA" not in joined_thumb and "NON-KUDA" not in joined_thumb, f"Thumbnail ngarang: {copy_meta}"
+
+    expected_dims = {
+        "9:16": (720, 1280),
+        "16:9": (1280, 720),
+        "1:1": (720, 720),
+        "4:5": (720, 900),
+    }
+    for ar, (ew, eh) in expected_dims.items():
+        prof = resolve_html_render_profile("html_diorama", "fast", aspect_ratio=ar)
+        assert (prof["out_w"], prof["out_h"]) == (ew, eh), f"Dimensi rasio {ar} salah: {prof}"
+
+    dummy_plan = {
+        "title": "Mengapa Kuda Nil Disebut Kuda?",
+        "topic": "Mengapa Kuda Nil Disebut Kuda?",
+        "aspect_ratio": "16:9",
+        "duration": 10.0,
+        "scenes": [{"label": "KUDA NIL", "start": 0.0, "dur": 10.0, "text": "Kuda nil bukan kuda."}],
+        "words": [],
+    }
+    html_3d = build_bespoke_3d_html(dummy_plan, "window.buildWorld=function(){};window.updateWorld=function(){};")
+    for tok in ("animal: function(", "createAct: function(", "setAct: function(", "_cssCol", 'class="landscape"', "trans-fx"):
+        assert tok in html_3d, f"Token wajib {tok!r} tidak ditemukan di HTML 3D!"
+
+    for sid, (lbl, _desc) in STYLE_PRESETS.items():
+        assert "HTML " not in lbl and "HTML" != lbl.strip(), f"Label style {sid} masih memuat kata HTML: {lbl}"
+
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        tg.api_call = lambda method, data=None, files=None, timeout=None: {"message_id": 5}
+        tg.handle_callback(12345, "ratio_16:9")
+        assert tg.aspect_ratio == "16:9", f"Callback ratio_16:9 gagal persist: {tg.aspect_ratio}"
+        tg.handle_callback(12345, "ratio_9:16")
+        assert tg.aspect_ratio == "9:16"
+        tg.upload_queue.stop(wait=True, timeout=3.0)
+    finally:
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
+def test_turbo_cover_picker_style_guides_nala_duration_and_sequel():
+    """Uji preset turbo 480p, panduan/batasan gaya, pilih tema cover, tokoh NALA, durasi dinamis, & sekuel baru."""
+    import inspect
+    from app.ai import generate_script
+    from app.ai_scene_coder import build_bespoke_3d_html
+    from app.analytics import generate_sequel_topic
+    from app.html_studio import (
+        CHARACTER_PRESETS,
+        STYLE_GUIDES,
+        recommend_style_for_topic,
+        resolve_html_render_profile,
+    )
+    from app.remotion_bridge import resolve_preset
+    from app.telegram_bot import DURATION_PRESETS, STATE_FILE, STYLE_PRESETS, TelegramShortsAgent
+    from app.thumbnail_studio import THUMBNAIL_THEME_PRESETS, _pick_theme
+
+    # 1. Preset turbo 480p lintas rasio + resolve_preset mempertahankan 'turbo'
+    assert resolve_preset("turbo") == "turbo"
+    for ar, (tw, th) in {"9:16": (480, 854), "16:9": (854, 480), "1:1": (480, 480), "4:5": (480, 600)}.items():
+        p = resolve_html_render_profile("html_diorama", "turbo", aspect_ratio=ar)
+        assert (p["out_w"], p["out_h"]) == (tw, th) and p["workers"] == 4, f"Turbo {ar} salah: {p}"
+
+    # 2. Panduan & batasan semua gaya + deteksi kecocokan topik
+    for sid in STYLE_PRESETS:
+        assert sid in STYLE_GUIDES and STYLE_GUIDES[sid]["best_for"] and STYLE_GUIDES[sid]["avoid"], f"STYLE_GUIDES kurang sid={sid}"
+    r_app = recommend_style_for_topic("Tutorial cara daftar aplikasi WhatsApp di HP", 11)
+    assert not r_app["ok"] and r_app["recommended_style"] == 32
+    r_prop = recommend_style_for_topic("Desain rumah lahan sempit 4 meter", 22)
+    assert not r_prop["ok"] and r_prop["recommended_style"] == 11
+    r_ok = recommend_style_for_topic("Desain rumah lahan sempit 4 meter", 11)
+    assert r_ok["ok"]
+
+    # 3. Tema thumbnail & override theme_index
+    assert len(THUMBNAIL_THEME_PRESETS) == 7
+    idx, th = _pick_theme("apapun", "judul", theme_idx=3)
+    assert idx == 3 and th["name"] == "Volt Emerald"
+
+    # 4. Karakter yang dapat dipilih & tertanam di HTML 3D
+    assert set(CHARACTER_PRESETS.keys()) >= {"nala", "raka", "siti", "prof", "koko", "robo"}
+    html_nala = build_bespoke_3d_html(
+        {"title": "Tes", "topic": "Tes", "character": "prof", "aspect_ratio": "9:16", "duration": 8.0, "scenes": [{"label": "TES", "start": 0, "dur": 8, "text": "Tes."}], "words": []},
+        "window.buildWorld=function(){};window.updateWorld=function(){};",
+    )
+    assert "prof:" in html_nala and "robo:" in html_nala and "hijab" in html_nala and "FAST_REC ? 4 : 2" in html_nala
+
+    # 5. Durasi dinamis (>1 menit / <1 menit) & sekuel baru (tanpa ketergantungan jaringan saat unit test)
+    from unittest.mock import patch
+    assert "duration_mode" in inspect.signature(generate_script).parameters
+    assert set(DURATION_PRESETS.keys()) == {"auto", "short", "medium", "long"}
+    with patch("app.ai.chat_completion", return_value=('{"sequel_title": "Perbandingan Kuda Nil vs Badak di Sungai Afrika", "hook": "Sama-sama besar, siapa lebih kuat?"}', "mock")):
+        sq = generate_sequel_topic("Mengapa Kuda Nil Disebut Kuda?", exclude_titles=["Mengapa Kuda Nil Disebut Kuda?"])
+    assert isinstance(sq, dict) and sq.get("sequel_title") and sq["sequel_title"].strip().lower() != "mengapa kuda nil disebut kuda?"
+    assert "Bagian 2:" not in sq["sequel_title"]
+
+    # 6. Callback Telegram baru (preset_turbo, dur_long, char_prof, thumb_2, vcov)
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        tg.api_call = lambda method, data=None, files=None, timeout=None: {"message_id": 8}
+        tg.handle_callback(12345, "preset_turbo")
+        assert tg.preset == "turbo"
+        tg.handle_callback(12345, "dur_long")
+        assert tg.duration_mode == "long"
+        tg.handle_callback(12345, "char_prof")
+        assert tg.character == "prof"
+        tg.handle_callback(12345, "thumb_2")
+        assert tg.thumb_theme == "2"
+        tg.upload_queue.stop(wait=True, timeout=3.0)
+    finally:
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1646,4 +1781,6 @@ if __name__ == "__main__":
     test_html_template_pack_12_themes()
     test_bespoke_ai_scene_coder_and_no_silent_fallback()
     test_multi_account_social_vault_and_upload_queue()
+    test_voice_thumbnail_multiact_and_ratios()
+    test_turbo_cover_picker_style_guides_nala_duration_and_sequel()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

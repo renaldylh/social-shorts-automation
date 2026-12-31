@@ -534,6 +534,8 @@ def plan_html_scenes(
     total_dur: float,
     mode: str = "html_whiteboard",
     skip_llm: bool = False,
+    aspect_ratio: str = "9:16",
+    character: str = "nala",
 ) -> dict:
     """Rencanakan beat visual padat tak terbatas + kamera zoom dramatis + objek 3D / SVG kustom."""
     topic = str(draft.get("topic") or draft.get("title") or "Fakta Menarik")
@@ -747,10 +749,18 @@ def plan_html_scenes(
             "bullets": bullets,
         })
 
+    ar_clean = str(aspect_ratio or "9:16").strip()
+    if ar_clean not in ("9:16", "16:9", "1:1", "4:5"):
+        ar_clean = "9:16"
+    char_clean = str(character or "nala").strip().lower()
+    if char_clean not in ("nala", "raka", "siti", "prof", "koko", "robo"):
+        char_clean = "nala"
     return {
         "title": title,
         "topic": topic,
         "mode": mode,
+        "aspect_ratio": ar_clean,
+        "character": char_clean,
         "world": world_type,
         "subtheme": subtheme,
         "kit": final_scenes[0]["subject_3d"] if final_scenes else "eye_blink",
@@ -2661,6 +2671,100 @@ def _build_html_infografis(plan: dict) -> str:
     return _build_stage_html(str(plan["title"]), str(plan["scenes"][0]["label"]), len(plan["scenes"]), float(plan["duration"]), css, extra, scripts)
 
 
+ASPECT_RATIOS = {
+    "9:16": {"turbo": (480, 854), "cap": (720, 1280), "out": (1080, 1920), "label": "Vertikal 9:16 (Shorts/TikTok/Reels)"},
+    "16:9": {"turbo": (854, 480), "cap": (1280, 720), "out": (1920, 1080), "label": "Horizontal 16:9 (YouTube Landscape)"},
+    "1:1": {"turbo": (480, 480), "cap": (720, 720), "out": (1080, 1080), "label": "Kotak 1:1 (Feed Instagram)"},
+    "4:5": {"turbo": (480, 600), "cap": (720, 900), "out": (1080, 1350), "label": "Potret 4:5 (Feed Instagram)"},
+}
+
+CHARACTER_PRESETS: dict[str, tuple[str, str]] = {
+    "nala": ("NALA (Daun Hijau)", "Karakter ceria berponco oranye dengan tunas daun hijau"),
+    "raka": ("Raka (Kaus Biru)", "Pemuda ramah berkaus biru sporty & rambut hitam rapi"),
+    "siti": ("Siti (Hijab Pastel)", "Host berhijab teal pastel yang hangat & ekspresif"),
+    "prof": ("Prof. Adi (Lab Coat)", "Ilmuwan berkacamata, jas lab putih & rambut perak"),
+    "koko": ("Koko (Topi Merah)", "Petualang energik bertopi merah & kaus kuning"),
+    "robo": ("Robo-X (Futuristik)", "Robot cyan metalik dengan visor neon & antena"),
+}
+
+STYLE_GUIDES: dict[int, dict[str, str]] = {
+    11: {"best_for": "Rumah, tanah sempit, tusuk sate, bangunan, jalan raya, kota, alam, hewan 3D", "avoid": "Tutorial layar HP / rumus panjang / teks statistik padat"},
+    22: {"best_for": "Cerita hangat, edukasi santai di meja studio, fakta unik, perbandingan ringan", "avoid": "Denah lahan sempit 360°, jalan raya padat, atau tutorial aplikasi"},
+    7: {"best_for": "Penjelasan konsep, sains, sejarah, rumus, perbandingan A vs B, langkah-langkah", "avoid": "Simulasi tata ruang arsitektur 3D atau lalu lintas mobil realistis"},
+    8: {"best_for": "Psikologi, kebiasaan manusia, dialog lucu, tips sosial, motivasi & kesalahan umum", "avoid": "Denah rumah/tanah 3D atau peta detail"},
+    12: {"best_for": "Angka, statistik, ekonomi, bisnis, ranking, grafik pertumbuhan & fakta data", "avoid": "Cerita fabel hewan atau simulasi fisik bangunan"},
+    13: {"best_for": "Edukasi umum ramah anak & keluarga, cerita lucu sehari-hari", "avoid": "Arsitektur presisi & rumus teknik"},
+    14: {"best_for": "Budaya pop, tips ringan, fakta imut, hubungan & psikologi remaja", "avoid": "Properti komersial serius & teknik mesin"},
+    15: {"best_for": "Fakta hewan, alam, tips anak-anak & cerita ceria", "avoid": "Bisnis korporat & analisis lahan"},
+    16: {"best_for": "Teknologi, AI, komputer, baterai, gadget, chip & masa depan", "avoid": "Sejarah kuno & resep masakan"},
+    17: {"best_for": "Dongeng, sejarah, budaya dunia, alam & geografi artistik", "avoid": "Dashboard statistik padat & tutorial kode"},
+    18: {"best_for": "Game, nostalgia retro, sejarah teknologi & trivia cepat", "avoid": "Analisis bisnis serius & arsitektur rumah"},
+    19: {"best_for": "Edukasi anak, makanan, benda lucu & fakta ringan penuh warna", "avoid": "Data keuangan kompleks & denah lahan"},
+    20: {"best_for": "Plot twist, debat pro-kontra, fakta mengejutkan & cerita aksi", "avoid": "Peta geografis detail"},
+    21: {"best_for": "Negara, wisata, jalur transportasi, sejarah penjelajahan & geografi", "avoid": "Anatomi organ dalam / tutorial HP"},
+    23: {"best_for": "Fakta serba bisa cepat dengan gaya berganti tiap segmen", "avoid": "Topik yang butuh 1 latar konsisten seperti denah rumah"},
+    24: {"best_for": "Sebab-akibat, proses berantai, cara kerja sistem & fisika sederhana", "avoid": "Profil tokoh biografi & opini singkat"},
+    25: {"best_for": "Transformasi ide, evolusi benda, konsep abstrak & metafora", "avoid": "Denah tanah & ukuran meter presisi"},
+    26: {"best_for": "Pemandangan jalan, sungai, sawah, desa & perjalanan cepat", "avoid": "Tutorial langkah teks & rumus"},
+    27: {"best_for": "Dongeng, cerita rakyat, sejarah & edukasi visual bertahap", "avoid": "Grafik saham / statistik padat"},
+    28: {"best_for": "Kreativitas, kerajinan, konsep lipatan/struktur & fakta alam ringan", "avoid": "Simulasi lalu lintas & data keuangan"},
+    29: {"best_for": "Kuliner, resep, ide UMKM makanan, kafe & proses masak", "avoid": "Antariksa & sejarah perang"},
+    30: {"best_for": "Hujan, awan, iklim, lingkungan, ekosistem & energi terbarukan", "avoid": "Bisnis retail & aplikasi HP"},
+    31: {"best_for": "Tantangan, level hidup, finansial bertahap & tips produktivitas", "avoid": "Denah properti presisi"},
+    32: {"best_for": "Tutorial HP, cara daftar aplikasi, setting & panduan langkah demi langkah", "avoid": "Pemandangan alam, hewan & arsitektur 3D"},
+    9: {"best_for": "Visual 3D realistis sinematik ZeroGPU (butuh waktu antrean cloud)", "avoid": "Video kilat & topik teks tutorial"},
+    1: {"best_for": "Miniatur 3D isometrik artistik ZeroGPU", "avoid": "Tutorial aplikasi & produksi cepat"},
+    2: {"best_for": "Adegan anime 2D artistik ZeroGPU", "avoid": "Infografis angka padat"},
+    6: {"best_for": "Explainer motion graphics 2D Remotion terstruktur", "avoid": "Simulasi ruang 3D bebas"},
+}
+
+
+def recommend_style_for_topic(topic: str, chosen_style: int) -> dict:
+    """Cek kecocokan gaya animasi dengan topik & beri rekomendasi bila kurang ideal."""
+    low = (topic or "").lower()
+    guide = STYLE_GUIDES.get(chosen_style, {"best_for": "Edukasi umum", "avoid": "Topik yang terlalu berbeda dari gaya"})
+    rec_style = chosen_style
+    reason = ""
+
+    prop_kws = ("rumah", "tanah", "lahan", "tusuk sate", "kos", "kosan", "ruko", "bangunan", "arsitek", "denah", "jalan raya", "parkir", "jembatan", "mobil", "bus", "kuda nil", "hewan", "paus", "gajah", "gunung", "pulau", "indonesia")
+    app_kws = ("aplikasi", "tutorial", "cara daftar", "cara pakai", "setting", "tombol", "menu hp", "whatsapp", "instagram", "tiktok")
+    stat_kws = ("persen", "%", "inflasi", "saham", "gaji", "pajak", "statistik", "ranking", "top 10", "uang", "investasi")
+    psych_kws = ("psikologi", "mental", "percaya diri", "overthinking", "kebiasaan", "komunikasi", "introvert", "stres", "bahagia", "dihargai")
+    food_kws = ("masak", "resep", "kopi", "warung makan", "kuliner", "roti", "goreng", "dapur", "umkm makanan")
+    weather_kws = ("hujan", "pelangi", "siklus air", "iklim", "cuaca", "awan", "penguapan", "ekosistem")
+    tech_kws = ("robot", "chip", "ai ", "kecerdasan buatan", "cyber", "hacker", "komputer", "baterai", "smartphone")
+
+    if any(k in low for k in app_kws) and chosen_style in (11, 22, 1, 9, 26, 29, 30):
+        rec_style = 32
+        reason = "Topik tutorial HP/aplikasi paling jelas memakai Tutorial Interaktif (mockup layar HP & tombol)."
+    elif any(k in low for k in prop_kws) and chosen_style in (22, 32, 29, 30, 17, 18):
+        rec_style = 11
+        reason = "Topik properti/bangunan/kendaraan/hewan 3D paling cocok memakai 3D Diorama (ruang 360° & objek nyata)."
+    elif any(k in low for k in stat_kws) and chosen_style in (15, 19, 27, 28, 30, 29):
+        rec_style = 12
+        reason = "Topik angka & keuangan paling tajam memakai Infografis (grafik, gauge & perbandingan)."
+    elif any(k in low for k in psych_kws) and chosen_style in (11, 26, 29, 30, 32):
+        rec_style = 8
+        reason = "Topik psikologi & kebiasaan manusia sangat cocok memakai Stickman atau Cerita 3D NALA."
+    elif any(k in low for k in food_kws) and chosen_style in (16, 21, 30, 32):
+        rec_style = 29
+        reason = "Topik makanan/UMKM paling hidup memakai gaya Dapur & UMKM."
+    elif any(k in low for k in weather_kws) and chosen_style in (29, 32, 18, 20):
+        rec_style = 30
+        reason = "Topik cuaca/siklus alam paling akurat memakai gaya Siklus Alam."
+    elif any(k in low for k in tech_kws) and chosen_style in (29, 27, 30, 17):
+        rec_style = 16
+        reason = "Topik teknologi/gadget paling pas memakai Robot Tech atau Infografis."
+
+    return {
+        "ok": rec_style == chosen_style,
+        "recommended_style": rec_style,
+        "reason": reason,
+        "best_for": guide["best_for"],
+        "avoid": guide["avoid"],
+    }
+
+
 def build_html_animation(
     draft: dict,
     word_timings: list[dict],
@@ -2668,14 +2772,26 @@ def build_html_animation(
     out_html_path: Path,
     mode: str = "html_whiteboard",
     require_ai: bool = False,
+    aspect_ratio: str = "9:16",
+    character: str = "nala",
 ) -> tuple[Path, dict]:
-    """Bangun 1 file HTML mandiri untuk salah satu dari 13 mode Studio HTML.
+    """Bangun 1 file HTML mandiri untuk salah satu mode Studio Animasi.
     Jika require_ai=True, wajib dibuat khusus topik oleh AI Scene Coder + validasi Chromium
     (tanpa silent fallback ke template lokal statis).
     """
     out_html_path = Path(out_html_path)
     out_html_path.parent.mkdir(parents=True, exist_ok=True)
-    plan = plan_html_scenes(draft, word_timings, total_dur, mode=mode, skip_llm=require_ai)
+    ar_clean = str(aspect_ratio or "9:16").strip()
+    if ar_clean not in ASPECT_RATIOS:
+        ar_clean = "9:16"
+    char_clean = str(character or "nala").strip().lower()
+    if char_clean not in CHARACTER_PRESETS:
+        char_clean = "nala"
+    plan = plan_html_scenes(
+        draft, word_timings, total_dur,
+        mode=mode, skip_llm=require_ai,
+        aspect_ratio=ar_clean, character=char_clean,
+    )
 
     if require_ai:
         from .ai_scene_coder import generate_validated_bespoke_html
@@ -2699,20 +2815,31 @@ def build_html_animation(
     return out_html_path, plan
 
 
-def resolve_html_render_profile(mode: str, preset: str) -> dict:
-    """Profil render HTML Studio — WAJIB >= 30 FPS halus di SEMUA preset & mode."""
+def resolve_html_render_profile(mode: str, preset: str, aspect_ratio: str = "9:16") -> dict:
+    """Profil render Studio Animasi: turbo (480p super cepat) / fast (720p) / balanced (1080p) / ultra."""
     p = (preset or "balanced").strip().lower()
+    ar_key = str(aspect_ratio or "9:16").strip()
+    ar_cfg = ASPECT_RATIOS.get(ar_key, ASPECT_RATIOS["9:16"])
+    if ar_key not in ASPECT_RATIOS:
+        ar_key = "9:16"
+    turbo_w, turbo_h = ar_cfg["turbo"]
+    cap_w, cap_h = ar_cfg["cap"]
+    hd_w, hd_h = ar_cfg["out"]
     if mode in ("html_diorama", "html_nala_3d"):
+        if p == "turbo":
+            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
         if p == "fast":
-            return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 720, "out_h": 1280, "out_fps": 30}
+            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
         if p == "ultra":
-            return {"render_mode": "3d", "workers": 2, "fast_flag": False, "cap_w": 1080, "cap_h": 1920, "cap_fps": 30, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 30}
-        return {"render_mode": "3d", "workers": 2, "fast_flag": True, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": False, "cap_w": hd_w, "cap_h": hd_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 94, "crf": 18}
+        return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 92, "crf": 19}
+    if p == "turbo":
+        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
     if p == "fast":
-        return {"render_mode": "2d", "workers": 3, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 720, "out_h": 1280, "out_fps": 30}
+        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
     if p == "ultra":
-        return {"render_mode": "2d", "workers": 3, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 60, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 60}
-    return {"render_mode": "2d", "workers": 3, "fast_flag": False, "cap_w": 720, "cap_h": 1280, "cap_fps": 30, "pr": 1.0, "out_w": 1080, "out_h": 1920, "out_fps": 30}
+        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 60, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 60, "jpeg_q": 94, "crf": 18}
+    return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 92, "crf": 19}
 
 
 def assemble_html_studio_short(
@@ -2723,12 +2850,15 @@ def assemble_html_studio_short(
     final_video_path: Path,
     mode: str = "html_whiteboard",
     preset: str = "balanced",
+    aspect_ratio: str = "9:16",
+    character: str = "nala",
+    thumb_theme: str = "auto",
 ) -> dict:
     """Bangun animation.html -> rekam MP4 >=30fps -> buat thumbnail viral -> mix audio."""
     node = shutil.which("node")
     ffmpeg = shutil.which("ffmpeg")
     if not node or not ffmpeg:
-        raise RuntimeError("Node.js dan FFmpeg diperlukan untuk merekam animasi HTML ke MP4.")
+        raise RuntimeError("Node.js dan FFmpeg diperlukan untuk merekam animasi ke MP4.")
     if not RECORDER_SCRIPT.exists():
         raise RuntimeError(f"Skrip perekam tidak ditemukan: {RECORDER_SCRIPT}")
 
@@ -2737,7 +2867,13 @@ def assemble_html_studio_short(
     final_video_path = Path(final_video_path)
     final_video_path.parent.mkdir(parents=True, exist_ok=True)
 
-    prof = resolve_html_render_profile(mode, preset)
+    ar_clean = str(aspect_ratio or "9:16").strip()
+    if ar_clean not in ASPECT_RATIOS:
+        ar_clean = "9:16"
+    char_clean = str(character or "nala").strip().lower()
+    if char_clean not in CHARACTER_PRESETS:
+        char_clean = "nala"
+    prof = resolve_html_render_profile(mode, preset, aspect_ratio=ar_clean)
     audio_dur = _probe_duration(Path(narration_path))
     if audio_dur <= 1.0:
         script_txt = str((draft.get("script_data") or {}).get("script") or draft.get("title") or "")
@@ -2745,13 +2881,16 @@ def assemble_html_studio_short(
     total_dur = audio_dur + 0.35
 
     html_path = out_dir / "animation.html"
-    _, plan = build_html_animation(draft, word_timings, total_dur, html_path, mode=mode, require_ai=True)
+    _, plan = build_html_animation(
+        draft, word_timings, total_dur, html_path,
+        mode=mode, require_ai=True, aspect_ratio=ar_clean, character=char_clean,
+    )
     cover_path = out_dir / "cover.jpg"
     print(
-        f"[HTML Studio] Mode={mode} | bespoke_ai={plan.get('bespoke_ai', False)} ({plan.get('ai_coder_model', '-')}) | "
+        f"[HTML Studio] Mode={mode} | rasio={ar_clean} | tokoh={char_clean} | bespoke_ai={plan.get('bespoke_ai', False)} ({plan.get('ai_coder_model', '-')}) | "
         f"{len(plan['scenes'])} beat visual | "
         f"{prof['cap_w']}x{prof['cap_h']}@{prof['cap_fps']} -> {prof['out_w']}x{prof['out_h']}@{prof['out_fps']} "
-        f"(w={prof['workers']}) | {total_dur:.2f}s",
+        f"(w={prof['workers']}, q={prof['jpeg_q']}, crf={prof['crf']}) | {total_dur:.2f}s",
         flush=True,
     )
 
@@ -2781,6 +2920,8 @@ def assemble_html_studio_short(
             "--render-mode", prof["render_mode"],
             "--workers", str(prof["workers"]),
             "--pr", f"{prof['pr']:.2f}",
+            "--jpeg-quality", str(prof.get("jpeg_q", 92)),
+            "--crf", str(prof.get("crf", 19)),
             "--duration", f"{total_dur:.3f}",
             "--cover-time", f"{peak_time:.2f}",
         ]
@@ -2811,6 +2952,8 @@ def assemble_html_studio_short(
 
         # Thumbnail Viral YouTube Shorts / TikTok penuh warna di atas frame hero bersih
         best_stat = next((s.get("stat", "") for s in plan["scenes"] if s.get("stat")), "")
+        tt_raw = str(thumb_theme or "auto").strip().lower()
+        chosen_theme_idx = int(tt_raw) if tt_raw.isdigit() else None
         try:
             generate_viral_thumbnail(
                 raw_cover if raw_cover.exists() else None,
@@ -2820,6 +2963,8 @@ def assemble_html_studio_short(
                 script_data=draft.get("script_data"),
                 stat_hint=best_stat,
                 thumb_meta=plan.get("thumb_meta"),
+                aspect_ratio=ar_clean,
+                theme_index=chosen_theme_idx,
             )
             print(f"[HTML Studio] Thumbnail viral dibuat -> {cover_path.name}", flush=True)
         except Exception as thumb_exc:
@@ -2879,6 +3024,7 @@ def assemble_html_studio_short(
         "cover": str(cover_path),
         "html": str(html_path),
         "mode": mode,
+        "aspect_ratio": ar_clean,
         "world": plan["world"],
         "resolution": f"{prof['out_w']}x{prof['out_h']}",
         "fps": prof["out_fps"],

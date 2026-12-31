@@ -534,7 +534,8 @@ def chat_completion(
 
 
 def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2D Viral",
-                    custom_instructions: str = "", strict: bool = True) -> dict:
+                    custom_instructions: str = "", strict: bool = True,
+                    duration_mode: str = "auto") -> dict:
     """Hasilkan naskah Shorts lengkap dan koreografi beat visual per scene.
     Jika `strict=True` (default), kegagalan seluruh API melempar `AIProviderError`
     alih-alih diam-diam menghasilkan naskah generik kosong.
@@ -542,7 +543,20 @@ def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2
     candidates = _collect_cloud_candidates()
     errors: list[str] = []
 
+    dm = str(duration_mode or "auto").strip().lower()
+    dur_guides = {
+        "short": "TARGET DURASI WAJIB: PENDEK 30-45 detik (90-130 kata, 8-10 beat padat & cepat).",
+        "medium": "TARGET DURASI WAJIB: SEDANG 45-60 detik (135-175 kata, 10-12 beat jelas & mengalir).",
+        "long": "TARGET DURASI WAJIB: PANJANG / MENDALAM 70-100 detik (lebih dari 1 menit! 200-285 kata, 14-18 beat lengkap dengan contoh, perbandingan, dan kesimpulan).",
+        "auto": (
+            "TARGET DURASI DINAMIS (SESUAIKAN DENGAN KEDALAMAN TOPIK): "
+            "Jika topik berupa 1 fakta singkat/unik, buat 35-50 detik (95-140 kata, 8-10 beat). "
+            "Jika topik kompleks (analisis properti, bisnis, sejarah, perbandingan ilmiah, atau cerita multi-tahap), "
+            "buat 65-95 detik / lebih dari 1 menit (185-265 kata, 14-18 beat) agar tuntas tanpa dipotong!"
+        ),
+    }
     user_message = USER_PROMPT.format(topic=topic, title=title, style_name=style_name)
+    user_message += f"\n\n{dur_guides.get(dm, dur_guides['auto'])}"
     if custom_instructions.strip():
         user_message += f"\n\nINSTRUKSI KHUSUS PENGGUNA (Wajib dipatuhi):\n{custom_instructions.strip()}"
 

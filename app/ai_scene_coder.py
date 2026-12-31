@@ -310,12 +310,17 @@ _BESPOKE_3D_CSS = r"""
   }
   .stage {
     position: relative; overflow: hidden; background: #aee2ff;
-    width: min(100vw, calc(100dvh * 9 / 16));
-    height: min(100dvh, calc(100vw * 16 / 9));
+    width: min(100vw, calc(100dvh * __AR_W__ / __AR_H__));
+    height: min(100dvh, calc(100vw * __AR_H__ / __AR_W__));
     container-type: inline-size;
     box-shadow: 0 24px 70px rgba(0,0,0,.55);
   }
   .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .trans-fx {
+    position: absolute; inset: 0; pointer-events: none; z-index: 4;
+    background: radial-gradient(circle at 50% 48%, rgba(255,255,255,0.92), rgba(186,230,253,0.65));
+    opacity: 0; will-change: opacity;
+  }
   .vignette {
     position: absolute; inset: 0; pointer-events: none; z-index: 2;
     background: radial-gradient(120% 84% at 50% 45%, transparent 66%, rgba(6,24,32,.18) 100%);
@@ -379,7 +384,13 @@ _BESPOKE_3D_CSS = r"""
   body.thumb-clean .subtitle-wrap,
   body.thumb-clean .cue-pop,
   body.thumb-clean .scene-chip,
+  body.thumb-clean .trans-fx,
   body.thumb-clean .controls { display: none !important; }
+  body.landscape .label-wrap { top: 3.2%; padding: 0 3%; }
+  body.landscape .label { font-size: clamp(14px, 2.7cqw, 30px); border-width: .35cqw; padding: .24em .68em .28em; }
+  body.landscape .cue-pop { top: 13.5%; font-size: clamp(11px, 1.8cqw, 19px); border-width: .25cqw; }
+  body.landscape .subtitle-wrap { bottom: 6.5%; left: 10%; right: 10%; }
+  body.landscape .subtitle { font-size: clamp(14px, 2.4cqw, 28px); }
 """
 
 _BESPOKE_3D_RUNTIME_JS = r"""
@@ -409,7 +420,7 @@ stage.insertBefore(renderer.domElement, stage.firstChild);
 var scene = new THREE.Scene();
 scene.background = new THREE.Color(0xaee2ff);
 scene.fog = new THREE.Fog(0xaee2ff, 68, 165);
-var camera = new THREE.PerspectiveCamera(46, 9 / 16, 0.1, 400);
+var camera = new THREE.PerspectiveCamera(46, __AR_FLOAT__, 0.1, 400);
 var skyUniforms = { top: { value: new THREE.Color(0x5db9f5) }, mid: { value: new THREE.Color(0xaee2ff) }, bot: { value: new THREE.Color(0xeaf7ff) } };
 var skyDome = new THREE.Mesh(new THREE.SphereGeometry(160, 24, 14), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: skyUniforms,
@@ -445,6 +456,20 @@ function _col(c){
     if (/^[0-9a-fA-F]{3}$/.test(s)) return parseInt(s[0]+s[0]+s[1]+s[1]+s[2]+s[2], 16);
   }
   return 0xaee2ff;
+}
+function _cssCol(v, fallback){
+  var fb = fallback || "#0e9594";
+  if (typeof v === "number" && isFinite(v)){
+    var n = Math.max(0, Math.min(0xffffff, Math.round(v)));
+    return "#" + n.toString(16).padStart(6, "0");
+  }
+  if (typeof v === "string"){
+    var s = v.trim();
+    if (/^0x[0-9a-fA-F]{6}$/.test(s)) return "#" + s.slice(2);
+    if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return s;
+    if (/^(rgb|hsl)a?\(/i.test(s) || /^[a-zA-Z]{3,20}$/.test(s)) return s;
+  }
+  return fb;
 }
 function _parent(p){
   if (p && !p.isObject3D && p.group && typeof p.group.add === "function") return p.group;
@@ -651,14 +676,16 @@ var H = {
     H.box(g, w || 3.4, h || 0.85, 0.14, 0, 0, 0, 0x1e293b, { cast: false });
     var cv = document.createElement("canvas"); cv.width = 640; cv.height = 160;
     var ctx = cv.getContext("2d");
-    ctx.beginPath(); ctx.roundRect(8, 8, 624, 144, 30); ctx.fillStyle = bg || "#0e9594"; ctx.fill();
+    var bgCss = _cssCol(bg, "#0e9594");
+    var fgCss = _cssCol(fg, "#ffffff");
+    ctx.beginPath(); ctx.roundRect(8, 8, 624, 144, 30); ctx.fillStyle = bgCss; ctx.fill();
     ctx.lineWidth = 10; ctx.strokeStyle = "#ffffff"; ctx.stroke();
     var s = String(txt || "");
     var fs = Math.min(74, Math.floor(540 / Math.max(4, s.length * 0.60)));
-    ctx.fillStyle = fg || "#ffffff"; ctx.font = "900 " + fs + "px Arial, sans-serif";
+    ctx.fillStyle = fgCss; ctx.font = "900 " + fs + "px Arial, sans-serif";
     ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(s, 320, 84, 560);
     var tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-    var mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.18, roughness: 0.42 });
+    var mat = new THREE.MeshStandardMaterial({ map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.22, roughness: 0.42 });
     var pl = new THREE.Mesh(new THREE.PlaneGeometry((w || 3.4) - 0.08, (h || 0.85) - 0.08), mat);
     pl.position.z = 0.08; g.add(pl);
     return g;
@@ -1594,51 +1621,83 @@ var H = {
   },
   nalaChar: function(p, x, y, z, o){
     o = o || {};
+    var ch = String(o.preset || (o.nala === false ? "raka" : ((DATA && DATA.character) || "nala"))).toLowerCase().trim();
+    var styles = {
+      nala: { head: 0x63d6ae, body: 0x2fae8a, shoe: 0xff8a1e, collar: 0xff8a1e, leaf: true },
+      raka: { head: 0xf4c29f, body: 0x2563eb, shoe: 0x1e293b, hair: 0x1f2937, collar: 0x60a5fa },
+      siti: { head: 0xf6c9aa, body: 0x0d9488, shoe: 0x115e59, hijab: 0x14b8a6, dress: true, collar: 0x99f6e4 },
+      prof: { head: 0xf1c2a0, body: 0xf8fafc, shoe: 0x334155, hair: 0xcbd5e1, glasses: true, collar: 0x475569, tie: 0xdc2626 },
+      koko: { head: 0xf5c5a3, body: 0xfacc15, shoe: 0xb91c1c, cap: 0xef4444, collar: 0xf97316 },
+      robo: { head: 0x94a3b8, body: 0x0284c7, shoe: 0x1e293b, robot: true, collar: 0x38bdf8 }
+    };
+    var cfg = styles[ch] || styles.nala;
     var g = H.group(p, x || 0, y || 0, z || 0);
     g.scale.setScalar(o.scale || 1);
-    var headCol = o.head || (o.nala !== false ? 0x63d6ae : 0xc9a8e8);
-    var bodyCol = o.body || (o.nala !== false ? 0x2fae8a : 0x8b5cf6);
-    var shoeCol = o.shoe || (o.nala !== false ? 0xff8a1e : 0x5b3a8a);
+    var headCol = o.head || cfg.head;
+    var bodyCol = o.body || cfg.body;
+    var shoeCol = o.shoe || cfg.shoe;
+    var useDress = o.dress != null ? !!o.dress : !!cfg.dress;
     var body = H.group(g, 0, 0, 0);
-    H.cyl(body, o.dress ? 0.56 : 0.70, o.dress ? 0.92 : 0.84, 1.2, 0, 0.68, 0, bodyCol, { seg: 18 });
-    H.sphere(body, 0.56, 0, 0.74, 0.44, 0xfff1d6, { sy: 1.05, sz: 0.52, seg: 16, segY: 12 });
+    H.cyl(body, useDress ? 0.56 : 0.70, useDress ? 0.96 : 0.84, 1.24, 0, 0.68, 0, bodyCol, { seg: 18, roughness: cfg.robot ? 0.28 : 0.65, metalness: cfg.robot ? 0.55 : 0.04 });
+    H.sphere(body, 0.54, 0, 0.74, 0.44, cfg.robot ? 0xe0f2fe : 0xfff1d6, { sy: 1.02, sz: 0.5, seg: 16, segY: 12 });
+    if (cfg.tie){ H.cone(body, 0.14, 0.62, 0, 0.88, 0.76, cfg.tie, { rx: Math.PI, seg: 8, cast: false }); }
     var head = H.group(body, 0, 1.95, 0);
-    H.sphere(head, 0.95, 0, 0, 0, headCol, { sy: 0.96, sz: 0.94, seg: 20, segY: 16 });
+    if (cfg.robot){
+      H.box(head, 1.62, 1.42, 1.38, 0, 0, 0, headCol, { roughness: 0.22, metalness: 0.68 });
+      H.box(head, 1.32, 0.58, 0.16, 0, 0.12, 0.68, 0x0f172a, { roughness: 0.15, metalness: 0.4, cast: false });
+      H.cyl(head, 0.05, 0.05, 0.58, 0, 0.96, 0, 0x64748b, { seg: 10 });
+      H.sphere(head, 0.18, 0, 1.28, 0, 0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 0.95, seg: 12, segY: 10, cast: false });
+    } else {
+      H.sphere(head, 0.95, 0, 0, 0, headCol, { sy: 0.96, sz: 0.94, seg: 20, segY: 16, plain: true, roughness: 0.58 });
+    }
     var eyes = [], brows = [];
     [-0.33, 0.33].forEach(function(ex){
-      var e = H.sphere(head, 0.16, ex, 0.11, 0.84, 0x1c2422, { sy: 1.32, sz: 0.55, seg: 12, segY: 10, cast: false });
+      var eCol = cfg.robot ? 0x38bdf8 : 0x1c2422;
+      var e = H.sphere(head, cfg.robot ? 0.14 : 0.16, ex, 0.11, cfg.robot ? 0.74 : 0.84, eCol, { sy: cfg.robot ? 0.95 : 1.32, sz: 0.55, seg: 12, segY: 10, emissive: cfg.robot ? 0x38bdf8 : 0x000000, emissiveIntensity: cfg.robot ? 0.9 : 0, cast: false });
       eyes.push(e);
-      H.sphere(head, 0.052, ex - 0.04, 0.22, 0.95, 0xffffff, { seg: 8, segY: 6, cast: false });
-      var b = H.box(head, 0.30, 0.065, 0.06, ex, 0.45, 0.86, 0x2c3a36, { cast: false });
-      brows.push(b);
-      H.sphere(head, 0.15, ex * 1.72, -0.25, 0.76, 0xffa8a0, { sx: 1.15, sy: 0.68, sz: 0.4, seg: 10, segY: 8, cast: false });
+      if (!cfg.robot){
+        H.sphere(head, 0.052, ex - 0.04, 0.22, 0.95, 0xffffff, { seg: 8, segY: 6, cast: false });
+        var b = H.box(head, 0.30, 0.065, 0.06, ex, 0.45, 0.86, cfg.hair || 0x2c3a36, { cast: false });
+        brows.push(b);
+        H.sphere(head, 0.15, ex * 1.72, -0.25, 0.76, 0xffa8a0, { sx: 1.15, sy: 0.68, sz: 0.4, seg: 10, segY: 8, cast: false });
+      }
     });
-    var mouth = H.sphere(head, 0.12, 0, -0.38, 0.88, 0x7a2e22, { sx: 1.25, sy: 0.58, sz: 0.35, seg: 12, segY: 8, cast: false });
+    var mouth = H.sphere(head, 0.12, 0, -0.38, cfg.robot ? 0.70 : 0.88, cfg.robot ? 0x38bdf8 : 0x7a2e22, { sx: 1.25, sy: 0.58, sz: 0.35, seg: 12, segY: 8, emissive: cfg.robot ? 0x0284c7 : 0x000000, emissiveIntensity: cfg.robot ? 0.7 : 0, cast: false });
     var arms = [];
     [-1, 1].forEach(function(s){
       var ag = H.group(body, s * 0.76, 1.22, 0.08);
-      H.cyl(ag, 0.17, 0.15, 0.66, 0, -0.38, 0, bodyCol, { seg: 12 });
+      H.cyl(ag, 0.17, 0.15, 0.66, 0, -0.38, 0, bodyCol, { seg: 12, roughness: cfg.robot ? 0.28 : 0.65, metalness: cfg.robot ? 0.55 : 0.04 });
       H.sphere(ag, 0.20, 0, -0.78, 0, headCol, { seg: 12, segY: 10 });
       ag.rotation.z = s * 0.35; arms.push(ag);
       H.sphere(body, 0.28, s * 0.38, 0.12, 0.32, shoeCol, { sx: 1.12, sy: 0.55, sz: 1.4, seg: 12, segY: 8 });
     });
     var leaves = [];
-    if (o.nala !== false){
-      H.torus(body, 0.66, 0.21, 0, 1.24, 0, 0xff8a1e, { rx: Math.PI / 2.15, seg: 20 });
+    if (cfg.leaf){
+      H.torus(body, 0.66, 0.21, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
       H.cyl(head, 0.04, 0.055, 0.46, 0, 1.05, 0, 0x2f8f57, { seg: 8 });
       [-1, 1].forEach(function(s){
         var lf = H.sphere(head, 0.30, s * 0.28, 1.34, 0, 0x3fbf72, { sx: 1.4, sy: 0.48, sz: 0.75, rz: s * 0.58, seg: 12, segY: 8 });
         leaves.push(lf);
       });
-    } else if (o.glasses){
-      [-0.33, 0.33].forEach(function(ex){ H.torus(head, 0.27, 0.04, ex, 0.11, 0.90, 0x6b4423, { seg: 18, cast: false }); });
-      H.box(head, 0.18, 0.045, 0.05, 0, 0.14, 0.92, 0x6b4423, { cast: false });
-      H.torus(body, 0.72, 0.19, 0, 1.22, 0, 0xf2b33d, { rx: Math.PI / 2.15, seg: 20 });
+    } else if (cfg.hijab){
+      H.sphere(head, 1.04, 0, 0.08, -0.18, cfg.hijab, { sx: 1.04, sy: 1.08, sz: 1.04, seg: 18, segY: 14 });
+      H.cyl(body, 0.88, 0.98, 0.42, 0, 1.24, -0.05, cfg.hijab, { seg: 18 });
+    } else if (cfg.cap){
+      H.sphere(head, 0.96, 0, 0.30, -0.04, cfg.cap, { sx: 1.02, sy: 0.68, sz: 1.04, seg: 18, segY: 12 });
+      H.box(head, 1.25, 0.12, 0.72, 0, 0.22, 0.82, cfg.cap, { cast: false });
+      H.torus(body, 0.68, 0.18, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
+    } else if (cfg.hair){
+      H.sphere(head, 0.96, 0, 0.36, -0.12, cfg.hair, { sx: 1.02, sy: 0.68, sz: 1.02, seg: 16, segY: 12 });
+      H.torus(body, 0.68, 0.17, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
+    }
+    if (o.glasses || cfg.glasses){
+      [-0.33, 0.33].forEach(function(ex){ H.torus(head, 0.27, 0.04, ex, 0.11, 0.90, 0x334155, { seg: 18, cast: false }); });
+      H.box(head, 0.18, 0.045, 0.05, 0, 0.14, 0.92, 0x334155, { cast: false });
     }
     var curExpr = o.expr || "senyum", talking = !!o.talking, seed = (x || 0) * 1.7 + (z || 0);
     _autoUpdaters.push(function(t){
       var blink = ((t + Math.abs(seed)) % 3.3) > 0.14 ? 1 : 0.12;
-      eyes.forEach(function(e){ e.scale.y = 1.32 * blink; });
+      eyes.forEach(function(e){ e.scale.y = (cfg.robot ? 0.95 : 1.32) * blink; });
       var sq = curExpr === "semangat" ? Math.sin(t * 8 + seed) * 0.05 : Math.sin(t * 3 + seed) * 0.02;
       body.scale.set(1 + sq * 0.7, 1 - sq, 1 + sq * 0.7);
       body.position.y = (curExpr === "semangat" ? Math.abs(Math.sin(t * 5 + seed)) * 0.18 : Math.abs(Math.sin(t * 3 + seed)) * 0.04);
@@ -1651,10 +1710,9 @@ var H = {
       arms[1].rotation.z = curExpr === "semangat" ? 2.35 - Math.sin(t * 7) * 0.3 : 0.45 - Math.sin(t * 2.8 + seed) * 0.18;
       leaves.forEach(function(lf, k){ lf.rotation.z = (k ? 1 : -1) * (0.58 + Math.sin(t * 4.2 + k) * 0.14); });
     });
-    return {
-      group: g, body: body, head: head, arms: arms,
-      setExpr: function(expr, isTalk){ curExpr = expr || "senyum"; talking = !!isTalk; }
-    };
+    g.group = g; g.body = body; g.head = head; g.arms = arms;
+    g.setExpr = function(expr, isTalk){ curExpr = expr || "senyum"; talking = !!isTalk; };
+    return g;
   },
   cozyRoom: function(p, variant){
     var v = String(variant || "ruang").toLowerCase();
@@ -1701,12 +1759,299 @@ var H = {
     });
     return { group: g, tableY: 1.16, tableZ: 2.2 };
   },
+  _acts: {},
+  _activeAct: -1,
+  _actJustSwitched: false,
+  _camCalled: false,
+  createAct: function(idx){
+    var key = String(idx == null ? 0 : idx);
+    if (H._acts[key]) return H._acts[key];
+    var g = new THREE.Group();
+    g.group = g;
+    g.visible = (Object.keys(H._acts).length === 0);
+    world.add(g);
+    H._acts[key] = g;
+    if (Object.keys(H._acts).length === 1) H._activeAct = key;
+    return g;
+  },
+  setAct: function(idx){
+    var key = String(idx == null ? 0 : idx);
+    if (!H._acts[key]) return;
+    if (String(H._activeAct) !== key){
+      H._activeAct = key;
+      H._actJustSwitched = true;
+    }
+    var keys = Object.keys(H._acts);
+    for (var i = 0; i < keys.length; i++){
+      H._acts[keys[i]].visible = (keys[i] === key);
+    }
+  },
+  animal: function(p, kind, x, y, z, s, o){
+    o = o || {};
+    var k = String(kind || "hippo").toLowerCase().trim();
+    var sc = s == null ? 1.0 : s;
+    var g = H.group(p, x, y, z);
+    g.scale.setScalar(sc);
+    var anim = H.group(g, 0, 0, 0);
+    var phase = (x || 0) * 0.73 + (z || 0) * 0.41;
+    function _smat(col, rough){
+      return H.mat(col, { plain: true, roughness: rough == null ? 0.48 : rough, metalness: 0.04 });
+    }
+    function _eyePair(parent, ex, ey, ez, er, irisCol){
+      var eyes = [];
+      [-1, 1].forEach(function(side){
+        var e = H.sphere(parent, er, side * ex, ey, ez, 0xffffff, { plain: true, roughness: 0.25, seg: 12, segY: 10, cast: false });
+        H.sphere(e, er * 0.56, 0, 0, er * 0.62, irisCol == null ? 0x111827 : irisCol, { plain: true, roughness: 0.18, seg: 10, segY: 8, cast: false });
+        H.sphere(e, er * 0.22, er * 0.18, er * 0.24, er * 0.92, 0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.7, plain: true, seg: 8, segY: 6, cast: false });
+        eyes.push(e);
+      });
+      return eyes;
+    }
+    if (/hippo|kuda.?nil|nil/.test(k)){
+      var hMain = _smat(o.color || 0x6f687a, 0.46);
+      var hBelly = _smat(o.belly || 0xd6b7be, 0.54);
+      var hDark = _smat(0x4a4452, 0.5);
+      var hPink = _smat(0xf2a7b8, 0.42);
+      var hIvory = _smat(0xfffbeb, 0.32);
+      // Barrel sculpted body
+      H.sphere(anim, 1.05, 0, 1.32, -0.05, 0x6f687a, { mat: hMain, sx: 1.08, sy: 0.92, sz: 1.52, seg: 24, segY: 18 });
+      H.sphere(anim, 0.88, 0, 1.12, 0.0, 0xd6b7be, { mat: hBelly, sx: 0.95, sy: 0.66, sz: 1.28, seg: 20, segY: 14, cast: false });
+      H.sphere(anim, 0.76, 0, 1.48, -1.08, 0x6f687a, { mat: hMain, sx: 1.12, sy: 0.94, sz: 0.92, seg: 20, segY: 16 });
+      H.sphere(anim, 0.74, 0, 1.55, 0.92, 0x6f687a, { mat: hMain, sx: 1.1, sy: 0.95, sz: 0.85, seg: 20, segY: 16 });
+      // Sturdy legs + toes
+      var hLegs = [];
+      [[-0.64, 0.86], [0.64, 0.86], [-0.68, -0.92], [0.68, -0.92]].forEach(function(lp){
+        var leg = H.group(anim, lp[0], 0.92, lp[1]);
+        H.cyl(leg, 0.32, 0.37, 0.96, 0, -0.44, 0, 0x6f687a, { mat: hMain, seg: 16 });
+        H.sphere(leg, 0.35, 0, -0.84, 0.06, 0x5c5566, { mat: hDark, sx: 1.04, sy: 0.48, sz: 1.16, seg: 14, segY: 10 });
+        [-0.17, 0, 0.17].forEach(function(tx){
+          H.sphere(leg, 0.1, tx, -0.88, 0.39, 0xe8dfd5, { mat: hIvory, sx: 0.9, sy: 0.7, sz: 1.1, seg: 8, segY: 6, cast: false });
+        });
+        hLegs.push(leg);
+      });
+      // Sculpted head + snout + hinged jaw + tusks + nostrils + ears
+      var head = H.group(anim, 0, 1.72, 1.55);
+      H.sphere(head, 0.72, 0, 0.14, 0.0, 0x6f687a, { mat: hMain, sx: 1.12, sy: 0.88, sz: 1.02, seg: 22, segY: 16 });
+      H.sphere(head, 0.64, 0, -0.02, 0.72, 0x80788c, { mat: hMain, sx: 1.18, sy: 0.62, sz: 0.92, seg: 22, segY: 14 });
+      H.sphere(head, 0.48, 0, -0.08, 0.82, 0xf2a7b8, { mat: hPink, sx: 1.12, sy: 0.32, sz: 0.68, seg: 14, segY: 10, cast: false });
+      [-0.24, 0.24].forEach(function(nx){
+        H.sphere(head, 0.14, nx, 0.24, 1.08, 0x6f687a, { mat: hMain, sx: 1.1, sy: 0.75, sz: 0.9, seg: 12, segY: 8 });
+        H.sphere(head, 0.075, nx, 0.26, 1.18, 0x2d2433, { mat: hDark, seg: 10, segY: 8, cast: false });
+      });
+      // Hinged lower jaw with curved tusks
+      var jaw = H.group(head, 0, -0.18, 0.28);
+      H.sphere(jaw, 0.54, 0, -0.12, 0.46, 0x6f687a, { mat: hMain, sx: 1.12, sy: 0.45, sz: 0.96, seg: 18, segY: 12 });
+      H.sphere(jaw, 0.44, 0, -0.02, 0.44, 0xf2a7b8, { mat: hPink, sx: 1.0, sy: 0.22, sz: 0.78, seg: 14, segY: 10, cast: false });
+      [-0.34, 0.34].forEach(function(tx){
+        H.cone(jaw, 0.075, 0.34, tx, 0.12, 0.72, 0xfffbeb, { mat: hIvory, rx: 0.18, rz: tx > 0 ? -0.12 : 0.12, seg: 10, cast: false });
+      });
+      [-0.14, 0.14].forEach(function(tx){
+        H.cyl(jaw, 0.045, 0.055, 0.18, tx, 0.06, 0.80, 0xfffbeb, { mat: hIvory, rx: 0.22, seg: 8, cast: false });
+      });
+      var hEyes = _eyePair(head, 0.42, 0.48, 0.32, 0.13);
+      var hEars = [];
+      [-0.50, 0.50].forEach(function(ex){
+        var ear = H.group(head, ex, 0.68, -0.18);
+        H.sphere(ear, 0.18, 0, 0.08, 0, 0x6f687a, { mat: hMain, sx: 0.72, sy: 1.15, sz: 0.52, seg: 12, segY: 10 });
+        H.sphere(ear, 0.11, 0, 0.08, 0.05, 0xf2a7b8, { mat: hPink, sx: 0.65, sy: 0.95, sz: 0.35, seg: 10, segY: 8, cast: false });
+        hEars.push(ear);
+      });
+      var hTail = H.group(anim, 0, 1.38, -1.78);
+      H.cyl(hTail, 0.07, 0.04, 0.52, 0, -0.18, -0.12, 0x6f687a, { mat: hMain, rx: 0.42, seg: 10 });
+      H.sphere(hTail, 0.1, 0, -0.44, -0.22, 0x3b3342, { mat: hDark, sx: 0.85, sy: 1.25, sz: 0.85, seg: 10, segY: 8 });
+      _autoUpdaters.push(function(t){
+        var wave = Math.sin(t * 2.1 + phase);
+        anim.position.y = Math.abs(wave) * 0.06;
+        head.rotation.x = Math.sin(t * 1.4 + phase) * 0.06;
+        jaw.rotation.x = o.mouthOpen ? 0.48 + Math.sin(t * 2.6 + phase) * 0.1 : Math.max(0, Math.sin(t * 1.15 + phase) - 0.15) * 0.34;
+        hTail.rotation.z = Math.sin(t * 4.2 + phase) * 0.28;
+        hEars[0].rotation.z = 0.22 + Math.sin(t * 5.0 + phase) * 0.08;
+        hEars[1].rotation.z = -0.22 - Math.sin(t * 5.0 + phase) * 0.08;
+        if (o.walk){
+          hLegs[0].rotation.x = Math.sin(t * 4.0 + phase) * 0.28;
+          hLegs[3].rotation.x = Math.sin(t * 4.0 + phase) * 0.28;
+          hLegs[1].rotation.x = -Math.sin(t * 4.0 + phase) * 0.28;
+          hLegs[2].rotation.x = -Math.sin(t * 4.0 + phase) * 0.28;
+        }
+        var blink = ((t + phase * 1.3) % 3.8) > 3.64 ? 0.14 : 1.0;
+        hEyes[0].scale.y = blink; hEyes[1].scale.y = blink;
+      });
+    } else if (/whale|paus/.test(k)){
+      var wTop = _smat(o.color || 0x1d4ed8, 0.32);
+      var wBel = _smat(0xecf2ff, 0.42);
+      H.sphere(anim, 1.15, 0, 1.15, 0.35, 0x1d4ed8, { mat: wTop, sx: 1.08, sy: 0.9, sz: 2.05, seg: 24, segY: 18 });
+      H.sphere(anim, 0.98, 0, 0.85, 0.45, 0xecf2ff, { mat: wBel, sx: 0.96, sy: 0.56, sz: 1.82, seg: 20, segY: 14, cast: false });
+      H.sphere(anim, 0.72, 0, 1.12, -1.65, 0x1d4ed8, { mat: wTop, sx: 0.88, sy: 0.72, sz: 1.5, seg: 18, segY: 14 });
+      var wTail = H.group(anim, 0, 1.12, -2.55);
+      H.sphere(wTail, 0.65, -0.58, 0.05, -0.25, 0x1d4ed8, { mat: wTop, sx: 1.35, sy: 0.18, sz: 0.72, ry: 0.35, seg: 14, segY: 8 });
+      H.sphere(wTail, 0.65, 0.58, 0.05, -0.25, 0x1d4ed8, { mat: wTop, sx: 1.35, sy: 0.18, sz: 0.72, ry: -0.35, seg: 14, segY: 8 });
+      var wFlips = [];
+      [-1, 1].forEach(function(sd){
+        var fl = H.sphere(anim, 0.48, sd * 1.18, 0.78, 0.85, 0x1e40af, { mat: wTop, sx: 1.45, sy: 0.16, sz: 0.58, rz: sd * -0.28, ry: sd * -0.35, seg: 12, segY: 8 });
+        wFlips.push(fl);
+      });
+      _eyePair(anim, 0.92, 1.18, 1.65, 0.11);
+      var spout = H.group(anim, 0, 2.15, 0.95);
+      var drops = [];
+      for (var wi = 0; wi < 6; wi++){
+        var ang = wi / 6 * Math.PI * 2;
+        drops.push(H.sphere(spout, 0.16, Math.cos(ang) * 0.25, 0.3 + (wi % 2) * 0.35, Math.sin(ang) * 0.25, 0xe0f2fe, { plain: true, roughness: 0.2, seg: 10, segY: 8, cast: false }));
+      }
+      _autoUpdaters.push(function(t){
+        anim.position.y = Math.sin(t * 1.8 + phase) * 0.26;
+        anim.rotation.x = Math.sin(t * 1.8 + phase) * 0.08;
+        wTail.rotation.x = Math.sin(t * 3.8 + phase) * 0.32;
+        wFlips[0].rotation.z = -0.28 + Math.sin(t * 2.4 + phase) * 0.14;
+        wFlips[1].rotation.z = 0.28 - Math.sin(t * 2.4 + phase) * 0.14;
+        var sp = (t * 0.9 + phase) % 1.0;
+        spout.visible = sp < 0.75;
+        var f = sp / 0.75;
+        spout.scale.set(0.5 + f * 0.9, 0.4 + Math.sin(f * Math.PI) * 1.15, 0.5 + f * 0.9);
+        spout.position.y = 2.0 + f * 0.85;
+      });
+    } else if (/dolphin|lumba/.test(k)){
+      var dTop = _smat(o.color || 0x38bdf8, 0.28);
+      var dBel = _smat(0xf0f9ff, 0.38);
+      H.sphere(anim, 0.68, 0, 1.15, 0.1, 0x38bdf8, { mat: dTop, sx: 0.82, sy: 0.86, sz: 2.15, seg: 20, segY: 16 });
+      H.sphere(anim, 0.56, 0, 0.95, 0.18, 0xf0f9ff, { mat: dBel, sx: 0.76, sy: 0.52, sz: 1.88, seg: 16, segY: 12, cast: false });
+      H.cone(anim, 0.22, 0.72, 0, 0.98, 1.72, 0x38bdf8, { mat: dTop, rx: Math.PI / 2, seg: 14 });
+      H.cone(anim, 0.34, 0.78, 0, 1.78, -0.1, 0x0284c7, { mat: dTop, sx: 0.28, sz: 1.15, rx: -0.35, seg: 12 });
+      var dTail = H.group(anim, 0, 1.15, -1.52);
+      H.sphere(dTail, 0.4, -0.34, 0, -0.12, 0x0284c7, { mat: dTop, sx: 1.25, sy: 0.15, sz: 0.6, ry: 0.32, seg: 12, segY: 8 });
+      H.sphere(dTail, 0.4, 0.34, 0, -0.12, 0x0284c7, { mat: dTop, sx: 1.25, sy: 0.15, sz: 0.6, ry: -0.32, seg: 12, segY: 8 });
+      _eyePair(anim, 0.38, 1.22, 1.05, 0.085);
+      _autoUpdaters.push(function(t){
+        var lp = Math.sin(t * 2.5 + phase);
+        anim.position.y = lp * 0.42;
+        anim.rotation.x = -Math.cos(t * 2.5 + phase) * 0.32;
+        dTail.rotation.x = Math.sin(t * 5.2 + phase) * 0.38;
+      });
+    } else if (/horse|kuda/.test(k)){
+      var hrMain = _smat(o.color || 0x9a5b32, 0.48);
+      var hrDark = _smat(0x3b2314, 0.56);
+      var hrMuz = _smat(0xd7b396, 0.52);
+      H.sphere(anim, 0.72, 0, 1.65, 0, 0x9a5b32, { mat: hrMain, sx: 0.92, sy: 0.88, sz: 1.72, seg: 20, segY: 16 });
+      var hrNeck = H.group(anim, 0, 1.98, 0.95);
+      H.cyl(hrNeck, 0.28, 0.42, 1.15, 0, 0.38, 0.22, 0x9a5b32, { mat: hrMain, rx: 0.42, seg: 14 });
+      for (var mi = 0; mi < 5; mi++){
+        H.sphere(hrNeck, 0.16, 0, 0.08 + mi * 0.2, -0.06 + mi * 0.07, 0x3b2314, { mat: hrDark, sx: 0.45, sy: 0.9, sz: 1.1, seg: 10, segY: 8 });
+      }
+      var hrHead = H.group(hrNeck, 0, 0.88, 0.54);
+      H.sphere(hrHead, 0.32, 0, 0, 0.1, 0x9a5b32, { mat: hrMain, sx: 0.82, sy: 0.86, sz: 1.32, rx: 0.28, seg: 16, segY: 12 });
+      H.sphere(hrHead, 0.24, 0, -0.1, 0.52, 0xd7b396, { mat: hrMuz, sx: 0.84, sy: 0.76, sz: 0.92, seg: 12, segY: 10 });
+      [-0.14, 0.14].forEach(function(ex){ H.cone(hrHead, 0.08, 0.34, ex, 0.34, -0.06, 0x9a5b32, { mat: hrMain, rz: ex > 0 ? -0.15 : 0.15, seg: 10 }); });
+      _eyePair(hrHead, 0.22, 0.12, 0.18, 0.065);
+      var hrLegs = [];
+      [[-0.36, 0.78], [0.36, 0.78], [-0.36, -0.78], [0.36, -0.78]].forEach(function(lp){
+        var leg = H.group(anim, lp[0], 1.32, lp[1]);
+        H.cyl(leg, 0.15, 0.1, 1.24, 0, -0.62, 0, 0x9a5b32, { mat: hrMain, seg: 12 });
+        H.cyl(leg, 0.12, 0.14, 0.18, 0, -1.24, 0, 0x3b2314, { mat: hrDark, seg: 12 });
+        hrLegs.push(leg);
+      });
+      var hrTail = H.group(anim, 0, 1.82, -1.16);
+      H.cone(hrTail, 0.16, 1.05, 0, -0.45, -0.18, 0x3b2314, { mat: hrDark, rx: -0.35, seg: 12 });
+      _autoUpdaters.push(function(t){
+        var spd = o.walk ? 5.2 : 2.2, amp = o.walk ? 0.38 : 0.06;
+        hrLegs[0].rotation.x = Math.sin(t * spd + phase) * amp;
+        hrLegs[3].rotation.x = Math.sin(t * spd + phase) * amp;
+        hrLegs[1].rotation.x = -Math.sin(t * spd + phase) * amp;
+        hrLegs[2].rotation.x = -Math.sin(t * spd + phase) * amp;
+        hrNeck.rotation.x = Math.sin(t * 2.2 + phase) * 0.08;
+        hrTail.rotation.z = Math.sin(t * 4.0 + phase) * 0.22;
+      });
+    } else if (/elephant|gajah/.test(k)){
+      var elMain = _smat(o.color || 0x7c8594, 0.56);
+      var elPink = _smat(0xdbaeb8, 0.58);
+      var elIvory = _smat(0xfffbeb, 0.32);
+      H.sphere(anim, 1.22, 0, 1.72, -0.08, 0x7c8594, { mat: elMain, sx: 1.08, sy: 0.96, sz: 1.44, seg: 22, segY: 16 });
+      var elHead = H.group(anim, 0, 2.28, 1.42);
+      H.sphere(elHead, 0.82, 0, 0.1, 0, 0x7c8594, { mat: elMain, sx: 0.98, sy: 1.02, sz: 0.96, seg: 20, segY: 14 });
+      var elEars = [];
+      [-1, 1].forEach(function(sd){
+        var er = H.group(elHead, sd * 0.72, 0.15, -0.08);
+        H.sphere(er, 0.72, sd * 0.38, 0, -0.06, 0x7c8594, { mat: elMain, sx: 0.95, sy: 1.15, sz: 0.22, seg: 16, segY: 12 });
+        H.sphere(er, 0.52, sd * 0.38, 0, 0.02, 0xdbaeb8, { mat: elPink, sx: 0.88, sy: 1.0, sz: 0.14, seg: 12, segY: 10, cast: false });
+        elEars.push(er);
+      });
+      var trunk = H.group(elHead, 0, -0.18, 0.74);
+      for (var ti = 0; ti < 5; ti++){
+        H.sphere(trunk, 0.26 - ti * 0.025, 0, -ti * 0.26, ti * 0.1, 0x7c8594, { mat: elMain, seg: 12, segY: 10 });
+      }
+      [-0.36, 0.36].forEach(function(tx){
+        H.cone(elHead, 0.09, 0.82, tx, -0.35, 0.88, 0xfffbeb, { mat: elIvory, rx: 1.05, rz: tx > 0 ? -0.14 : 0.14, seg: 10 });
+      });
+      _eyePair(elHead, 0.44, 0.24, 0.62, 0.095);
+      [[-0.68, 0.75], [0.68, 0.75], [-0.68, -0.82], [0.68, -0.82]].forEach(function(lp){
+        H.cyl(anim, 0.34, 0.38, 1.38, lp[0], 0.68, lp[1], 0x7c8594, { mat: elMain, seg: 14 });
+      });
+      _autoUpdaters.push(function(t){
+        trunk.rotation.x = Math.sin(t * 2.0 + phase) * 0.18;
+        elEars[0].rotation.y = -0.25 + Math.sin(t * 2.8 + phase) * 0.18;
+        elEars[1].rotation.y = 0.25 - Math.sin(t * 2.8 + phase) * 0.18;
+      });
+    } else if (/cat|kucing/.test(k)){
+      var cMain = _smat(o.color || 0xf59e0b, 0.48);
+      var cBel = _smat(0xfffbeb, 0.54);
+      H.sphere(anim, 0.52, 0, 0.68, 0, 0xf59e0b, { mat: cMain, sx: 0.9, sy: 0.85, sz: 1.35, seg: 18, segY: 14 });
+      H.sphere(anim, 0.42, 0, 0.56, 0.28, 0xfffbeb, { mat: cBel, sx: 0.78, sy: 0.62, sz: 0.9, seg: 14, segY: 10, cast: false });
+      var cHead = H.group(anim, 0, 1.08, 0.64);
+      H.sphere(cHead, 0.44, 0, 0, 0, 0xf59e0b, { mat: cMain, sx: 1.08, sy: 0.94, sz: 0.98, seg: 18, segY: 14 });
+      [-0.28, 0.28].forEach(function(ex){
+        H.cone(cHead, 0.16, 0.34, ex, 0.38, 0, 0xf59e0b, { mat: cMain, rz: ex > 0 ? -0.22 : 0.22, seg: 10 });
+      });
+      H.sphere(cHead, 0.06, 0, -0.04, 0.42, 0xf472b6, { mat: _smat(0xf472b6, 0.35), seg: 10, segY: 8, cast: false });
+      _eyePair(cHead, 0.16, 0.08, 0.35, 0.075, 0x16a34a);
+      [[-0.24, 0.38], [0.24, 0.38], [-0.24, -0.38], [0.24, -0.38]].forEach(function(lp){
+        H.cyl(anim, 0.12, 0.1, 0.48, lp[0], 0.24, lp[1], 0xf59e0b, { mat: cMain, seg: 12 });
+      });
+      var cTail = H.group(anim, 0, 0.76, -0.64);
+      H.cyl(cTail, 0.065, 0.075, 0.85, 0, 0.35, -0.18, 0xf59e0b, { mat: cMain, rx: -0.45, seg: 10 });
+      _autoUpdaters.push(function(t){
+        cTail.rotation.z = Math.sin(t * 3.6 + phase) * 0.35;
+        cHead.rotation.z = Math.sin(t * 1.9 + phase) * 0.08;
+        anim.position.y = Math.abs(Math.sin(t * 2.4 + phase)) * 0.06;
+      });
+    } else if (/bird|burung/.test(k)){
+      var bMain = _smat(o.color || 0x0ea5e9, 0.42);
+      H.sphere(anim, 0.56, 0, 0.9, 0, 0x0ea5e9, { mat: bMain, sx: 0.9, sy: 0.85, sz: 1.25, seg: 18, segY: 14 });
+      H.sphere(anim, 0.38, 0, 1.32, 0.42, 0x38bdf8, { mat: _smat(0x38bdf8, 0.42), seg: 16, segY: 12 });
+      H.cone(anim, 0.12, 0.36, 0, 1.28, 0.82, 0xfacc15, { mat: _smat(0xfacc15, 0.36), rx: Math.PI / 2, seg: 10 });
+      _eyePair(anim, 0.2, 1.42, 0.65, 0.07);
+      var bWings = [];
+      [-1, 1].forEach(function(sd){
+        var wg = H.group(anim, sd * 0.46, 1.0, 0);
+        H.sphere(wg, 0.42, sd * 0.34, 0, -0.05, 0x0284c7, { mat: bMain, sx: 1.4, sy: 0.16, sz: 0.72, seg: 12, segY: 8 });
+        bWings.push(wg);
+      });
+      _autoUpdaters.push(function(t){
+        anim.position.y = Math.sin(t * 4.5 + phase) * 0.18;
+        bWings[0].rotation.z = Math.sin(t * 10 + phase) * 0.58;
+        bWings[1].rotation.z = -Math.sin(t * 10 + phase) * 0.58;
+      });
+    } else {
+      // fish / ikan
+      var fMain = _smat(o.color || 0xf97316, 0.32);
+      var fStripe = _smat(0xffffff, 0.35);
+      H.sphere(anim, 0.62, 0, 0.9, 0, 0xf97316, { mat: fMain, sx: 0.56, sy: 0.88, sz: 1.38, seg: 18, segY: 14 });
+      H.sphere(anim, 0.55, 0, 0.9, 0.05, 0xffffff, { mat: fStripe, sx: 0.62, sy: 0.84, sz: 0.28, seg: 14, segY: 12, cast: false });
+      var fTail = H.group(anim, 0, 0.9, -0.78);
+      H.cone(fTail, 0.44, 0.68, 0, 0, -0.25, 0xf97316, { mat: fMain, sx: 0.22, rx: -Math.PI / 2, seg: 10 });
+      _eyePair(anim, 0.26, 1.0, 0.52, 0.08);
+      _autoUpdaters.push(function(t){
+        anim.position.y = Math.sin(t * 2.6 + phase) * 0.18;
+        fTail.rotation.y = Math.sin(t * 6.8 + phase) * 0.45;
+      });
+    }
+    g.group = g; g.anim = anim;
+    return g;
+  },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
+    H._camCalled = true;
     var azr = (azDeg || 0) * Math.PI / 180;
-    var elr = clamp(elDeg == null ? 28 : elDeg, 20, 52) * Math.PI / 180;
-    var minDist = H._isCozyRoom ? 13.5 : 18.5;
-    var d = clamp(dist == null ? 24 : dist, minDist, 48);
-    var targetFov = clamp(fov == null ? 48 : fov, 45, 54);
+    var elr = clamp(elDeg == null ? 28 : elDeg, 16, 56) * Math.PI / 180;
+    var minDist = H._isCozyRoom ? 11.0 : 14.0;
+    var d = clamp(dist == null ? 22 : dist, minDist, 52);
+    var targetFov = clamp(fov == null ? 48 : fov, 42, 56);
     if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     camera.position.set(
       tx + d * Math.sin(azr) * Math.cos(elr),
@@ -1810,17 +2155,34 @@ function updateOverlayUI(t){
 
 _BESPOKE_3D_BOOT_JS = r"""
 var __frameNo = 0;
+var _transFxEl = document.getElementById("transFx");
 if (IS_RECORD) renderer.shadowMap.autoUpdate = false;
 function applyTime(t){
-  if (IS_RECORD) renderer.shadowMap.needsUpdate = (__frameNo++ % 2 === 0);
+  if (IS_RECORD) renderer.shadowMap.needsUpdate = (__frameNo++ % (FAST_REC ? 4 : 2) === 0);
   t = Math.max(0, Math.min(DURATION, t));
   var si = sceneIndexAt(t), sc = DATA.scenes[si];
   var p = clamp01((t - sc.start) / Math.max(0.4, sc.dur));
+  H._camCalled = false;
+  H._actJustSwitched = false;
   for (var ai = 0; ai < _autoUpdaters.length; ai++){
     try { _autoUpdaters[ai](t); } catch(_e){}
   }
   if (typeof window.updateWorld === "function"){
     window.updateWorld(t, si, p, sc, H, DATA);
+  }
+  if (IS_RECORD && H._actJustSwitched) renderer.shadowMap.needsUpdate = true;
+  if (!H._camCalled){
+    var azAuto = Math.sin(t * 0.42) * 28;
+    var elAuto = 26 + Math.sin(t * 0.31 + 0.8) * 7;
+    var dAuto = (si % 2 === 0) ? lerp(28, 17.5, smooth(0.0, 1.0, p)) : lerp(17.5, 28, smooth(0.0, 1.0, p));
+    H.trackCam(0, 1.6, 0, azAuto, elAuto, dAuto, 48);
+  }
+  if (_transFxEl){
+    var dtBeat = t - sc.start;
+    var actStep = Math.max(1, Math.round(DATA.scenes.length / 5));
+    var isMajorBeat = (si > 0) && ((si % actStep === 0) || H._actJustSwitched);
+    var fxOp = (isMajorBeat && dtBeat >= 0 && dtBeat < 0.24) ? (0.32 * (1 - dtBeat / 0.24)) : 0;
+    _transFxEl.style.opacity = fxOp.toFixed(3);
   }
   updateOverlayUI(t);
   renderer.render(scene, camera);
@@ -1885,6 +2247,14 @@ if (!IS_RECORD) requestAnimationFrame(loop);
 """
 
 
+_ASPECT_RATIO_MAP = {
+    "9:16": (9, 16),
+    "16:9": (16, 9),
+    "1:1": (1, 1),
+    "4:5": (4, 5),
+}
+
+
 def build_bespoke_3d_html(plan: dict, ai_js: str) -> str:
     """Rakit 1 file HTML Three.js mandiri berisi kode dunia 3D dinamis buatan AI."""
     three_code = THREE_JS_PATH.read_text(encoding="utf-8") if THREE_JS_PATH.exists() else ""
@@ -1893,12 +2263,23 @@ def build_bespoke_3d_html(plan: dict, ai_js: str) -> str:
     first_label = _html.escape(str((plan.get("scenes") or [{"label": "FAKTA"}])[0]["label"]))
     n_scenes = len(plan.get("scenes") or [])
     dur = float(plan.get("duration") or 14.0)
+    ar_key = str(plan.get("aspect_ratio") or "9:16").strip()
+    ar_w, ar_h = _ASPECT_RATIO_MAP.get(ar_key, (9, 16))
+    ar_float = f"{ar_w / ar_h:.6f}"
+    body_cls = ' class="landscape"' if ar_w > ar_h else ""
+    css = (
+        _BESPOKE_3D_CSS
+        .replace("__AR_W__", str(ar_w))
+        .replace("__AR_H__", str(ar_h))
+    )
+    runtime_js = _BESPOKE_3D_RUNTIME_JS.replace("__AR_FLOAT__", ar_float)
     return (
         '<!doctype html>\n<html lang="id">\n<head>\n<meta charset="utf-8" />\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1" />\n'
-        f'<title>{safe_title}</title>\n<style>{_BESPOKE_3D_CSS}</style>\n</head>\n<body>\n'
+        f'<title>{safe_title}</title>\n<style>{css}</style>\n</head>\n<body{body_cls}>\n'
         '<main class="stage" id="stage">\n'
         '  <div class="vignette"></div>\n'
+        '  <div class="trans-fx" id="transFx"></div>\n'
         f'  <div class="label-wrap"><div class="label" id="label">{first_label}</div></div>\n'
         '  <div class="cue-pop" id="cuePop"></div>\n'
         f'  <div class="scene-chip" id="sceneChip">1/{n_scenes}</div>\n'
@@ -1910,7 +2291,7 @@ def build_bespoke_3d_html(plan: dict, ai_js: str) -> str:
         '  </div>\n</main>\n'
         f'<script>{three_code}</script>\n'
         f'<script>\n"use strict";\nvar DATA = {data_json};\n'
-        + _BESPOKE_3D_RUNTIME_JS
+        + runtime_js
         + "\n// ===== AI GENERATED 3D WORLD =====\n"
         + ai_js
         + "\n// ===== END AI CODE =====\n"
@@ -1926,7 +2307,7 @@ _BESPOKE_2D_HTML_HEAD = r"""<!DOCTYPE html>
 <style>
  html,body{margin:0;height:100%;background:#111;font-family:Arial,Helvetica,sans-serif}
  #wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
- canvas{height:min(calc(100vh - 64px),177.78vw);aspect-ratio:9/16;background:__BG__;border-radius:10px;box-shadow:0 8px 40px #000a}
+ canvas{height:min(calc(100vh - 64px),calc(100vw * __AR_H__ / __AR_W__));aspect-ratio:__AR_W__/__AR_H__;background:__BG__;border-radius:10px;box-shadow:0 8px 40px #000a}
  #ctl{display:flex;gap:10px;align-items:center;width:min(94vw,520px);color:#fff}
  #ctl button{font-size:20px;padding:6px 16px;border:0;border-radius:20px;background:#ffd23f;cursor:pointer;font-weight:bold}
  #ctl input{flex:1;accent-color:#ffd23f}
@@ -1934,7 +2315,7 @@ _BESPOKE_2D_HTML_HEAD = r"""<!DOCTYPE html>
  body.record #wrap{width:100vw;height:100vh;gap:0}
  body.record canvas{width:100vw;height:100vh;max-height:100vh;border-radius:0;box-shadow:none}
 </style></head><body>
-<div id="wrap"><canvas id="cv" width="720" height="1280"></canvas>
+<div id="wrap"><canvas id="cv" width="__CV_W__" height="__CV_H__"></canvas>
 <div id="ctl"><button id="btn">Pause</button><input id="bar" type="range" min="0" max="1000" value="0"><span id="tm">0.0s</span></div></div>
 <script>
 "use strict";
@@ -1944,7 +2325,9 @@ const WORDS = DATA.words || [];
 const TOTAL = DATA.duration || 14;
 const FOCUS_STYLE = __FOCUS_STYLE__;
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const CW = cv.width, CH = cv.height;
 const W = 720, H = 1280, TAU = Math.PI * 2;
+const BG_COLOR = __BG_JSON__;
 const PALETTE = ['#ffd23f','#7ee081','#6ec6ff','#ff9f68','#f78fb3','#b39dfb'];
 
 function rr(x,y,w,h,r,fill,stroke,lw){ctx.beginPath();ctx.roundRect(x,y,w,h,r||0);if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw||4;ctx.stroke()}}
@@ -2756,13 +3139,17 @@ function drawLabel(scene, si, p){
   const ov = (Array.isArray(window.SCENE_META) && window.SCENE_META[si]) || {};
   const label = String(ov.label || scene.label || ('POIN ' + (si + 1))).toUpperCase().slice(0, 26);
   const s = 0.80 + 0.20 * Math.min(1.12, pop(clamp(p * 3.5, 0, 1)));
-  ctx.save(); ctx.translate(W / 2, 92); ctx.scale(s, s);
-  const fs = label.length > 18 ? 33 : 40;
+  const isWide = CW > CH;
+  const uiS = Math.min(CW, CH) / 720;
+  ctx.save(); ctx.translate(CW / 2, isWide ? Math.round(52 * uiS) : Math.round(92 * uiS)); ctx.scale(s, s);
+  const fs = Math.round((label.length > 18 ? 33 : 40) * uiS * (isWide ? 0.78 : 1.0));
   ctx.font = 'bold ' + fs + 'px Arial';
-  const w = Math.min(650, ctx.measureText(label).width + 60);
-  rr(-w / 2 + 5, -32 + 6, w, 64, 32, 'rgba(0,0,0,.32)');
-  rr(-w / 2, -32, w, 64, 32, PALETTE[si % PALETTE.length], '#161616', 5);
-  txt(label, 0, 2, fs, '#161616'); ctx.restore();
+  const padX = Math.round(60 * uiS * (isWide ? 0.78 : 1.0));
+  const pillH = Math.round(64 * uiS * (isWide ? 0.76 : 1.0));
+  const w = Math.min(CW * 0.9, ctx.measureText(label).width + padX);
+  rr(-w / 2 + 5 * uiS, -pillH / 2 + 6 * uiS, w, pillH, pillH / 2, 'rgba(0,0,0,.32)');
+  rr(-w / 2, -pillH / 2, w, pillH, pillH / 2, PALETTE[si % PALETTE.length], '#161616', Math.max(2, 5 * uiS));
+  txt(label, 0, 2 * uiS, fs, '#161616'); ctx.restore();
 }
 function drawSub(scene, p, tNow){
   const words = String(scene.sub || scene.text || '').split(/\s+/).filter(Boolean);
@@ -2787,25 +3174,34 @@ function drawSub(scene, p, tNow){
     }
     if (matchedIdx >= 0) active = matchedIdx;
   }
-  ctx.font = 'bold 40px Arial';
+  const isWide = CW > CH;
+  const uiS = Math.min(CW, CH) / 720;
+  const fs = Math.round((isWide ? 30 : 40) * uiS);
+  const gap = Math.round((isWide ? 10 : 13) * uiS);
+  const maxW = isWide ? CW * 0.80 : CW * 0.84;
+  ctx.font = 'bold ' + fs + 'px Arial';
   const lines = []; let cur = [];
   words.forEach((w, i) => {
     const test = cur.concat([[w, i]]).map(o => o[0]).join(' ');
-    if (ctx.measureText(test).width > 600 && cur.length){ lines.push(cur); cur = [[w, i]]; }
+    if (ctx.measureText(test).width > maxW && cur.length){ lines.push(cur); cur = [[w, i]]; }
     else cur.push([w, i]);
   });
   if (cur.length) lines.push(cur);
-  const lh = 54, boxH = lines.length * lh + 34, boxY = H - 70 - boxH;
-  rr(36, boxY, W - 72, boxH, 26, 'rgba(10,10,16,.74)');
+  const lh = Math.round(fs * 1.35), padV = Math.round(fs * 0.85);
+  const boxH = lines.length * lh + padV;
+  const boxY = CH - Math.round((isWide ? 28 : 70) * uiS) - boxH;
+  const boxX = isWide ? CW * 0.08 : 36 * uiS;
+  const boxW = CW - boxX * 2;
+  rr(boxX, boxY, boxW, boxH, Math.round(24 * uiS), 'rgba(10,10,16,.74)');
   lines.forEach((ln, li) => {
-    const widths = ln.map(o => ctx.measureText(o[0]).width), tot = widths.reduce((a, b) => a + b, 0) + (ln.length - 1) * 13;
-    let x = (W - tot) / 2; const y = boxY + 29 + li * lh + lh / 2 - 13;
+    const widths = ln.map(o => ctx.measureText(o[0]).width), tot = widths.reduce((a, b) => a + b, 0) + (ln.length - 1) * gap;
+    let x = (CW - tot) / 2; const y = boxY + padV * 0.52 + li * lh + lh / 2 - Math.round(fs * 0.14);
     ln.forEach((o, wi) => {
       const w = widths[wi];
-      if (o[1] === active) rr(x - 7, y - 26, w + 14, 52, 12, '#ffd23f');
+      if (o[1] === active) rr(x - 6 * uiS, y - fs * 0.65, w + 12 * uiS, fs * 1.3, 10 * uiS, '#ffd23f');
       ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-      ctx.font = 'bold 40px Arial'; ctx.fillStyle = o[1] === active ? '#161616' : '#fff';
-      ctx.fillText(o[0], x, y); x += w + 13;
+      ctx.font = 'bold ' + fs + 'px Arial'; ctx.fillStyle = o[1] === active ? '#161616' : '#fff';
+      ctx.fillText(o[0], x, y); x += w + gap;
     });
   });
 }
@@ -2817,15 +3213,31 @@ function render(t){
   for (let i = SCENES.length - 1; i >= 0; i--){ if (curT >= SCENES[i].start){ si = i; break; } }
   const scene = SCENES[si], p = clamp01((curT - scene.start) / Math.max(0.4, scene.dur));
   const _clean = document.body.classList.contains('thumb-clean');
-  ctx.clearRect(0, 0, W, H);
+  ctx.clearRect(0, 0, CW, CH);
+  const bgG = ctx.createLinearGradient(0, 0, 0, CH);
+  bgG.addColorStop(0, BG_COLOR || '#aee2ff');
+  bgG.addColorStop(1, '#eef8ff');
+  ctx.fillStyle = bgG;
+  ctx.fillRect(0, 0, CW, CH);
+  const fit = Math.min(CW / W, CH / H);
+  const ox = (CW - W * fit) / 2, oy = (CH - H * fit) / 2;
   const cam = camAt(si, p);
-  ctx.save(); ctx.translate(cam.tx, cam.ty); ctx.scale(cam.z, cam.z);
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(fit, fit);
+  ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();
+  ctx.translate(cam.tx, cam.ty); ctx.scale(cam.z, cam.z);
   if (typeof window.drawCustomScene === 'function'){ window.drawCustomScene(ctx, curT, si, p, H2, DATA); }
   ctx.restore();
   if (!_clean){
+    if (si > 0 && (curT - scene.start) < 0.18){
+      const fxA = 0.24 * (1 - (curT - scene.start) / 0.18);
+      ctx.fillStyle = 'rgba(255,255,255,' + fxA.toFixed(3) + ')';
+      ctx.fillRect(0, 0, CW, CH);
+    }
     drawLabel(scene, si, p);
     drawSub(scene, p, curT);
-    rr(0, 0, W * (curT / TOTAL), 8, 0, '#ffd23f');
+    rr(0, 0, CW * (curT / TOTAL), Math.max(6, Math.round(8 * Math.min(CW, CH) / 720)), 0, '#ffd23f');
   }
   document.getElementById('bar').value = Math.round(curT / TOTAL * 1000);
   document.getElementById('tm').textContent = curT.toFixed(1) + 's';
@@ -2847,15 +3259,31 @@ if (!q.has('record')) requestAnimationFrame(frame);
 """
 
 
+_ASPECT_CANVAS_DIMS = {
+    "9:16": (720, 1280),
+    "16:9": (1280, 720),
+    "1:1": (1080, 1080),
+    "4:5": (1080, 1350),
+}
+
+
 def build_bespoke_2d_html(mode: str, plan: dict, ai_js: str) -> str:
     """Rakit 1 file HTML Canvas2D mandiri berisi kode animasi dinamis buatan AI."""
     art = STYLE_ART_DIRECTIONS.get(mode, STYLE_ART_DIRECTIONS["tpl_kartun"])
     safe_title = _html.escape(str(plan.get("title") or art["name"]))
     data_json = json.dumps(plan, ensure_ascii=False).replace("</", "<\\/")
+    ar_key = str(plan.get("aspect_ratio") or "9:16").strip()
+    ar_w, ar_h = _ASPECT_RATIO_MAP.get(ar_key, (9, 16))
+    cv_w, cv_h = _ASPECT_CANVAS_DIMS.get(ar_key, (720, 1280))
     head = (
         _BESPOKE_2D_HTML_HEAD
         .replace("__TITLE__", safe_title)
         .replace("__BG__", art["bg"])
+        .replace("__BG_JSON__", json.dumps(art["bg"]))
+        .replace("__AR_W__", str(ar_w))
+        .replace("__AR_H__", str(ar_h))
+        .replace("__CV_W__", str(cv_w))
+        .replace("__CV_H__", str(cv_h))
         .replace("__DATA_JSON__", data_json)
         .replace("__FOCUS_STYLE__", json.dumps(art["focus"]))
     )
@@ -2875,66 +3303,107 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         f"si={i} ({s['start']:.1f}s - {s['start']+s['dur']:.1f}s): \"{s['text']}\""
         for i, s in enumerate(scenes)
     )
-    nala_note = ""
+    char_key = str(plan.get("character") or "nala").strip().lower()
     if mode == "html_nala_3d":
         nala_note = (
-            "GAYA KHUSUS WAJIB — **CERITA 3D NALA (PIXAR HANGAT)**:\n"
-            "- Awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang'|'dapur'|'teras');` (atau `H.env('meadow')` untuk adegan luar) + hadirkan 2 karakter ekspresif `var nala = H.nalaChar(H.world, -1.6, 0, 0.2, {nala:true, expr:'semangat'})` & `var teman = H.nalaChar(H.world, 1.6, 0, 0.2, {nala:false, glasses:true, dress:true, expr:'senyum'})`!\n"
-            "- Letakkan objek cerita utama topik di atas meja `y = rm.tableY, z = rm.tableZ` atau di tengah panggung, dan ubah ekspresi `nala.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` + munculkan properti baru per beat (`H.showBeat`, `H.prop`, `H.burst`, `H.fruit`, `H.shop`, `H.barChart3D`)!\n\n"
+            "IDENTITAS VISUAL MUTLAK — **STUDIO CERITA INDOOR PIXAR (100% BERBEDA DARI 3D DIORAMA LUAR!)**:\n"
+            "- WAJIB awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang'|'dapur'|'teras');` — **DILARANG KERAS** memakai `H.env('meadow'|'city'|'ocean'|'archipelago')` agar tampil hangat di dalam studio cerita indoor!\n"
+            f"- WAJIB hadirkan host pilihan pengguna: `var host = H.nalaChar(H.world, -1.6, 0, -0.5, {{preset: DATA.character || '{char_key}', scale: 1.05, expr: 'semangat', talking: true}});` dan teman pendamping `var teman = H.nalaChar(H.world, 1.7, 0, -0.6, {{preset: '{'siti' if char_key != 'siti' else 'raka'}', scale: 0.92, expr: 'senyum'}});`!\n"
+            "- **WAJIB 3–4 BABAK (`H.createAct(0..3)`) DI ATAS MEJA STUDIO (`y = rm.tableY, z = rm.tableZ`)**:\n"
+            "  * Letakkan **miniatur 3D LITERAL sesuai topik** tepat di atas meja kayu studio (mis. topik hewan -> `H.animal(act0, 'hippo'|'whale'|'horse'|..., 0, rm.tableY, rm.tableZ, 0.42)`, topik buah/makanan -> `H.fruit(...)`, topik uang/bisnis -> `H.coinStack`/`H.barChart3D`/`H.shop` skala `0.45`, topik rumah/properti -> `H.building` skala `0.38`, topik teknologi -> `H.prop('phone'|'gear'|'rocket')` + model fisik!). **DILARANG** objek generik yang tidak sesuai topik!\n"
+            "- Ubah ekspresi `host.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` & `teman.setExpr(...)` tiap babak, dan panggil `H.setAct(...)`!\n"
+            "- Kamera hangat close-up studio: `H.trackCam(0, 2.0, 0.8, azDeg, elDeg, dist, 48)` dengan **`dist = 11.5..15.5`**, **`elDeg = 14..24`**, `azDeg = -28..28`!\n\n"
         )
+    else:
+        nala_note = (
+            "IDENTITAS VISUAL MUTLAK — **DIORAMA DUNIA MINIATUR LUAR RUANGAN (`H.env(...)`)**:\n"
+            "- WAJIB memakai latar luar ruangan penuh 360° `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (atau `H.narrowLot`/`H.tJunction` untuk properti). **DILARANG** memakai `H.cozyRoom` agar tidak mirip Cerita 3D NALA!\n\n"
+        )
+    ar_key = str(plan.get("aspect_ratio") or "9:16").strip()
+    ar_desc = {
+        "9:16": "vertikal 9:16 (YouTube Shorts / TikTok / Reels)",
+        "16:9": "horizontal widescreen 16:9 (YouTube Landscape)",
+        "1:1": "kotak 1:1 (Feed Instagram / Square)",
+        "4:5": "potret 4:5 (Feed Instagram Portrait)",
+    }.get(ar_key, f"rasio {ar_key}")
     sys_p = (
-        "Kamu adalah senior Three.js diorama director & animator 3D vertikal 9:16 bergaya CERAH, PENUH WARNA, "
-        "dan LITERAL seperti animasi edukasi viral. Keluarkan HANYA kode JavaScript murni (tanpa markdown lain, tanpa import/fetch/eval)."
+        f"Kamu adalah senior Three.js diorama director & animator 3D {ar_desc} bergaya CERAH, PENUH WARNA, "
+        "MULTI-ADEGAN (3-5 babak berbeda), dan LITERAL seperti animasi edukasi viral. "
+        "Keluarkan HANYA kode JavaScript murni (tanpa markdown lain, tanpa import/fetch/eval)."
     )
     usr_p = (
         f"TOPIK VIDEO: {topic}\n"
         f"JUDUL: {plan.get('title')}\n"
+        f"RASIO LAYAR: {ar_desc}\n"
         f"DURASI TOTAL: {plan.get('duration')} detik\n"
         f"DAFTAR {len(scenes)} BEAT NARASI:\n{brief}\n\n"
         f"{nala_note}"
-        "5 ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
-        "1. **WAJIB CERAH & HIDUP SEPERTI DIORAMA SIANG HARI**:\n"
-        "   - Awali `buildWorld(H, DATA)` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room')`! "
-        "Ini otomatis memberi langit biru cerah `#aee2ff`, matahari hangat, awan putih bergerak, bukit hijau, dan tanah/laut bertekstur.\n"
-        "   - DILARANG KERAS memakai latar hitam/gelap (`0x0a0c16`, `0x050510`, `0x111111`) kecuali topik benar-benar luar angkasa/lubang hitam!\n"
-        "2. **VISUAL LITERAL 100% MIRIP BENTUK NYATA (DILARANG BOLA/KUBUS ABSTRAK!)**:\n"
-        "   - Topik **manusia / psikologi / sosial / perasaan / dihargai / kerja** -> WAJIB tampilkan **2-4 karakter manusia utuh** dengan `H.person(H.world, x, 0, z, {shirt, pants, hijab, female, hat, pose, scale})` yang melambai (`wave`), berbicara (`talk`), bersorak (`cheer`), berjalan (`walk`), menunjuk (`point`), plus `H.heart3D` / bangunan `H.building` / meja taman!\n"
-        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! Ini otomatis membuat laut biru cerah, pulau utama + Bendera Merah Putih berkibar + 2 warga ramah, 4 pulau pengapit rapi, pulau gunung berapi berasap di cakrawala belakang, dan 2 kapal berlayar. **DILARANG** menumpuk `H.mountain`/`H.island` tambahan di sekitar `(0,0,0)` yang menutupi orang/bendera! Animasikan `arch.boats` dan `arch.people` di `updateWorld`, serta bidik `H.trackCam(0, 1.8, 1.0, azDeg, elDeg, dist, 48)` dengan `azDeg` `-38..38`, `elDeg` `24..40`, `dist` `20..30`!\n"
-        "   - Topik **buah / makanan / tumbuhan** -> WAJIB bentuk asli buahnya dengan `H.fruit(H.world, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, s)` (lengkap tangkai & daun!) atau `H.lathe` / `H.extrude`!\n"
-        "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(H.world, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
-        "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(H.world, color, isBus)` yang melaju dengan roda berputar, `H.building`, pohon di `|x| >= 18` agar TIDAK menghalangi kamera!\n"
-        "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Jalan pertigaan otomatis menusuk tepat ke kaveling di `(0, 0, 1.5)` lengkap rumah tetangga kiri-kanan & batas lahan. Tampilkan mobil `H.car` melaju di jalan pertigaan, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop(H.world, 0, 0, 1.5, {name:'KEDAI KOPI'})`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
+        "6 ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
+        "1. **WAJIB CERAH & HIDUP**:\n"
+        + (
+            "   - Karena mode adalah **Cerita 3D NALA**, pakai `H.cozyRoom(...)` indoor hangat (BUKAN `H.env('city'|'meadow')`).\n"
+            if mode == "html_nala_3d"
+            else "   - Awali `buildWorld(H, DATA)` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (langit biru `#aee2ff`, matahari hangat, awan putih bergerak, bukit hijau, & tanah/laut bertekstur).\n"
+        )
+        + "   - DILARANG KERAS memakai latar hitam/gelap (`0x0a0c16`, `0x050510`, `0x111111`) kecuali topik benar-benar luar angkasa/lubang hitam!\n"
+        + "2. **VISUAL LITERAL 100% MIRIP BENTUK NYATA (DILARANG BOLA/KUBUS ABSTRAK!)**:\n"
+        "   - **HEWAN / SATWA (WAJIB `H.animal(...)`, DILARANG KERAS merakit hewan dari `H.box`!)**:\n"
+        "     * Topik **kuda nil / hippo / paus / lumba-lumba / kuda / gajah / kucing / burung / ikan** -> WAJIB pakai `H.animal(parent, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk:bool, mouthOpen:bool})`!\n"
+        "     * Contoh topik **Kuda Nil**: tampilkan `H.animal(act0, 'hippo', 0, 0, 0, 1.35, {mouthOpen:true})` di kolam sungai jernih (plane air biru transparan + tepi rumput + pohon + batu kali!). Saat narasi membandingkan dengan kuda atau paus/lumba-lumba, **ganti babak** (`H.setAct`) dan tampilkan perbandingan nyata `H.animal(..., 'hippo', ...)` vs `H.animal(..., 'horse', ...)` atau `H.animal(..., 'whale', ...)` & `H.animal(..., 'dolphin', ...)`!\n"
+        "   - Topik **manusia / psikologi / sosial / perasaan / dihargai / kerja** -> WAJIB tampilkan **2-4 karakter manusia utuh** dengan `H.person(parent, x, 0, z, {shirt, pants, hijab, female, hat, pose, scale})` yang melambai (`wave`), berbicara (`talk`), bersorak (`cheer`), berjalan (`walk`), menunjuk (`point`), plus `H.heart3D` / bangunan `H.building` / meja taman!\n"
+        "   - Topik **Indonesia / negara / kepulauan** -> WAJIB awali dengan `var arch = H.archipelago(H.world);`! DILARANG menumpuk `H.mountain`/`H.island` tambahan di sekitar `(0,0,0)` yang menutupi orang/bendera!\n"
+        "   - Topik **buah / makanan / tumbuhan** -> WAJIB bentuk asli buahnya dengan `H.fruit(parent, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, s)`!\n"
+        "   - Topik **gunung / alam / bumi** -> WAJIB gunung berlapis `H.mountain(parent, x, 0, z, s, {volcano:bool})`, pohon `H.tree`, awan `H.cloud`!\n"
+        "   - Topik **mobil / kendaraan / jalan** -> WAJIB `H.env('city')`, `H.car(parent, color, isBus)` yang melaju dengan roda berputar! **ATURAN ANTI NABRAK TEMBOK**: mobil yang bergerak **HANYA** boleh melaju sejajar jalan raya sumbu-X pada jalur aspal **`z = 10.0` (ke kanan) atau `z = 12.5` (ke kiri)**! DILARANG menggerakkan mobil masuk ke zona rumah/pagar (`z < 9.2`) agar TIDAK pernah menabrak tembok!\n"
+        "   - Topik **tanah tusuk sate / pertigaan** -> WAJIB awali dengan `H.tJunction(H.world)`! Mobil melaju di jalur jalan raya yang benar, bandingkan rumah biasa (`H.building`) vs usaha strategis (`H.shop`), pelanggan `H.person`, dan tumpukan profit `H.coinStack`!\n"
         "   - **ATURAN LINGKUNGAN 360° PENUH (ANTI LAHAN KOSONG!)**:\n"
-        "     * Topik **lahan sempit (lebar 3m / 4m / 5m / 6m)** -> WAJIB awali dengan `var lot = H.narrowLot(H.world, 4.2);`! Ini **SUDAH** membuat lingkungan kota 360° lengkap **2 rumah tetangga 2 lantai kiri-kanan rapat**, tembok pembatas `H.fence`, label `'4 m'`, deretan rumah belakang, pohon, jalan raya, mobil lalu-lalang, dan pejalan kaki! Untuk rumah utama di tengah (`x = 0`), **WAJIB** pakai `H.neighborHouse(H.world, 0, 0, -1.0, {w:3.5, d:6.4, stories:2, wall:0xffffff, roof:0x2a9d8f, toren:false, fence:false})` atau `H.building` (jangan cuma `H.box` polos tanpa pintu/jendela/atap!) lengkap mobil di carport (`z = 4.2`), taman kering belakang, & orang `H.person` di depan! **JANGAN** memanggil `H.neighborHouse` lagi di `|x| < 10 && |x| > 1.0`, **JANGAN** menambah `H.dimLabel` dobel `'4 m'`, **JANGAN** memanggil `H.cozyRoom` di dalam diorama luar, dan **JANGAN** taruh `H.prop('gift'|'coffee'|'lamp')` di atas atap!\n"
-        "     * Topik **properti (bentuk L, hook, kos, ruko) & konsep bisnis (minimarket, warteg, kafe, parkir, arus kas)** -> WAJIB `H.env('city')` (otomatis penuh rumah tetangga 360° kiri-kanan-belakang-seberang, pagar, toren air, pohon, tiang listrik+kabel tepi, lampu jalan, bunga, lalu lintas mobil/motor, pejalan kaki, & burung!). Pakai `H.building`, `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, `H.dimLabel`, `H.wrongX`, `H.flowPath`!\n"
+        "     * Topik **lahan sempit (lebar 3m / 4m / 5m / 6m)** -> WAJIB awali dengan `var lot = H.narrowLot(H.world, 4.2);`! Untuk rumah utama di tengah (`x = 0`), pakai `H.neighborHouse(H.world, 0, 0, -1.0, {w:3.5, d:6.4, stories:2, wall:0xffffff, roof:0x2a9d8f, toren:false, fence:false})`. Mobil statis di carport harus diam di `x=0, z=4.2` (sejajar jalan, JANGAN maju nabrak rumah/pagar!), mobil lalu lintas melaju HANYA di jalan depan `z = 10.0..12.5`! **JANGAN** memanggil `H.neighborHouse` lagi di `|x| < 10 && |x| > 1.0`, **JANGAN** menambah `H.dimLabel` dobel `'4 m'`, **JANGAN** memanggil `H.cozyRoom` di dalam diorama luar!\n"
+        "     * Topik **properti & bisnis** -> WAJIB `H.env('city')` + `H.building`, `H.shop`, `H.lotOutline`, `H.motorbike`, `H.car`, `H.person`, `H.coinStack`, `H.dimLabel`, `H.wrongX`, `H.flowPath`!\n"
         "   - Topik lain -> rakit bentuk 3D fisik yang 100% dikenali penonton memakai `H.lathe`, `H.extrude`, `H.tube`, `H.box`, `H.cyl`, `H.sphere`, `H.cone` (>= 20 mesh berwarna cerah kontras!).\n"
-        "   - **ATURAN JARAK RAPI**: JANGAN menumpuk dua objek besar di koordinat `(x, z)` yang sama! Beri jarak minimal `3.8` unit antar rumah/pohon/orang/buah agar setiap objek terlihat utuh dan rapi.\n"
-        "3. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
-        "4. **KAMERA LEBAR, BERSIH & ANTI OVER-ZOOM**: Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame — **`dist` WAJIB `19..32`** (overview `25..31`, highlight `19..23`, `elDeg` `24..44`, `fov` `48`, `azDeg` `-38..38`)! **DILARANG** zoom terlalu dekat (`dist < 19`) agar seluruh bangunan/toko/karakter terlihat utuh dan lega di layar 9:16 tanpa terpotong atau terhalang tiang/pohon!\n"
-        "5. **WAJIB ANIMASI PADAT & BERANEKA GAMBAR UNTUK SEMUA " + str(len(scenes)) + " BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`)**:\n"
-        "   - Karena video padat (30–40 beat), bangun **6–10 grup visual/properti berbeda** (mis. `H.prop`, `H.barChart3D`, `H.coinStack`, `H.burst`, `H.person`, `H.car`, `H.motorbike`, `H.wrongX`, `H.flowPath`, `H.dimLabel`) + **array koreografi kamera/aksi 8–12 entri** (diakses AMAN dengan `arr[si % arr.length]`!) agar kode tetap ringkas tanpa terpotong namun SETIAP beat terasa berubah dan hidup!\n"
-        "   - Gunakan `H.showBeat(grp, si, [awal, akhir], p)` untuk mengganti properti/zona antar beat, panggil `H.animBob`, `H.animSpin`, `H.animPulse` di `buildWorld`, pakai `H.drivePath(car, pts, 0.22, t)` di `updateWorld`, dan ubah pose `person.pose(t, ...)` per beat (deterministik murni dari `t, si, p`, TANPA `Math.random()` / `performance.now()` di `updateWorld`).\n\n"
+        "   - **PAPAN TANDA `H.sign`**: warna `bg` dan `fg` WAJIB string hex CSS seperti `'#0e9594'` dan `'#ffffff'` (BUKAN `0x0e9594`!) agar tidak hitam!\n"
+        "   - **ATURAN JARAK RAPI**: Beri jarak minimal `3.8` unit antar rumah/pohon/orang/hewan/buah agar utuh & rapi.\n"
+        "3. **WAJIB MULTI-ADEGAN (3–5 BABAK BERBEDA + TRANSISI!)**:\n"
+        "   - DILARANG 1 adegan statis dari awal sampai akhir!\n"
+        "   - Buat **3–5 babak panggung berbeda** memakai `var act0 = H.createAct(0); var act1 = H.createAct(1); var act2 = H.createAct(2); ...` (setiap babak punya komposisi objek, sudut pandang, properti, atau perbandingan visual yang JELAS berbeda — latar `H.env(...)` tetap berada di `H.world`!).\n"
+        "   - Di `updateWorld(t, si, p, sc, H, DATA)`, WAJIB panggil `H.setAct(Math.min(numActs - 1, Math.floor(si * numActs / DATA.scenes.length)));` agar panggung benar-benar berganti adegan lengkap dengan transisi lembut!\n"
+        "4. **KAMERA DINAMIS: ZOOM IN, ZOOM OUT & ORBIT NYATA (ANTI KAMERA MATI!)**:\n"
+        + (
+            "   - Untuk **Cerita 3D NALA (Indoor Studio)**, panggil `H.trackCam(0, 2.0, 0.8, azDeg, elDeg, dist, 48)` tiap frame: wide `dist = 14.5..15.5`, close-up `dist = 11.5..13.0`, `elDeg = 14..24`, `azDeg = -28..28`!\n"
+            if mode == "html_nala_3d"
+            else (
+                "   - Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame dengan variasi nyata antar babak & beat:\n"
+                "     * Wide establishing / zoom out: `dist = 24..31`, `elDeg = 28..42`\n"
+                "     * Close-up / zoom in subjek utama: `dist = 14.5..18.5`, `elDeg = 18..28`\n"
+                "     * Sudut orbit bergantian kiri-kanan-depan: `azDeg` berubah `-42..42`! Gabungkan `H.lerp` & `H.smooth` agar zoom in/out terasa sinematik dan hidup!\n"
+            )
+        )
+        + "5. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
+        "6. **ANIMASI PADAT UNTUK SEMUA " + str(len(scenes)) + " BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`) & THUMBNAIL SETIA JUDUL**:\n"
+        "   - Gunakan `H.showBeat`, `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath` (deterministik murni dari `t, si, p`, TANPA `Math.random()` di `updateWorld`).\n"
+        "   - **ATURAN THUMBNAIL `window.THUMB_META`**: `line1` dan `line2` WAJIB memakai **kata kunci asli dari JUDUL/TOPIK**! DILARANG mengarang topik sampingan yang tidak ada di judul (mis. jika judul `'Mengapa Kuda Nil Disebut Kuda?'`, maka `line1: 'KUDA NIL'`, `line2: 'KOK DISEBUT KUDA?'`, BUKAN `'PAUS & LUMBA'` atau `'100% NON-KUDA'`!). Jika tidak ada angka nyata di topik, kosongkan `stat: ''`!\n\n"
         "API HELPER `H` TERSEDIA:\n"
+        "- Babak multi-adegan: `H.createAct(idx)` -> Group, `H.setAct(idx)` (ganti babak aktif + transisi!)\n"
+        "- Hewan 3D organik halus (WAJIB untuk hewan!): `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
-        "- `H.nalaChar(p, x, y, z, {scale, nala, head, body, shoe, dress, glasses, expr, talking})` -> `{group, setExpr(expr, isTalk)}` (karakter 3D Pixar berkedip & bicara!)\n"
+        "- `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` -> Group (`setExpr(expr, isTalk)`)\n"
         "- Animasi & pergantian beat: `H.showBeat(obj, si, activeSiOrRange, p)`, `H.animBob(obj, amp, freq)`, `H.animSpin(obj, speed)`, `H.animPulse(obj, amp, freq)`, `H.drivePath(obj, pts, speed, t)`, `H.burst(p, x, y, z, color, count)`\n"
         "- Properti & grafik: `H.prop(p, 'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`\n"
         "- Diorama arsitektur v4 & lingkungan 360°: `H.narrowLot(p, lotWidth)` -> `{group, lotWidth, leftX, rightX}`, `H.neighborHouse(p, x, y, z, {stories, w, d, wall, roof, ry, toren, fence})`, `H.fence(p, x1, z1, x2, z2, h, color)`, `H.gableRoof(p, w, d, h, x, y, z, color, ridgeZ)`, `H.windowUnit(p, x, y, z, ry, w, h)`, `H.doorUnit(p, x, y, z, ry, color, w, h)`, `H.motorbike(p, x, y, z, ry, color)`, `H.lampPost(p, x, y, z, ry)`, `H.flowerBed(p, x, y, z, w, d, n)`, `H.contactShadow(p, w, d, x, z, y)`, `H.wrongX(p, x, y, z, scale)`, `H.flowPath(p, pts, color, count)`, `H.dimLabel(p, p1, p2, text)`\n"
         "- `H.tJunction(p)` -> `{group, lotPos:{x:0,y:0,z:1.5}}` | `H.lotOutline(p, w, d, x, z, color)` | `H.shop(p, x, y, z, {w, d, h, wall, stripe, name, signBg})` | `H.coinStack(p, x, y, z, count)`\n"
         "- `H.person(p, x, y, z, {scale, skin, shirt, pants, hair, hijab, hat, female, pose})` -> `{group, body, head, leftArm, rightArm, leftLeg, rightLeg, pose(t, 'walk'|'wave'|'talk'|'cheer'|'point'|'think')}`\n"
-        "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})` (default Merah Putih Indonesia, auto-waving!)\n"
+        "- `H.flag(p, x, y, z, {scale, height, width, flagHeight, topColor, botColor})`\n"
         "- `H.archipelago(p)` -> `{group, flag, volcano, boats:[b1,b2], people:[p1,p2]}` | `H.island(p, x, y, z, scale, {withFlag})` | `H.mountain(p, x, y, z, scale, {volcano})` | `H.boat(p, x, y, z, color)`\n"
         "- `H.fruit(p, 'apple'|'orange'|'banana'|'mango'|'strawberry'|'watermelon', x, y, z, scale)` | `H.heart3D(p, x, y, z, scale, color)`\n"
         "- `H.building(p, x, y, z, {w, d, h, wall, roof, ry, signText, signBg})` | `H.car(p, color, isBus)` -> `{group, body, wheels}`\n"
-        "- `H.tree(p, x, y, z, s, leafCol)` | `H.cloud(p, x, y, z, s)` | `H.sign(p, txt, w, h, x, y, z, bg, fg)`\n"
+        "- `H.tree(p, x, y, z, s, leafCol)` | `H.cloud(p, x, y, z, s)` | `H.sign(p, txt, w, h, x, y, z, '#0e9594', '#ffffff')`\n"
         "- Geometri: `H.box`, `H.cyl`, `H.sphere`, `H.cone`, `H.torus`, `H.plane`, `H.tube(p, pts, r, c, o)`, `H.lathe(p, [[r,y],...], x, y, z, c, o)`, `H.extrude(p, [[x,y],...], depth, x, y, z, c, o)`\n"
         "- Tekstur & warna: `H.setSky(hex, near, far)`, `H.mat(color, opts)`, `H.speckleTex(base, dots, rep)`, `H.stripesTex(c1, c2, rep)`, `H.checkerTex(c1, c2, rep)`, `H.group(p, x, y, z)`\n"
         "- Math & kamera: `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`, `H.clamp`, `H.clamp01`, `H.lerp`, `H.smooth`, `H.easeOutCubic`, `H.easeOutBack`, `H.easeInOut`\n\n"
         "WAJIB DEFINISIKAN:\n"
-        "- `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
+        "- `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI JUDUL', hook: 'kalimat pendek utuh <= 34 huruf', stat: '' };`\n"
         "- `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA OBJEK' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
         "- `window.buildWorld = function(H, DATA) { ... };` (simpan referensi objek 3D ke variabel luar seperti `var _S = {};`, JANGAN ke `sc.userData`!)\n"
-        "- `window.updateWorld = function(t, si, p, sc, H, DATA) { ... };` (`sc` adalah objek JSON beat `{start, dur, text}`, BUKAN `H.world`! Jangan tulis newline di dalam string tanda kutip `'...'`, dan WAJIB selalu panggil `H.trackCam(...)` di akhir tanpa early `return`!)\n"
+        "- `window.updateWorld = function(t, si, p, sc, H, DATA) { ... };` (`sc` adalah objek JSON beat `{start, dur, text}`, BUKAN `H.world`! Jangan tulis newline di dalam string tanda kutip `'...'`, panggil `H.setAct(...)` dan `H.trackCam(...)` di akhir tanpa early `return`!)\n"
     )
     return sys_p, usr_p
 
@@ -2973,7 +3442,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "4. Karena video padat (**" + str(len(scenes)) + " beat**), buat **6–10 sub-adegan visual berbeda** yang bergantian & berevolusi dengan `si % subCount` / rentang `si` agar setiap beat hidup dan berubah tanpa membuat kode terpotong (deterministik murni dari `t, si, p`, tanpa `Math.random()` per frame). **PENTING**: jika memakai array berisi daftar posisi/titik/warna/sub-adegan per beat, WAJIB akses dengan `arr[si % arr.length]` atau cek `if (!arr[i])` agar tidak pernah `TypeError: Cannot read properties of undefined`!\n"
         "5. Helper tersedia pada `H2` (dan shortcut global): `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud, tree, house, star, heart, sign, shadow`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.skyGround(theme, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`. **WAJIB GERAK SEKUNDER TIAP DETIK**: pakai `H2.seg`, `H2.outBack`, bobbing `Math.sin(t*3)`, ayunan, dan partikel aktif agar animasi luwes tidak kaku!\n"
         "6. WAJIB DEFINISIKAN:\n"
-        "   - `window.THUMB_META = { line1: '2-3 KATA INTI', line2: '2-3 KATA PUNCHLINE', hook: 'kalimat pendek utuh <= 34 huruf', stat: 'angka singkat opsional' };`\n"
+        "   - `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI JUDUL', hook: 'kalimat pendek utuh <= 34 huruf', stat: '' };` (WAJIB setia kata kunci JUDUL/TOPIK — dilarang mengarang topik sampingan atau angka palsu!)\n"
         "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
         "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:1.02, z1:1.12, cue:'', icon:'' }, ... ];` (selang-seling zoom halus `1.02..1.14`, **DILARANG** `z1 > 1.18` agar objek tidak terpotong di layar 9:16, TANPA lingkaran kuning!)\n"
         "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"

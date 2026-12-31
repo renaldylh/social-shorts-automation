@@ -26,9 +26,10 @@ def is_remotion_available() -> bool:
 
 RENDER_PRESETS = {
     # preset: (scale, fps)
-    "fast": (2.0 / 3.0, 24),   # 720x1280 @ 24fps  -> ~3-4x lebih cepat
-    "balanced": (1.0, 30),     # 1080x1920 @ 30fps -> JPEG capture + veryfast x264
-    "ultra": (1.0, 30),        # 1080x1920 @ 30fps -> kualitas maksimum
+    "turbo": (480.0 / 1080.0, 24),  # 480x854 @ 24fps  -> super cepat & ringan
+    "fast": (2.0 / 3.0, 24),        # 720x1280 @ 24fps -> ~3-4x lebih cepat
+    "balanced": (1.0, 30),          # 1080x1920 @ 30fps -> JPEG capture + veryfast x264
+    "ultra": (1.0, 30),             # 1080x1920 @ 30fps -> kualitas maksimum
 }
 
 

@@ -343,42 +343,48 @@ def get_analytics_summary() -> dict:
     }
 
 
-def generate_sequel_topic(original_topic: str) -> dict:
-    """Hasilkan topik lanjutan sekuel (Part 2) yang memicu rasa penasaran berantai."""
-    from .ai import get_ai_config, _clean_json_response
-    import requests
+def generate_sequel_topic(original_topic: str, exclude_titles: Optional[list[str]] = None) -> dict:
+    """Hasilkan topik lanjutan sekuel (Part 2) baru yang segar via chat_completion (Gemini/Groq/dsb)."""
+    from .ai import chat_completion, _clean_json_response
+    import random
 
-    base_url, model, api_key = get_ai_config()
+    excludes = [t.strip() for t in (exclude_titles or []) if str(t).strip()]
+    excl_note = f"\nJANGAN ulangi/mirip dengan judul sebelumnya: {excludes}" if excludes else ""
     prompt = (
-        f"Topik video Shorts sebelumnya: '{original_topic}'.\n"
-        f"Buatkan 1 judul sekuel lanjutan (Part 2) yang sangat viral, memicu rasa penasaran tinggi, "
-        f"dan melanjutkan fakta sebelumnya ke level yang lebih dalam.\n"
-        f"Kembalikan HANYA JSON: {{\"sequel_title\": \"Judul Part 2\", \"hook\": \"Kalimat hook pembuka 0-3 detik\"}}"
+        f"Topik video edukasi/viral sebelumnya: '{original_topic}'.\n"
+        "Buatkan 1 TOPIK LANJUTAN BARU (sudut pandang segar, BUKAN sekadar menambahkan kata 'Bagian 2' atau mengulang judul lama!) "
+        "yang masih berhubungan erat, memicu rasa penasaran tinggi, dan layak jadi video berikutnya."
+        f"{excl_note}\n"
+        'Kembalikan HANYA JSON valid: {"sequel_title": "Judul Topik Baru (maks 68 huruf)", "hook": "Kalimat hook pembuka 0-3 detik"}'
     )
+    try:
+        raw, _lbl = chat_completion(
+            [
+                {"role": "system", "content": "Kamu content strategist video pendek Indonesia. Balas JSON valid saja."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+            temperature=0.88,
+            timeout_base=30,
+        )
+        parsed = json.loads(_clean_json_response(raw))
+        st = str(parsed.get("sequel_title") or "").strip()
+        hk = str(parsed.get("hook") or "").strip()
+        if st and st.lower() != original_topic.strip().lower():
+            return {"sequel_title": st[:110], "hook": hk[:160]}
+    except Exception:
+        pass
 
-    if api_key:
-        try:
-            resp = requests.post(
-                f"{base_url.rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "temperature": 0.7,
-                },
-                timeout=12,
-            )
-            if resp.status_code == 200:
-                raw = _clean_json_response(resp.json()["choices"][0]["message"]["content"])
-                return json.loads(raw)
-        except Exception:
-            pass
-
-    # Fallback cerdas jika offline
-    return {
-        "sequel_title": f"Bagian 2: Rahasia Tersembunyi tentang {original_topic} yang Belum Banyak Diketahui!",
-        "hook": f"Kalian ingat video kemarin soal {original_topic}? Ternyata ada satu fakta gila yang sengaja dirahasiakan!"
-    }
+    # Fallback cerdas bervariasi (tidak lagi teks kaku yang sama terus)
+    core = re.sub(r"^(?:mengapa|kenapa|bagaimana|apakah)\s+", "", (original_topic or "").strip(), flags=re.IGNORECASE).rstrip("?!.")
+    templates = [
+        (f"Fakta Mengejutkan di Balik {core} yang Jarang Dibahas", f"Setelah tahu soal {core}, ternyata ada sisi lain yang bikin kaget!"),
+        (f"Kesalahan Umum Soal {core} yang Masih Sering Terjadi", f"Banyak orang salah paham soal {core}. Cek apakah kamu termasuk!"),
+        (f"Perbandingan Unik: {core} vs Versi Ekstremnya di Dunia", f"Kalau tadi kita bahas {core}, sekarang lihat versi yang jauh lebih ekstrem!"),
+        (f"Dampak Tersembunyi dari {core} untuk Kehidupan Sehari-hari", f"Kelihatannya sepele, tapi {core} ternyata punya efek besar ini!"),
+    ]
+    title, hook = random.choice(templates)
+    return {"sequel_title": title[:110], "hook": hook[:160]}
 
 
 def format_daily_dispatch_report() -> str:

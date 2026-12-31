@@ -229,6 +229,7 @@ def cmd_auto(args):
             style_name=style_name,
             custom_instructions=custom_instructions,
             strict=strict,
+            duration_mode=getattr(args, "duration_mode", "auto"),
         )
 
     # Normalisasi angka -> kata lisan khusus Style 9 (aturan 3D Engineering untuk sinkronisasi 1:1)
@@ -350,6 +351,9 @@ def cmd_auto(args):
             final_video_path=final_video,
             mode=mode,
             preset=preset,
+            aspect_ratio=getattr(args, "aspect_ratio", "9:16"),
+            character=getattr(args, "character", "nala"),
+            thumb_theme=getattr(args, "thumb_theme", "auto"),
         )
     elif style == 5:
         from .remotion_bridge import assemble_remotion_short, is_remotion_available

@@ -320,11 +320,6 @@ def _gemini_tts(text: str, out_path: Path) -> str:
         mp3_parts: list[Path] = []
         for ci, chunk in enumerate(chunks):
             clean_text = re.sub(r"\s+", " ", chunk or "").strip()
-            prompt = (
-                "Say enthusiastically in warm, natural, conversational Indonesian YouTube Shorts "
-                "host style (brisk engaging pace, natural human intonation, no extra words): "
-                f"{clean_text}"
-            )
             data = None
             last_err = ""
             for model in models:
@@ -334,7 +329,7 @@ def _gemini_tts(text: str, out_path: Path) -> str:
                         url,
                         headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
                         json={
-                            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                            "contents": [{"role": "user", "parts": [{"text": clean_text}]}],
                             "generationConfig": {
                                 "responseModalities": ["AUDIO"],
                                 "speechConfig": {
@@ -409,6 +404,15 @@ def _gemini_tts(text: str, out_path: Path) -> str:
             mp3_parts.append(part_mp3)
 
         _concat_mp3(mp3_parts, out_path)
+
+    # Sanity check durasi agar audio yang menyimpang/berbicara di luar naskah otomatis fallback ke Edge TTS
+    actual_dur = _probe_audio_duration(out_path)
+    expected_dur = max(2.0, len((text or "").split()) / 2.6)
+    if actual_dur > 0 and (actual_dur < 0.45 * expected_dur or actual_dur > 1.9 * expected_dur):
+        out_path.unlink(missing_ok=True)
+        raise ValueError(
+            f"gemini_tts_duration_mismatch (actual={actual_dur:.1f}s vs expected={expected_dur:.1f}s)"
+        )
 
     return f"saved via Gemini Native TTS ({used_model}, {voice_name}, {len(chunks)} bagian): {out_path.name}"
 
@@ -643,7 +647,7 @@ def make_voiceover_with_timings(
                 print(f"[Voice] ElevenLabs tidak dapat digunakan ({reason}), beralih ke Edge TTS...")
 
     gemini_flag = env("GEMINI_TTS_ENABLED").strip().lower()
-    use_gemini_auto = bool(env("GEMINI_API_KEY").strip()) and gemini_flag not in ("0", "false", "off", "no", "tidak")
+    use_gemini_auto = bool(env("GEMINI_API_KEY").strip()) and gemini_flag in ("1", "true", "on", "yes", "ya")
     if provider == "gemini" or (provider == "auto" and use_gemini_auto):
         try:
             status = _gemini_tts(text, out_path)
