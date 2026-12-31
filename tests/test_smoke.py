@@ -1436,7 +1436,7 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
             and "wrongX: function(" in html_3d
             and "skyDome" in html_3d
             and "antialias: true" in html_3d
-            and "minDist = H._isCozyRoom ? 11.0 : 14.0" in html_3d
+            and "minDist = H._isCozyRoom ? 7.5 : 8.5" in html_3d
             and "PCFSoftShadowMap" in html_3d
             and "neighborHouse: function(" in html_3d
             and "narrowLot: function(" in html_3d
@@ -1447,7 +1447,7 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         from app.ai_scene_coder import build_bespoke_2d_html
         sample_2d = build_bespoke_2d_html("html_whiteboard", plan, "window.drawCustomScene = function(){};")
         assert "nalaMascot2D: function(" in sample_2d and "particles2D: function(" in sample_2d
-        assert "src.z1 <= 1.18" in sample_2d
+        assert "src.z1 <= 1.42" in sample_2d
         render_tail = sample_2d.split("function render(t){", 1)[1].split("function seek(", 1)[0]
         assert "drawHighlight(" not in render_tail and "drawCueTag(" not in render_tail
 
@@ -1703,7 +1703,7 @@ def test_turbo_cover_picker_style_guides_nala_duration_and_sequel():
     assert resolve_preset("turbo") == "turbo"
     for ar, (tw, th) in {"9:16": (480, 854), "16:9": (854, 480), "1:1": (480, 480), "4:5": (480, 600)}.items():
         p = resolve_html_render_profile("html_diorama", "turbo", aspect_ratio=ar)
-        assert (p["out_w"], p["out_h"]) == (tw, th) and p["workers"] == 4, f"Turbo {ar} salah: {p}"
+        assert (p["out_w"], p["out_h"]) == (tw, th) and p["workers"] == 2, f"Turbo {ar} salah: {p}"
 
     # 2. Panduan & batasan semua gaya + deteksi kecocokan topik
     for sid in STYLE_PRESETS:
@@ -1758,6 +1758,93 @@ def test_turbo_cover_picker_style_guides_nala_duration_and_sequel():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_round3_lang_seo_zoom_kokbisa_autosend():
+    """Uji fitur Round 3: multi-bahasa, helper objek nyata 3D + Kok Bisa hijab, SEO viral, sekuel nyambung, & fallback sendDocument."""
+    import shutil
+    from unittest.mock import patch
+    from app.ai_scene_coder import build_bespoke_3d_html
+    from app.analytics import generate_sequel_topic
+    from app.radar import generate_viral_seo_ideas
+    from app.telegram_bot import STATE_FILE, TelegramShortsAgent
+    from app.voice import LANGUAGE_PRESETS
+
+    # 1. Multi-bahasa id/en/zh/ja
+    assert set(LANGUAGE_PRESETS.keys()) >= {"id", "en", "zh", "ja"}
+
+    # 2. Objek nyata 3D (plant, bowl, sun3D, crowd) + fix hijab Siti (z=-0.28)
+    html_3d = build_bespoke_3d_html(
+        {
+            "title": "Bagaimana matahari dan tanaman memberi makanan?",
+            "topic": "Bagaimana matahari dan tanaman memberi makanan?",
+            "character": "siti",
+            "aspect_ratio": "9:16",
+            "duration": 12.0,
+            "scenes": [{"label": "MATAHARI", "start": 0, "dur": 12, "text": "Matahari membantu tanaman."}],
+            "words": [],
+        },
+        "window.buildWorld=function(){};window.updateWorld=function(){};",
+    )
+    for tok in ("plant: function(", "bowl: function(", "sun3D: function(", "crowd: function(", "z=-0.28"):
+        assert tok in html_3d, f"Token Round 3 hilang di HTML 3D: {tok!r}"
+
+    # 3. Ide SEO viral (mock chat_completion)
+    mock_seo = '[{"title":"Kenapa Uang Bisa Hilang Pelan-pelan?","hook":"Inflasi diam-diam memakan tabunganmu!","keywords":["inflasi","uang","keuangan"],"viral_score":93,"best_style":12}]'
+    with patch("app.ai.chat_completion", return_value=(mock_seo, "mock")):
+        ideas = generate_viral_seo_ideas(niche="sains", language="en", count=5)
+    assert ideas and ideas[0]["title"] and ideas[0]["keywords"] and ideas[0]["viral_score"] >= 75
+
+    # 4. Sekuel nyambung membaca script Part 1 & mengembalikan continuity_brief
+    mock_seq = '{"sequel_title":"Rahasia Klorofil Saat Malam Hari","hook":"Di Part 1 kita bahas matahari, lalu bagaimana malam hari?","continuity_brief":"Lanjutkan proses fotosintesis dari Part 1 menuju respirasi malam."}'
+    with patch("app.ai.chat_completion", return_value=(mock_seq, "mock")):
+        sq = generate_sequel_topic(
+            "Bagaimana matahari dan tanaman memberi makanan?",
+            parent_script="Matahari menyinari daun hijau agar tanaman memasak glukosa.",
+            language="id",
+        )
+    assert sq.get("continuity_brief") and sq.get("sequel_title")
+
+    # 5. Fallback sendVideo -> sendDocument + callbacks bahasa & SEO
+    tmp_dir = ROOT / "data" / "output" / "_test_round3_autosend"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    fake_mp4 = tmp_dir / "video-final.mp4"
+    fake_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"0" * 2048)
+    old_state = STATE_FILE.read_bytes() if STATE_FILE.exists() else None
+    try:
+        tg = TelegramShortsAgent(token="dummy_token_test")
+        calls = []
+
+        def _fake_api(method, data=None, files=None, timeout=None):
+            calls.append((method, data))
+            if method == "sendVideo":
+                return None
+            if method == "sendDocument":
+                return {"message_id": 101}
+            return {"message_id": 102}
+
+        tg.api_call = _fake_api
+        with patch("time.sleep"):
+            ok = tg.send_video(12345, fake_mp4, caption="Tes kirim")
+        assert ok is True, "send_video harus fallback ke sendDocument dan return True!"
+        assert sum(1 for m, _ in calls if m == "sendVideo") == 3
+        assert any(m == "sendDocument" for m, _ in calls)
+
+        tg.handle_callback(12345, "lang_en")
+        assert tg.language == "en"
+        tg.handle_callback(12345, "lang_ja")
+        assert tg.language == "ja"
+        with patch("app.ai.chat_completion", return_value=(mock_seo, "mock")):
+            tg.handle_callback(12345, "seo_ideas")
+        assert any("SEO" in str((d or {}).get("text", "")) for m, d in calls if m == "sendMessage")
+        tg.upload_queue.stop(wait=True, timeout=3.0)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        if old_state is None:
+            STATE_FILE.unlink(missing_ok=True)
+        else:
+            STATE_FILE.write_bytes(old_state)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1783,4 +1870,5 @@ if __name__ == "__main__":
     test_multi_account_social_vault_and_upload_queue()
     test_voice_thumbnail_multiact_and_ratios()
     test_turbo_cover_picker_style_guides_nala_duration_and_sequel()
+    test_round3_lang_seo_zoom_kokbisa_autosend()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

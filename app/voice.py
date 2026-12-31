@@ -417,17 +417,39 @@ def _gemini_tts(text: str, out_path: Path) -> str:
     return f"saved via Gemini Native TTS ({used_model}, {voice_name}, {len(chunks)} bagian): {out_path.name}"
 
 
+LANGUAGE_PRESETS: dict[str, tuple[str, str]] = {
+    "id": ("Indonesia", "Bahasa Indonesia"),
+    "en": ("English", "Bahasa Inggris"),
+    "zh": ("中文 (China)", "Bahasa Mandarin"),
+    "ja": ("日本語 (Jepang)", "Bahasa Jepang"),
+}
+
+LANGUAGE_EDGE_VOICES: dict[str, tuple[str, str]] = {
+    "id": ("id-ID-ArdiNeural", "id-ID-GadisNeural"),
+    "en": ("en-US-AndrewNeural", "en-US-AriaNeural"),
+    "zh": ("zh-CN-YunxiNeural", "zh-CN-XiaoxiaoNeural"),
+    "ja": ("ja-JP-KeitaNeural", "ja-JP-NanamiNeural"),
+}
+
+
 def _edge_tts(text: str, out_path: Path, timings_path: Path | None = None,
               rate_override: str | None = None,
-              beat_speakers: list[str] | None = None) -> tuple[str, list[dict]]:
-    """TTS gratis Bahasa Indonesia asli (id-ID-ArdiNeural / id-ID-GadisNeural) mengalir natural + WordBoundary."""
+              beat_speakers: list[str] | None = None,
+              language: str = "id") -> tuple[str, list[dict]]:
+    """TTS gratis natural multi-bahasa (id/en/zh/ja) + WordBoundary milidetik."""
     try:
         import edge_tts
     except ImportError as exc:
         raise ValueError("edge_tts_not_installed: jalankan pip install edge-tts") from exc
 
-    voice_narrator = env("EDGE_TTS_VOICE").strip() or "id-ID-ArdiNeural"
-    voice_momo = env("EDGE_TTS_MOMO_VOICE").strip() or "id-ID-GadisNeural"
+    lang = str(language or "id").strip().lower()
+    if lang not in LANGUAGE_EDGE_VOICES:
+        lang = "id"
+    if lang == "id":
+        voice_narrator = env("EDGE_TTS_VOICE").strip() or LANGUAGE_EDGE_VOICES["id"][0]
+        voice_momo = env("EDGE_TTS_MOMO_VOICE").strip() or LANGUAGE_EDGE_VOICES["id"][1]
+    else:
+        voice_narrator, voice_momo = LANGUAGE_EDGE_VOICES[lang]
     dialogue_flag = (env("VOICE_DIALOGUE") or "false").strip().lower()
     dialogue_enabled = dialogue_flag in ("1", "true", "on", "yes", "ya")
 
@@ -600,22 +622,23 @@ def _edge_tts(text: str, out_path: Path, timings_path: Path | None = None,
     )
 
 
-def _gtts(text: str, out_path: Path) -> str:
+def _gtts(text: str, out_path: Path, language: str = "id") -> str:
     """Fallback darurat gratis via Google Translate TTS."""
     try:
         from gtts import gTTS
     except ImportError as exc:
         raise ValueError("gtts_not_installed: jalankan pip install gTTS") from exc
 
+    g_lang = {"id": "id", "en": "en", "zh": "zh-CN", "ja": "ja"}.get(str(language or "id").strip().lower(), "id")
     chunks = split_text(text, max_chars=900)
     with tempfile.TemporaryDirectory() as tmp:
         parts = []
         for i, chunk in enumerate(chunks):
             part = Path(tmp) / f"part_{i}.mp3"
-            gTTS(text=chunk, lang="id", slow=False).save(str(part))
+            gTTS(text=chunk, lang=g_lang, slow=False).save(str(part))
             parts.append(part)
         _concat_mp3(parts, out_path)
-    return f"saved via Google TTS ({len(chunks)} bagian, gratis): {out_path.name}"
+    return f"saved via Google TTS ({g_lang}, {len(chunks)} bagian, gratis): {out_path.name}"
 
 
 def make_voiceover_with_timings(
@@ -624,14 +647,18 @@ def make_voiceover_with_timings(
     timings_path: Path | None = None,
     rate_override: str | None = None,
     beat_speakers: list[str] | None = None,
+    language: str = "id",
 ) -> tuple[str, list[dict]]:
     """Hasilkan voiceover MP4/MP3 sekaligus word-level timestamps milidetik."""
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     target_timings = timings_path or (out_path.parent / "word_timings.json")
+    lang = str(language or "id").strip().lower()
+    if lang not in LANGUAGE_PRESETS:
+        lang = "id"
     provider = (env("VOICE_PROVIDER") or "auto").lower()
 
-    if provider in ("elevenlabs", "auto"):
+    if provider in ("elevenlabs", "auto") and lang == "id":
         try:
             status = _elevenlabs(text, out_path)
             from .subtitles import extract_word_timestamps
@@ -648,7 +675,7 @@ def make_voiceover_with_timings(
 
     gemini_flag = env("GEMINI_TTS_ENABLED").strip().lower()
     use_gemini_auto = bool(env("GEMINI_API_KEY").strip()) and gemini_flag in ("1", "true", "on", "yes", "ya")
-    if provider == "gemini" or (provider == "auto" and use_gemini_auto):
+    if (provider == "gemini" or (provider == "auto" and use_gemini_auto)) and lang == "id":
         try:
             status = _gemini_tts(text, out_path)
             from .subtitles import extract_word_timestamps
@@ -659,7 +686,7 @@ def make_voiceover_with_timings(
         except Exception as exc:
             print(f"[Voice] Gemini TTS tidak tersedia ({exc}), beralih ke Edge TTS Indonesia...")
 
-    if provider in ("edge", "auto", "gemini"):
+    if provider in ("edge", "auto", "gemini") or lang != "id":
         try:
             return _edge_tts(
                 text,
@@ -667,13 +694,14 @@ def make_voiceover_with_timings(
                 timings_path=target_timings,
                 rate_override=rate_override,
                 beat_speakers=beat_speakers,
+                language=lang,
             )
         except Exception as exc:
             print(f"[Voice] Edge TTS gagal ({exc}), mencoba gTTS...")
 
-    if provider in ("gtts", "auto") or (env("ALLOW_GTTS_FALLBACK") or "").lower() == "true":
+    if provider in ("gtts", "auto") or (env("ALLOW_GTTS_FALLBACK") or "").lower() == "true" or lang != "id":
         try:
-            status = _gtts(text, out_path)
+            status = _gtts(text, out_path, language=lang)
             from .subtitles import extract_word_timestamps
             dur = _probe_audio_duration(out_path)
             words = extract_word_timestamps(None, script_text=text, total_seconds=dur)

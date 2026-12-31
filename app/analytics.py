@@ -343,48 +343,63 @@ def get_analytics_summary() -> dict:
     }
 
 
-def generate_sequel_topic(original_topic: str, exclude_titles: Optional[list[str]] = None) -> dict:
-    """Hasilkan topik lanjutan sekuel (Part 2) baru yang segar via chat_completion (Gemini/Groq/dsb)."""
+def generate_sequel_topic(
+    original_topic: str,
+    exclude_titles: Optional[list[str]] = None,
+    parent_script: str = "",
+    language: str = "id",
+) -> dict:
+    """Hasilkan topik lanjutan sekuel (Part 2) yang BENAR-BENAR nyambung dengan isi naskah Part 1."""
     from .ai import chat_completion, _clean_json_response
     import random
 
     excludes = [t.strip() for t in (exclude_titles or []) if str(t).strip()]
     excl_note = f"\nJANGAN ulangi/mirip dengan judul sebelumnya: {excludes}" if excludes else ""
+    script_ctx = f"\nRINGKASAN ISI PART 1 (WAJIB NYAMBUNG & LANJUTKAN DARI SINI!):\n{parent_script[:900]}\n" if parent_script.strip() else ""
+    lang = str(language or "id").strip().lower()
+    lang_note = {
+        "en": "Write sequel_title, hook, and continuity_brief in natural English.",
+        "zh": "请用简体中文写出 sequel_title、hook 和 continuity_brief。",
+        "ja": "sequel_title・hook・continuity_briefは自然な日本語で書いてください。",
+    }.get(lang, "Tulis sequel_title, hook, dan continuity_brief dalam Bahasa Indonesia natural.")
     prompt = (
-        f"Topik video edukasi/viral sebelumnya: '{original_topic}'.\n"
-        "Buatkan 1 TOPIK LANJUTAN BARU (sudut pandang segar, BUKAN sekadar menambahkan kata 'Bagian 2' atau mengulang judul lama!) "
-        "yang masih berhubungan erat, memicu rasa penasaran tinggi, dan layak jadi video berikutnya."
-        f"{excl_note}\n"
-        'Kembalikan HANYA JSON valid: {"sequel_title": "Judul Topik Baru (maks 68 huruf)", "hook": "Kalimat hook pembuka 0-3 detik"}'
+        f"Topik video Part 1 sebelumnya: '{original_topic}'.{script_ctx}\n"
+        "Buatkan 1 TOPIK SEKUEL PART 2 yang **100% NYAMBUNG** langsung melanjutkan pertanyaan/twist/konsep terakhir dari Part 1 ke level berikutnya (BUKAN topik acak yang putus hubungan!). "
+        "Jangan sekadar menambahkan 'Bagian 2:' di depan judul lama."
+        f"{excl_note}\n{lang_note}\n"
+        'Kembalikan HANYA JSON valid: {"sequel_title": "Judul Part 2 Baru (maks 68 huruf)", "hook": "Hook pembuka yang menyebut singkat Part 1 lalu membuka misteri baru", "continuity_brief": "1-2 kalimat panduan agar naskah Part 2 menyambung langsung dari Part 1"}'
     )
     try:
         raw, _lbl = chat_completion(
             [
-                {"role": "system", "content": "Kamu content strategist video pendek Indonesia. Balas JSON valid saja."},
+                {"role": "system", "content": "Kamu serial content strategist video edukasi pendek. Balas JSON valid saja."},
                 {"role": "user", "content": prompt},
             ],
             json_mode=True,
-            temperature=0.88,
+            temperature=0.78,
             timeout_base=30,
         )
         parsed = json.loads(_clean_json_response(raw))
         st = str(parsed.get("sequel_title") or "").strip()
         hk = str(parsed.get("hook") or "").strip()
+        cb = str(parsed.get("continuity_brief") or "").strip()
         if st and st.lower() != original_topic.strip().lower():
-            return {"sequel_title": st[:110], "hook": hk[:160]}
+            return {
+                "sequel_title": st[:110],
+                "hook": hk[:160],
+                "continuity_brief": cb[:260] or f"Lanjutkan langsung fakta utama dari Part 1 '{original_topic}'.",
+            }
     except Exception:
         pass
 
-    # Fallback cerdas bervariasi (tidak lagi teks kaku yang sama terus)
     core = re.sub(r"^(?:mengapa|kenapa|bagaimana|apakah)\s+", "", (original_topic or "").strip(), flags=re.IGNORECASE).rstrip("?!.")
     templates = [
-        (f"Fakta Mengejutkan di Balik {core} yang Jarang Dibahas", f"Setelah tahu soal {core}, ternyata ada sisi lain yang bikin kaget!"),
-        (f"Kesalahan Umum Soal {core} yang Masih Sering Terjadi", f"Banyak orang salah paham soal {core}. Cek apakah kamu termasuk!"),
-        (f"Perbandingan Unik: {core} vs Versi Ekstremnya di Dunia", f"Kalau tadi kita bahas {core}, sekarang lihat versi yang jauh lebih ekstrem!"),
-        (f"Dampak Tersembunyi dari {core} untuk Kehidupan Sehari-hari", f"Kelihatannya sepele, tapi {core} ternyata punya efek besar ini!"),
+        (f"Lanjutan {core}: Sisi Lain yang Belum Terjawab", f"Di Part 1 kita bahas {core} — tapi masih ada rahasia besar yang belum kita buka!", f"Sambung langsung dari Part 1 tentang {original_topic}; jawab pertanyaan lanjutan yang paling sering ditanyakan penonton."),
+        (f"Kesalahan Fatal Soal {core} Setelah Tahu Faktanya", f"Setelah tahu fakta {core} sebelumnya, justru banyak orang melakukan kesalahan ini!", f"Mulai dengan merujuk singkat temuan Part 1 '{original_topic}', lalu bahas kesalahan praktis & solusinya."),
+        (f"Bukti Nyata {core} di Dunia yang Jarang Orang Sadari", f"Kalau Part 1 tadi bikin kaget soal {core}, lihat contoh nyatanya sekarang!", f"Lanjutkan langsung konsep Part 1 '{original_topic}' dengan 2-3 contoh nyata sehari-hari."),
     ]
-    title, hook = random.choice(templates)
-    return {"sequel_title": title[:110], "hook": hook[:160]}
+    title, hook, cb = random.choice(templates)
+    return {"sequel_title": title[:110], "hook": hook[:160], "continuity_brief": cb}
 
 
 def format_daily_dispatch_report() -> str:

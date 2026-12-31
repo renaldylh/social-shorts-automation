@@ -416,8 +416,6 @@ class StudioToolbox:
                 else ""
             )
 
-            if (out_dir / "cover.jpg").exists():
-                self.bot.send_photo(self.chat_id, out_dir / "cover.jpg", caption=f"🖼️ <b>Cover</b> — {E(title)}")
             if final_video.exists():
                 self.bot.send_video(
                     self.chat_id,
@@ -425,6 +423,8 @@ class StudioToolbox:
                     caption=f"🎬 <b>{E(title)}</b>\n{audit_line}",
                     reply_markup=self.bot.video_hub_keyboard(out_dir),
                 )
+            if (out_dir / "cover.jpg").exists():
+                self.bot.send_photo(self.chat_id, out_dir / "cover.jpg", caption=f"🖼️ <b>Cover</b> — {E(title)}")
 
             return {
                 "status": "ok",

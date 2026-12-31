@@ -794,6 +794,7 @@ var H = {
     var th = String(theme || "meadow").toLowerCase();
     H._envBuilt = true;
     H._isCozyRoom = false;
+    H._hasBackWall = false;
     var g = H.group(world, 0, 0, 0);
     var skyHex = th === "ocean" || th === "archipelago" ? 0x7dd3fc : (th === "room" ? 0xfff3d6 : (th === "mountain" ? 0x99d9ff : 0xaee2ff));
     H.setSky(o.sky || skyHex, 62, 165);
@@ -840,6 +841,7 @@ var H = {
       return { group: g, clouds: clouds, water: water, update: updOcean };
     }
     if (th === "room"){
+      H._hasBackWall = true;
       var fTex = H.checkerTex("#f2dfbc", "#e4c99b", 10);
       H.plane(g, 80, 80, 0, 0, 0, 0xe8d8ae, { mat: new THREE.MeshStandardMaterial({ map: fTex, roughness: 0.78 }) });
       H.box(g, 42, 16, 0.6, 0, 8, -14, 0xfff8eb, { cast: false, roughness: 0.92 });
@@ -1620,144 +1622,145 @@ var H = {
     return g;
   },
   nalaChar: function(p, x, y, z, o){
+    // Gaya minimalis flat-geometris ala "Kok Bisa?" (bukan Disney/glossy)
     o = o || {};
     var ch = String(o.preset || (o.nala === false ? "raka" : ((DATA && DATA.character) || "nala"))).toLowerCase().trim();
     var styles = {
-      nala: { head: 0x63d6ae, body: 0x2fae8a, shoe: 0xff8a1e, collar: 0xff8a1e, leaf: true },
-      raka: { head: 0xf4c29f, body: 0x2563eb, shoe: 0x1e293b, hair: 0x1f2937, collar: 0x60a5fa },
-      siti: { head: 0xf6c9aa, body: 0x0d9488, shoe: 0x115e59, hijab: 0x14b8a6, dress: true, collar: 0x99f6e4 },
-      prof: { head: 0xf1c2a0, body: 0xf8fafc, shoe: 0x334155, hair: 0xcbd5e1, glasses: true, collar: 0x475569, tie: 0xdc2626 },
-      koko: { head: 0xf5c5a3, body: 0xfacc15, shoe: 0xb91c1c, cap: 0xef4444, collar: 0xf97316 },
-      robo: { head: 0x94a3b8, body: 0x0284c7, shoe: 0x1e293b, robot: true, collar: 0x38bdf8 }
+      nala: { head: 0xfde2c8, body: 0x0ea5e9, pants: 0x1e293b, shoe: 0x0f172a, collar: 0xffffff, hair: 0x1e293b, badge: 0xfacc15 },
+      raka: { head: 0xf4c29f, body: 0x2563eb, pants: 0x1e293b, shoe: 0x0f172a, hair: 0x0f172a, collar: 0xe2e8f0 },
+      siti: { head: 0xf6d0b4, body: 0x0d9488, pants: 0x134e4a, shoe: 0x0f172a, hijab: 0x14b8a6, dress: true, collar: 0xf0fdfa },
+      prof: { head: 0xf2c9aa, body: 0xf8fafc, pants: 0x334155, shoe: 0x1e293b, hair: 0xcbd5e1, glasses: true, collar: 0x94a3b8, tie: 0xe11d48 },
+      koko: { head: 0xf5c5a3, body: 0xf59e0b, pants: 0x1e293b, shoe: 0x991b1b, cap: 0xef4444, collar: 0xfef3c7 },
+      robo: { head: 0x94a3b8, body: 0x0284c7, pants: 0x1e293b, shoe: 0x0f172a, robot: true, collar: 0x38bdf8 }
     };
     var cfg = styles[ch] || styles.nala;
     var g = H.group(p, x || 0, y || 0, z || 0);
     g.scale.setScalar(o.scale || 1);
     var headCol = o.head || cfg.head;
     var bodyCol = o.body || cfg.body;
+    var pantsCol = cfg.pants || 0x1e293b;
     var shoeCol = o.shoe || cfg.shoe;
     var useDress = o.dress != null ? !!o.dress : !!cfg.dress;
+    var matte = function(col, r){ return H.mat(col, { plain: true, roughness: r == null ? 0.88 : r, metalness: 0.0 }); };
     var body = H.group(g, 0, 0, 0);
-    H.cyl(body, useDress ? 0.56 : 0.70, useDress ? 0.96 : 0.84, 1.24, 0, 0.68, 0, bodyCol, { seg: 18, roughness: cfg.robot ? 0.28 : 0.65, metalness: cfg.robot ? 0.55 : 0.04 });
-    H.sphere(body, 0.54, 0, 0.74, 0.44, cfg.robot ? 0xe0f2fe : 0xfff1d6, { sy: 1.02, sz: 0.5, seg: 16, segY: 12 });
-    if (cfg.tie){ H.cone(body, 0.14, 0.62, 0, 0.88, 0.76, cfg.tie, { rx: Math.PI, seg: 8, cast: false }); }
-    var head = H.group(body, 0, 1.95, 0);
+    // Kaki silinder ramping minimalis ala Kok Bisa
+    [-0.24, 0.24].forEach(function(lx){
+      H.cyl(body, 0.13, 0.12, 0.62, lx, 0.34, 0, pantsCol, { mat: matte(pantsCol, 0.9), seg: 12 });
+      H.box(body, 0.28, 0.13, 0.42, lx, 0.07, 0.08, shoeCol, { mat: matte(shoeCol, 0.85) });
+    });
+    // Torso kapsul/trapesium bersih tanpa syal tebal
+    H.cyl(body, useDress ? 0.48 : 0.46, useDress ? 0.78 : 0.52, 1.08, 0, 1.08, 0, bodyCol, { mat: cfg.robot ? H.mat(bodyCol, { plain: true, roughness: 0.32, metalness: 0.5 }) : matte(bodyCol, 0.85), seg: 18 });
+    H.cyl(body, 0.32, 0.36, 0.12, 0, 1.62, 0, cfg.collar, { mat: matte(cfg.collar, 0.82), seg: 16, cast: false });
+    if (cfg.tie){ H.cone(body, 0.10, 0.52, 0, 1.24, 0.49, cfg.tie, { mat: matte(cfg.tie, 0.8), rx: Math.PI, seg: 6, cast: false }); }
+    if (cfg.badge){ H.cyl(body, 0.12, 0.12, 0.06, 0.20, 1.28, 0.47, cfg.badge, { mat: matte(cfg.badge, 0.6), rx: Math.PI / 2, seg: 14, cast: false }); }
+    var head = H.group(body, 0, 2.28, 0);
     if (cfg.robot){
-      H.box(head, 1.62, 1.42, 1.38, 0, 0, 0, headCol, { roughness: 0.22, metalness: 0.68 });
-      H.box(head, 1.32, 0.58, 0.16, 0, 0.12, 0.68, 0x0f172a, { roughness: 0.15, metalness: 0.4, cast: false });
-      H.cyl(head, 0.05, 0.05, 0.58, 0, 0.96, 0, 0x64748b, { seg: 10 });
-      H.sphere(head, 0.18, 0, 1.28, 0, 0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 0.95, seg: 12, segY: 10, cast: false });
+      H.box(head, 1.26, 1.08, 1.08, 0, 0, 0, headCol, { roughness: 0.26, metalness: 0.62 });
+      H.box(head, 1.02, 0.44, 0.12, 0, 0.08, 0.54, 0x0f172a, { roughness: 0.15, metalness: 0.4, cast: false });
+      H.cyl(head, 0.04, 0.04, 0.46, 0, 0.76, 0, 0x64748b, { seg: 10 });
+      H.sphere(head, 0.14, 0, 1.02, 0, 0x38bdf8, { emissive: 0x38bdf8, emissiveIntensity: 0.9, seg: 12, segY: 10, cast: false });
     } else {
-      H.sphere(head, 0.95, 0, 0, 0, headCol, { sy: 0.96, sz: 0.94, seg: 20, segY: 16, plain: true, roughness: 0.58 });
+      H.sphere(head, 0.78, 0, 0, 0, headCol, { mat: matte(headCol, 0.86), sy: 1.02, sz: 0.96, seg: 24, segY: 18 });
     }
     var eyes = [], brows = [];
-    [-0.33, 0.33].forEach(function(ex){
-      var eCol = cfg.robot ? 0x38bdf8 : 0x1c2422;
-      var e = H.sphere(head, cfg.robot ? 0.14 : 0.16, ex, 0.11, cfg.robot ? 0.74 : 0.84, eCol, { sy: cfg.robot ? 0.95 : 1.32, sz: 0.55, seg: 12, segY: 10, emissive: cfg.robot ? 0x38bdf8 : 0x000000, emissiveIntensity: cfg.robot ? 0.9 : 0, cast: false });
+    [-0.24, 0.24].forEach(function(ex){
+      var eCol = cfg.robot ? 0x38bdf8 : 0x0f172a;
+      // Mata titik/oval bersih khas Kok Bisa (tanpa blush Disney)
+      var e = H.sphere(head, cfg.robot ? 0.10 : 0.095, ex, 0.06, cfg.robot ? 0.59 : 0.71, eCol, { mat: matte(eCol, cfg.robot ? 0.2 : 0.55), sy: cfg.robot ? 0.9 : 1.38, sz: 0.45, seg: 12, segY: 10, cast: false });
       eyes.push(e);
       if (!cfg.robot){
-        H.sphere(head, 0.052, ex - 0.04, 0.22, 0.95, 0xffffff, { seg: 8, segY: 6, cast: false });
-        var b = H.box(head, 0.30, 0.065, 0.06, ex, 0.45, 0.86, cfg.hair || 0x2c3a36, { cast: false });
+        var b = H.box(head, 0.22, 0.045, 0.04, ex, 0.29, 0.70, cfg.hair || 0x1e293b, { mat: matte(cfg.hair || 0x1e293b, 0.85), cast: false });
         brows.push(b);
-        H.sphere(head, 0.15, ex * 1.72, -0.25, 0.76, 0xffa8a0, { sx: 1.15, sy: 0.68, sz: 0.4, seg: 10, segY: 8, cast: false });
       }
     });
-    var mouth = H.sphere(head, 0.12, 0, -0.38, cfg.robot ? 0.70 : 0.88, cfg.robot ? 0x38bdf8 : 0x7a2e22, { sx: 1.25, sy: 0.58, sz: 0.35, seg: 12, segY: 8, emissive: cfg.robot ? 0x0284c7 : 0x000000, emissiveIntensity: cfg.robot ? 0.7 : 0, cast: false });
+    var mouth = H.box(head, 0.24, 0.055, 0.05, 0, -0.22, cfg.robot ? 0.57 : 0.72, cfg.robot ? 0x38bdf8 : 0x1e293b, { mat: matte(cfg.robot ? 0x38bdf8 : 0x1e293b, 0.65), cast: false });
     var arms = [];
     [-1, 1].forEach(function(s){
-      var ag = H.group(body, s * 0.76, 1.22, 0.08);
-      H.cyl(ag, 0.17, 0.15, 0.66, 0, -0.38, 0, bodyCol, { seg: 12, roughness: cfg.robot ? 0.28 : 0.65, metalness: cfg.robot ? 0.55 : 0.04 });
-      H.sphere(ag, 0.20, 0, -0.78, 0, headCol, { seg: 12, segY: 10 });
-      ag.rotation.z = s * 0.35; arms.push(ag);
-      H.sphere(body, 0.28, s * 0.38, 0.12, 0.32, shoeCol, { sx: 1.12, sy: 0.55, sz: 1.4, seg: 12, segY: 8 });
+      var ag = H.group(body, s * 0.56, 1.48, 0.02);
+      H.cyl(ag, 0.11, 0.10, 0.72, 0, -0.34, 0, bodyCol, { mat: matte(bodyCol, 0.85), seg: 12 });
+      H.sphere(ag, 0.125, 0, -0.74, 0, headCol, { mat: matte(headCol, 0.86), seg: 12, segY: 10 });
+      ag.rotation.z = s * 0.22; arms.push(ag);
     });
-    var leaves = [];
-    if (cfg.leaf){
-      H.torus(body, 0.66, 0.21, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
-      H.cyl(head, 0.04, 0.055, 0.46, 0, 1.05, 0, 0x2f8f57, { seg: 8 });
-      [-1, 1].forEach(function(s){
-        var lf = H.sphere(head, 0.30, s * 0.28, 1.34, 0, 0x3fbf72, { sx: 1.4, sy: 0.48, sz: 0.75, rz: s * 0.58, seg: 12, segY: 8 });
-        leaves.push(lf);
-      });
-    } else if (cfg.hijab){
-      H.sphere(head, 1.04, 0, 0.08, -0.18, cfg.hijab, { sx: 1.04, sy: 1.08, sz: 1.04, seg: 18, segY: 14 });
-      H.cyl(body, 0.88, 0.98, 0.42, 0, 1.24, -0.05, cfg.hijab, { seg: 18 });
+    if (cfg.hijab){
+      // Hijab membingkai kepala dari belakang (z=-0.28) agar wajah, mata & hidung 100% bersih tanpa clipping
+      H.sphere(head, 0.90, 0, 0.06, -0.28, cfg.hijab, { mat: matte(cfg.hijab, 0.88), sx: 1.04, sy: 1.08, sz: 0.94, seg: 20, segY: 14 });
+      H.cyl(body, 0.56, 0.68, 0.34, 0, 1.66, -0.08, cfg.hijab, { mat: matte(cfg.hijab, 0.88), seg: 18, cast: false });
     } else if (cfg.cap){
-      H.sphere(head, 0.96, 0, 0.30, -0.04, cfg.cap, { sx: 1.02, sy: 0.68, sz: 1.04, seg: 18, segY: 12 });
-      H.box(head, 1.25, 0.12, 0.72, 0, 0.22, 0.82, cfg.cap, { cast: false });
-      H.torus(body, 0.68, 0.18, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
+      H.sphere(head, 0.80, 0, 0.26, -0.06, cfg.cap, { mat: matte(cfg.cap, 0.86), sx: 1.02, sy: 0.66, sz: 1.02, seg: 18, segY: 12 });
+      H.box(head, 0.98, 0.09, 0.54, 0, 0.22, 0.66, cfg.cap, { mat: matte(cfg.cap, 0.86), cast: false });
     } else if (cfg.hair){
-      H.sphere(head, 0.96, 0, 0.36, -0.12, cfg.hair, { sx: 1.02, sy: 0.68, sz: 1.02, seg: 16, segY: 12 });
-      H.torus(body, 0.68, 0.17, 0, 1.24, 0, cfg.collar, { rx: Math.PI / 2.15, seg: 20 });
+      H.sphere(head, 0.80, 0, 0.28, -0.14, cfg.hair, { mat: matte(cfg.hair, 0.9), sx: 1.02, sy: 0.68, sz: 0.98, seg: 18, segY: 12 });
     }
     if (o.glasses || cfg.glasses){
-      [-0.33, 0.33].forEach(function(ex){ H.torus(head, 0.27, 0.04, ex, 0.11, 0.90, 0x334155, { seg: 18, cast: false }); });
-      H.box(head, 0.18, 0.045, 0.05, 0, 0.14, 0.92, 0x334155, { cast: false });
+      [-0.24, 0.24].forEach(function(ex){ H.torus(head, 0.20, 0.032, ex, 0.06, 0.74, 0x0f172a, { seg: 18, cast: false }); });
+      H.box(head, 0.12, 0.036, 0.04, 0, 0.08, 0.75, 0x0f172a, { cast: false });
     }
     var curExpr = o.expr || "senyum", talking = !!o.talking, seed = (x || 0) * 1.7 + (z || 0);
     _autoUpdaters.push(function(t){
-      var blink = ((t + Math.abs(seed)) % 3.3) > 0.14 ? 1 : 0.12;
-      eyes.forEach(function(e){ e.scale.y = (cfg.robot ? 0.95 : 1.32) * blink; });
-      var sq = curExpr === "semangat" ? Math.sin(t * 8 + seed) * 0.05 : Math.sin(t * 3 + seed) * 0.02;
-      body.scale.set(1 + sq * 0.7, 1 - sq, 1 + sq * 0.7);
-      body.position.y = (curExpr === "semangat" ? Math.abs(Math.sin(t * 5 + seed)) * 0.18 : Math.abs(Math.sin(t * 3 + seed)) * 0.04);
-      head.rotation.z = Math.sin(t * 2.2 + seed) * 0.08 + (curExpr === "pikir" ? 0.14 : 0);
-      head.rotation.y = Math.sin(t * 1.7 + seed) * 0.14;
-      var mo = curExpr === "kaget" ? 0.95 : (talking ? 0.45 + Math.abs(Math.sin(t * 11)) * 0.55 : 0.32);
-      mouth.scale.set(curExpr === "kaget" ? 0.8 : 1.25, mo, 0.4);
-      brows.forEach(function(b, k){ b.position.y = curExpr === "kaget" ? 0.54 : (curExpr === "pikir" ? 0.49 : 0.45); b.rotation.z = (k ? -1 : 1) * (curExpr === "pikir" ? 0.25 : 0); });
-      arms[0].rotation.z = curExpr === "semangat" ? -2.35 + Math.sin(t * 7) * 0.3 : -0.45 + Math.sin(t * 2.8 + seed) * 0.18;
-      arms[1].rotation.z = curExpr === "semangat" ? 2.35 - Math.sin(t * 7) * 0.3 : 0.45 - Math.sin(t * 2.8 + seed) * 0.18;
-      leaves.forEach(function(lf, k){ lf.rotation.z = (k ? 1 : -1) * (0.58 + Math.sin(t * 4.2 + k) * 0.14); });
+      var blink = ((t + Math.abs(seed)) % 3.5) > 0.13 ? 1 : 0.12;
+      eyes.forEach(function(e){ e.scale.y = (cfg.robot ? 0.9 : 1.38) * blink; });
+      body.position.y = curExpr === "semangat" ? Math.abs(Math.sin(t * 5.2 + seed)) * 0.12 : Math.abs(Math.sin(t * 2.6 + seed)) * 0.03;
+      head.rotation.z = Math.sin(t * 2.0 + seed) * 0.05 + (curExpr === "pikir" ? 0.10 : 0);
+      head.rotation.y = Math.sin(t * 1.5 + seed) * 0.10;
+      var mo = curExpr === "kaget" ? 2.4 : (talking ? 0.9 + Math.abs(Math.sin(t * 12)) * 1.4 : 0.75);
+      mouth.scale.set(curExpr === "kaget" ? 0.65 : 1.0, mo, 1.0);
+      brows.forEach(function(b, k){ b.position.y = curExpr === "kaget" ? 0.36 : (curExpr === "pikir" ? 0.32 : 0.29); b.rotation.z = (k ? -1 : 1) * (curExpr === "pikir" ? 0.22 : 0); });
+      arms[0].rotation.z = curExpr === "semangat" ? -2.1 + Math.sin(t * 6.5) * 0.22 : -0.24 + Math.sin(t * 2.4 + seed) * 0.12;
+      arms[1].rotation.z = curExpr === "semangat" ? 2.1 - Math.sin(t * 6.5) * 0.22 : 0.24 - Math.sin(t * 2.4 + seed) * 0.12;
     });
     g.group = g; g.body = body; g.head = head; g.arms = arms;
     g.setExpr = function(expr, isTalk){ curExpr = expr || "senyum"; talking = !!isTalk; };
     return g;
   },
   cozyRoom: function(p, variant){
+    // Studio edukasi modern minimalis cerah ala "Kok Bisa?" (bukan interior Disney)
     var v = String(variant || "ruang").toLowerCase();
     var g = H.group(p || world, 0, 0, 0);
     if (H._envBuilt && !H._isCozyRoom){
-      // Dipanggil di dalam diorama luar: buat furnitur mini saja tanpa merusak langit/pemandangan!
-      H.box(g, 3.2, 0.14, 2.2, 0, 0.08, 0.2, 0xc94f4f, { cast: false });
-      H.box(g, 2.4, 0.18, 1.3, 0, 0.85, 0.2, 0xa86632);
-      H.box(g, 2.2, 0.65, 0.8, 0, 0.42, -0.9, 0x38bdf8);
+      H.box(g, 3.2, 0.14, 2.2, 0, 0.08, 0.2, 0x38bdf8, { cast: false });
+      H.box(g, 2.4, 0.18, 1.3, 0, 0.85, 0.2, 0xf1f5f9);
       return { group: g, tableY: 0.94, tableZ: 0.2 };
     }
     H._envBuilt = true;
     H._isCozyRoom = true;
-    H.setSky(0xf7d9ae, 42, 130);
-    hemi.color.setHex(0xfff2d8); hemi.groundColor.setHex(0x8a5a3a); hemi.intensity = 1.05;
-    sun.color.setHex(0xffe3b0); sun.intensity = 2.25;
-    var woodTex = H.checkerTex("#c98a52", "#b97a45", 8);
-    H.plane(g, 36, 36, 0, 0, 2, 0xc98a52, { mat: new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.82 }) });
-    var wallCol = v === "teras" ? 0xcfe8c0 : (v === "dapur" ? 0xf7dfae : 0xf3cf9f);
-    H.box(g, 24, 14, 0.35, 0, 7, -4.5, wallCol, { cast: false, roughness: 0.9 });
-    H.box(g, 24, 0.5, 0.42, 0, 0.25, -4.3, 0x9c5a2e, { cast: false });
-    H.cyl(g, 3.6, 3.6, 0.06, 0, 0.03, 1.2, 0xc94f4f, { seg: 24, sz: 0.72, cast: false });
-    H.cyl(g, 2.7, 2.7, 0.08, 0, 0.04, 1.2, 0xe8a13c, { seg: 24, sz: 0.72, cast: false });
-    var winG = H.group(g, -4.2, 5.2, -4.2);
-    H.box(winG, 3.4, 4.6, 0.16, 0, 0, 0, 0x8a4f24, { cast: false });
-    H.box(winG, 3.0, 4.2, 0.20, 0, 0, 0.03, 0xbfe8ff, { emissive: 0x93c5fd, emissiveIntensity: 0.25, cast: false });
-    H.box(winG, 0.12, 4.2, 0.24, 0, 0, 0.05, 0x8a4f24, { cast: false });
-    H.box(winG, 3.0, 0.12, 0.24, 0, 0, 0.05, 0x8a4f24, { cast: false });
-    H.sphere(winG, 0.42, -0.8, 1.35, 0.16, 0xffd23f, { cast: false });
-    var c1 = H.box(winG, 0.7, 4.7, 0.22, -1.85, 0, 0.18, 0xd95f43);
-    var c2 = H.box(winG, 0.7, 4.7, 0.22, 1.85, 0, 0.18, 0xd95f43);
-    var clk = H.group(g, 3.8, 6.2, -4.15);
-    H.cyl(clk, 0.82, 0.82, 0.16, 0, 0, 0, 0x7a3b12, { rx: Math.PI / 2, seg: 20 });
-    H.cyl(clk, 0.68, 0.68, 0.18, 0, 0, 0, 0xfff6e0, { rx: Math.PI / 2, seg: 20 });
-    var minH = H.box(clk, 0.07, 0.56, 0.05, 0, 0.16, 0.14, 0x333333);
-    H.box(g, 3.8, 0.22, 1.8, 0, 1.05, 2.2, 0xa86632);
-    [[-1.6, 1.5], [1.6, 1.5], [-1.6, 2.9], [1.6, 2.9]].forEach(function(lp){ H.box(g, 0.2, 1.0, 0.2, lp[0], 0.5, lp[1], 0x7a4a20); });
-    H.cyl(g, 0.45, 0.95, 0.95, 0, 8.6, -1.2, 0xffc46b, { emissive: 0xff9a3c, emissiveIntensity: 0.55, seg: 16, cast: false });
-    H.tree(g, -5.8, 0, -2.6, 0.95, 0x3f9d5d);
-    H.tree(g, 5.8, 0, -2.6, 0.95, 0x4fb36b);
+    H._hasBackWall = true;
+    var bgCol = v === "teras" ? 0xdbeafe : (v === "dapur" ? 0xfef9c3 : 0xeef6ff);
+    H.setSky(bgCol, 42, 130);
+    hemi.color.setHex(0xffffff); hemi.groundColor.setHex(0xcbd5e1); hemi.intensity = 1.25;
+    sun.color.setHex(0xffffff); sun.intensity = 1.85;
+    H.plane(g, 40, 40, 0, 0, 2, 0xe2e8f0, { mat: H.mat(0xe2e8f0, { plain: true, roughness: 0.95 }) });
+    var wallCol = v === "teras" ? 0xd1fae5 : (v === "dapur" ? 0xfef3c7 : 0xf8fafc);
+    var backWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(32, 16),
+      H.mat(wallCol, { plain: true, roughness: 0.95, side: THREE.FrontSide })
+    );
+    backWall.position.set(0, 8.0, -5.8);
+    backWall.castShadow = false; backWall.receiveShadow = true;
+    g.add(backWall);
+    H.box(g, 32, 0.36, 0.24, 0, 0.18, -5.65, 0x38bdf8, { plain: true, cast: false, roughness: 0.9 });
+    // Karpet geometris modern
+    H.cyl(g, 3.8, 3.8, 0.04, 0, 0.02, 1.2, 0xbae6fd, { plain: true, seg: 32, sz: 0.72, cast: false, roughness: 0.95 });
+    // Papan/Bingkai visual minimalis di dinding
+    var board = H.group(g, 0, 5.2, -5.56);
+    H.box(board, 6.2, 3.2, 0.12, 0, 0, 0, 0x0f172a, { plain: true, cast: false, roughness: 0.7 });
+    H.box(board, 5.9, 2.9, 0.14, 0, 0, 0.03, 0xffffff, { plain: true, cast: false, roughness: 0.85 });
+    H.box(board, 0.65, 1.1, 0.08, -1.6, -0.5, 0.12, 0x38bdf8, { plain: true, cast: false });
+    H.box(board, 0.65, 1.6, 0.08, -0.6, -0.25, 0.12, 0x0ea5e9, { plain: true, cast: false });
+    H.box(board, 0.65, 2.1, 0.08, 0.4, 0.0, 0.12, 0xfacc15, { plain: true, cast: false });
+    var chartBar = H.box(board, 0.65, 1.4, 0.08, 1.4, -0.35, 0.12, 0x10b981, { plain: true, cast: false });
+    // Meja studio putih-kayu bersih
+    H.box(g, 4.4, 0.18, 2.0, 0, 1.04, 2.2, 0xffffff, { plain: true, roughness: 0.65 });
+    H.box(g, 4.46, 0.06, 2.06, 0, 0.96, 2.2, 0xe2e8f0, { plain: true, roughness: 0.8 });
+    [[-1.9, 1.5], [1.9, 1.5], [-1.9, 2.9], [1.9, 2.9]].forEach(function(lp){ H.cyl(g, 0.08, 0.06, 0.96, lp[0], 0.48, lp[1], 0x64748b, { plain: true, seg: 10 }); });
+    // Tanaman hias pot kiri-kanan agar hidup
+    if (typeof H.plant === "function"){
+      H.plant(g, -5.0, 0, -2.5, 1.15, "pot");
+      H.plant(g, 5.0, 0, -2.5, 1.1, "flower");
+    }
     _autoUpdaters.push(function(t){
-      c1.rotation.z = Math.sin(t * 1.8) * 0.04; c2.rotation.z = -Math.sin(t * 1.8 + 1) * 0.04;
-      minH.rotation.z = -t * 0.35;
+      chartBar.scale.y = 0.75 + Math.sin(t * 2.2) * 0.28;
     });
-    return { group: g, tableY: 1.16, tableZ: 2.2 };
+    return { group: g, tableY: 1.13, tableZ: 2.2 };
   },
   _acts: {},
   _activeAct: -1,
@@ -2045,13 +2048,159 @@ var H = {
     g.group = g; g.anim = anim;
     return g;
   },
+  plant: function(p, x, y, z, s, kind){
+    var k = String(kind || "pot").toLowerCase();
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s == null ? 1 : s);
+    var leafG = H.group(g, 0, k === "bush" ? 0.15 : 0.72, 0);
+    if (k !== "bush"){
+      H.cyl(g, 0.42, 0.29, 0.62, 0, 0.31, 0, 0xc2410c, { plain: true, roughness: 0.78, seg: 16 });
+      H.cyl(g, 0.45, 0.43, 0.12, 0, 0.62, 0, 0xea580c, { plain: true, roughness: 0.75, seg: 16 });
+      H.cyl(g, 0.38, 0.36, 0.08, 0, 0.65, 0, 0x451a03, { plain: true, roughness: 0.95, seg: 14, cast: false });
+      H.cyl(leafG, 0.055, 0.075, k === "sprout" ? 0.55 : 0.95, 0, k === "sprout" ? 0.26 : 0.46, 0, 0x15803d, { plain: true, roughness: 0.7, seg: 8 });
+    }
+    var nLeaves = k === "sprout" ? 2 : (k === "bush" ? 7 : 6);
+    for (var i = 0; i < nLeaves; i++){
+      var ang = i / nLeaves * Math.PI * 2;
+      var ly = k === "sprout" ? 0.52 : (k === "bush" ? 0.28 + (i % 2) * 0.22 : 0.35 + (i % 3) * 0.24);
+      var lr = k === "bush" ? 0.32 : 0.24;
+      H.sphere(leafG, lr, Math.cos(ang) * (k === "sprout" ? 0.22 : 0.30), ly, Math.sin(ang) * (k === "sprout" ? 0.22 : 0.30), i % 2 ? 0x22c55e : 0x16a34a, {
+        plain: true, roughness: 0.68, sx: 1.55, sy: 0.32, sz: 0.85, ry: -ang, rz: 0.35, seg: 12, segY: 8
+      });
+    }
+    if (k === "flower"){
+      H.sphere(leafG, 0.14, 0, 1.05, 0, 0xfacc15, { plain: true, roughness: 0.5, seg: 12, segY: 10 });
+      for (var fi = 0; fi < 6; fi++){
+        var fa = fi / 6 * Math.PI * 2;
+        H.sphere(leafG, 0.14, Math.cos(fa) * 0.22, 1.05, Math.sin(fa) * 0.22, 0xf43f5e, { plain: true, roughness: 0.5, sx: 1.2, sy: 0.45, sz: 0.8, ry: -fa, seg: 10, segY: 8 });
+      }
+    }
+    var ph = (x || 0) * 0.9 + (z || 0) * 0.7;
+    _autoUpdaters.push(function(t){
+      leafG.rotation.z = Math.sin(t * 1.9 + ph) * 0.06;
+      leafG.rotation.x = Math.cos(t * 1.4 + ph) * 0.04;
+    });
+    g.group = g;
+    return g;
+  },
+  bowl: function(p, x, y, z, s, o){
+    // Mangkuk 3D dengan isi nyata di dalamnya agar saat zoom-in terlihat jelas!
+    o = o || {};
+    var fill = String(o.fill || "soup").toLowerCase();
+    var g = H.group(p, x || 0, y || 0, z || 0);
+    g.scale.setScalar(s == null ? 1 : s);
+    var bowlPts = [[0.01, 0.0], [0.46, 0.0], [0.56, 0.12], [0.78, 0.42], [0.92, 0.78], [0.86, 0.80], [0.72, 0.46], [0.48, 0.14], [0.01, 0.12]];
+    H.lathe(g, bowlPts, 0, 0, 0, o.color || 0xf8fafc, { plain: true, roughness: 0.28, metalness: 0.06, seg: 28, doubleSide: true });
+    H.torus(g, 0.89, 0.04, 0, 0.78, 0, o.rimColor || 0x0284c7, { rx: Math.PI / 2, seg: 28, plain: true, roughness: 0.35 });
+    var steam = [];
+    if (fill === "rice" || fill === "nasi"){
+      H.sphere(g, 0.72, 0, 0.62, 0, 0xfffef7, { plain: true, roughness: 0.85, sy: 0.56, seg: 20, segY: 14 });
+      for (var ri = 0; ri < 9; ri++){
+        var ra = ri / 9 * Math.PI * 2;
+        H.sphere(g, 0.09, Math.cos(ra) * 0.28, 0.90 + (ri % 2) * 0.06, Math.sin(ra) * 0.28, 0xfafaf0, { plain: true, roughness: 0.8, sx: 1.4, sy: 0.7, sz: 0.8, ry: ra, seg: 8, segY: 6, cast: false });
+      }
+    } else if (fill === "fruit" || fill === "buah"){
+      var fCols = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0xa855f7];
+      for (var fi = 0; fi < 5; fi++){
+        var fa = fi / 5 * Math.PI * 2;
+        H.sphere(g, 0.24, Math.cos(fa) * 0.36, 0.68 + (fi % 2) * 0.08, Math.sin(fa) * 0.36, fCols[fi], { plain: true, roughness: 0.36, seg: 14, segY: 12 });
+      }
+      H.sphere(g, 0.22, 0, 0.86, 0, 0xfacc15, { plain: true, roughness: 0.34, seg: 14, segY: 12 });
+    } else if (fill === "water" || fill === "air"){
+      H.cyl(g, 0.79, 0.74, 0.08, 0, 0.60, 0, 0x38bdf8, { transparent: true, opacity: 0.82, roughness: 0.14, seg: 24, cast: false });
+      H.torus(g, 0.42, 0.025, 0, 0.65, 0, 0xe0f2fe, { rx: Math.PI / 2, seg: 20, plain: true, cast: false });
+    } else if (fill === "seeds" || fill === "biji"){
+      H.cyl(g, 0.76, 0.68, 0.14, 0, 0.56, 0, 0x78350f, { plain: true, roughness: 0.92, seg: 22 });
+      for (var si = 0; si < 12; si++){
+        var sa = si / 12 * Math.PI * 2, sr = 0.18 + (si % 3) * 0.18;
+        H.sphere(g, 0.08, Math.cos(sa) * sr, 0.66, Math.sin(sa) * sr, si % 2 ? 0xd97706 : 0x451a03, { plain: true, roughness: 0.65, sx: 1.4, sy: 0.65, sz: 0.9, seg: 8, segY: 6, cast: false });
+      }
+    } else {
+      // soup / sup hangat dengan potongan wortel, daun bawang & uap mengepul
+      H.cyl(g, 0.79, 0.74, 0.08, 0, 0.62, 0, 0xd97706, { plain: true, roughness: 0.25, seg: 24, cast: false });
+      var topCols = [0xf97316, 0x22c55e, 0xfef08a, 0xef4444];
+      for (var ti = 0; ti < 10; ti++){
+        var ta = ti / 10 * Math.PI * 2 + 0.3, tr = 0.16 + (ti % 3) * 0.19;
+        H.sphere(g, 0.095, Math.cos(ta) * tr, 0.67, Math.sin(ta) * tr, topCols[ti % 4], { plain: true, roughness: 0.45, sy: 0.55, seg: 10, segY: 8, cast: false });
+      }
+      for (var st = 0; st < 3; st++){
+        steam.push(H.sphere(g, 0.16, (st - 1) * 0.26, 0.95 + st * 0.22, (st % 2 ? 0.14 : -0.1), 0xffffff, { plain: true, transparent: true, opacity: 0.58, seg: 10, segY: 8, cast: false }));
+      }
+    }
+    var ph = (x || 0) * 0.8 + (z || 0) * 0.5;
+    _autoUpdaters.push(function(t){
+      for (var k = 0; k < steam.length; k++){
+        var cy = ((t * 0.7 + k * 0.33 + ph) % 1.0);
+        steam[k].position.y = 0.86 + cy * 1.15;
+        steam[k].position.x = (k - 1) * 0.24 + Math.sin(t * 2.5 + k) * 0.09;
+        steam[k].scale.setScalar(0.6 + cy * 0.95);
+        steam[k].material.opacity = Math.max(0, 0.56 * (1 - cy));
+      }
+    });
+    g.group = g;
+    return g;
+  },
+  sun3D: function(p, x, y, z, s){
+    // Matahari 3D bersinar dengan korona & sinar berputar untuk zoom-in dramatis!
+    var g = H.group(p, x || 0, y || 6, z || -4);
+    g.scale.setScalar(s == null ? 1 : s);
+    H.sphere(g, 1.45, 0, 0, 0, 0xfde047, { emissive: 0xf59e0b, emissiveIntensity: 0.92, plain: true, roughness: 0.25, seg: 26, segY: 20, cast: false });
+    H.torus(g, 2.05, 0.08, 0, 0, 0, 0xfef08a, { emissive: 0xfacc15, emissiveIntensity: 0.75, seg: 32, cast: false });
+    var rays = H.group(g, 0, 0, 0);
+    for (var i = 0; i < 12; i++){
+      var a = i / 12 * Math.PI * 2;
+      H.cone(rays, 0.24, 0.95, Math.cos(a) * 2.15, Math.sin(a) * 2.15, 0, 0xfacc15, {
+        emissive: 0xf59e0b, emissiveIntensity: 0.72, plain: true, rz: a - Math.PI / 2, seg: 8, cast: false
+      });
+    }
+    _autoUpdaters.push(function(t){
+      rays.rotation.z = t * 0.45;
+      var sc = 1 + Math.sin(t * 2.8) * 0.045;
+      rays.scale.setScalar(sc);
+    });
+    g.group = g;
+    return g;
+  },
+  crowd: function(p, count, cx, cz, spread){
+    // Kumpulan NPC beragam agar panggung terasa ramai & hidup!
+    var n = Math.max(3, Math.min(10, Math.round(count || 5)));
+    var sp = spread == null ? 4.8 : spread;
+    var g = H.group(p, 0, 0, 0);
+    var shirts = [0xef4444, 0x2563eb, 0x10b981, 0xf59e0b, 0x8b5cf6, 0x06b6d4, 0xec4899];
+    var pants = [0x1e293b, 0x334155, 0x1e3a8a, 0x3f3f46];
+    var poses = ["wave", "talk", "cheer", "walk", "point"];
+    var list = [];
+    for (var i = 0; i < n; i++){
+      var ang = (i / n) * Math.PI * 2 + 0.35;
+      var r = sp * (0.58 + (i % 2) * 0.38);
+      var px = (cx || 0) + Math.cos(ang) * r;
+      var pz = (cz || 0) + Math.sin(ang) * r;
+      var npc = H.person(g, px, 0, pz, {
+        shirt: shirts[i % shirts.length],
+        pants: pants[i % pants.length],
+        female: i % 2 === 1,
+        hijab: i % 3 === 1 ? shirts[(i + 2) % shirts.length] : null,
+        hat: i % 4 === 0,
+        pose: poses[i % poses.length],
+        scale: 0.92 + (i % 3) * 0.07
+      });
+      if (npc && npc.group) npc.group.lookAt(cx || 0, 0, cz || 0);
+      list.push(npc);
+    }
+    g.group = g; g.people = list;
+    return g;
+  },
   trackCam: function(tx, ty, tz, azDeg, elDeg, dist, fov){
     H._camCalled = true;
-    var azr = (azDeg || 0) * Math.PI / 180;
-    var elr = clamp(elDeg == null ? 28 : elDeg, 16, 56) * Math.PI / 180;
-    var minDist = H._isCozyRoom ? 11.0 : 14.0;
-    var d = clamp(dist == null ? 22 : dist, minDist, 52);
-    var targetFov = clamp(fov == null ? 48 : fov, 42, 56);
+    var azFinal = azDeg || 0;
+    if (H._isCozyRoom || H._hasBackWall){
+      if (Math.abs(azFinal) > 52) azFinal = Math.sin(azFinal * Math.PI / 180) * 52;
+    }
+    var azr = azFinal * Math.PI / 180;
+    var elr = clamp(elDeg == null ? 26 : elDeg, 10, 58) * Math.PI / 180;
+    var minDist = H._isCozyRoom ? 7.5 : 8.5;
+    var d = clamp(dist == null ? 24 : dist, minDist, 56);
+    var targetFov = clamp(fov == null ? 48 : fov, 40, 58);
     if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov = targetFov; camera.updateProjectionMatrix(); }
     camera.position.set(
       tx + d * Math.sin(azr) * Math.cos(elr),
@@ -2103,11 +2252,15 @@ function updateOverlayUI(t){
   var ov = (Array.isArray(window.SCENE_META) && window.SCENE_META[idx]) || {};
   if (idx !== _lastScene){
     _lastScene = idx;
-    labelEl.textContent = String(ov.label || s.label || "POIN " + (idx + 1)).toUpperCase().slice(0, 28);
+    var rawLbl = String(ov.label || "").trim();
+    if (/^bonus(\s*\d+)?$/i.test(rawLbl)) rawLbl = "";
+    labelEl.textContent = String(rawLbl || s.label || "POIN " + (idx + 1)).toUpperCase().slice(0, 28);
     labelEl.style.background = ov.accent || s.accent || _accPalette[idx % _accPalette.length];
     chipEl.textContent = (idx + 1) + "/" + DATA.scenes.length;
     if (cueEl){
-      var vkw = String(ov.cue || s.visual_keyword || s.stat || "").toUpperCase().slice(0, 20);
+      var rawCue = String(ov.cue || "").trim();
+      if (/^bonus(\s*\d+)?$/i.test(rawCue)) rawCue = "";
+      var vkw = String(rawCue || s.visual_keyword || s.stat || "").toUpperCase().slice(0, 20);
       cueEl.textContent = vkw;
       cueEl.style.display = vkw ? "block" : "none";
       if (idx % 2 === 0){ cueEl.style.right = "4.2%"; cueEl.style.left = "auto"; }
@@ -2172,10 +2325,11 @@ function applyTime(t){
   }
   if (IS_RECORD && H._actJustSwitched) renderer.shadowMap.needsUpdate = true;
   if (!H._camCalled){
-    var azAuto = Math.sin(t * 0.42) * 28;
-    var elAuto = 26 + Math.sin(t * 0.31 + 0.8) * 7;
-    var dAuto = (si % 2 === 0) ? lerp(28, 17.5, smooth(0.0, 1.0, p)) : lerp(17.5, 28, smooth(0.0, 1.0, p));
-    H.trackCam(0, 1.6, 0, azAuto, elAuto, dAuto, 48);
+    var azAuto = Math.sin(t * 0.42) * 32;
+    var elAuto = 24 + Math.sin(t * 0.31 + 0.8) * 9;
+    var cycle = si % 3;
+    var dAuto = cycle === 0 ? lerp(36, 26, smooth(0.0, 1.0, p)) : (cycle === 1 ? lerp(26, 11.5, smooth(0.0, 1.0, p)) : lerp(11.5, 34, smooth(0.0, 1.0, p)));
+    H.trackCam(0, 1.8, 0, azAuto, elAuto, dAuto, 48);
   }
   if (_transFxEl){
     var dtBeat = t - sc.start;
@@ -3063,13 +3217,13 @@ _BESPOKE_2D_FOOTER_JS = r"""
 let _CAM_CHAIN = [];
 (function buildCamChain(){
   const raw = Array.isArray(window.SCENE_CAM) && window.SCENE_CAM.length ? window.SCENE_CAM : [];
-  let prevZ = 1.02;
+  let prevZ = 0.96;
   for (let i = 0; i < SCENES.length; i++){
     const src = raw[i] || raw[raw.length - 1] || {};
-    const targetZ = (typeof src.z1 === 'number' && src.z1 >= 1.0 && src.z1 <= 1.18) ? src.z1 : (i % 2 === 0 ? 1.14 : 1.02);
+    const targetZ = (typeof src.z1 === 'number' && src.z1 >= 0.94 && src.z1 <= 1.42) ? src.z1 : (i % 3 === 0 ? 0.96 : (i % 3 === 1 ? 1.32 : 1.02));
     _CAM_CHAIN.push({
-      x: clamp(typeof src.x === 'number' ? src.x : 360, 240, 480),
-      y: clamp(typeof src.y === 'number' ? src.y : 580, 460, 720),
+      x: clamp(typeof src.x === 'number' ? src.x : 360, 200, 520),
+      y: clamp(typeof src.y === 'number' ? src.y : 580, 420, 740),
       r: clamp(typeof src.r === 'number' ? src.r : 165, 85, 280),
       z0: prevZ, z1: targetZ,
       cue: String(src.cue || (SCENES[i] && SCENES[i].visual_keyword) || (SCENES[i] && SCENES[i].label) || '').toUpperCase().slice(0, 22),
@@ -3084,7 +3238,8 @@ function camAt(si, p){
   const prev = _CAM_CHAIN[Math.max(0, si - 1)];
   const ez = smooth(p), ef = smooth(clamp(p * 1.7, 0, 1));
   const z = lerp(c.z0, c.z1, ez), fx = lerp(prev.x, c.x, ef), fy = lerp(prev.y, c.y, ef);
-  const tx = clamp(W / 2 - fx * z, W - W * z, 0), ty = clamp(620 - fy * z, H - H * z, 0);
+  const tx = z >= 1 ? clamp(W / 2 - fx * z, W - W * z, 0) : (W - W * z) / 2;
+  const ty = z >= 1 ? clamp(620 - fy * z, H - H * z, 0) : (H - H * z) / 2;
   return { c, z, fx, fy, tx, ty, sx: tx + c.x * z, sy: ty + c.y * z };
 }
 function drawIcon(kind, x, y, s, t){
@@ -3304,20 +3459,24 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         for i, s in enumerate(scenes)
     )
     char_key = str(plan.get("character") or "nala").strip().lower()
+    lang_key = str(plan.get("language") or "id").strip().lower()
+    lang_label = {"id": "Bahasa Indonesia", "en": "English", "zh": "简体中文 (Chinese)", "ja": "日本語 (Japanese)"}.get(lang_key, "Bahasa Indonesia")
+    lang_rule = f"   - **BAHASA LABEL/SIGN/THUMBNAIL**: WAJIB menulis seluruh teks `H.sign(...)`, `SCENE_META`, dan `THUMB_META` dalam **{lang_label}**!\n"
     if mode == "html_nala_3d":
         nala_note = (
-            "IDENTITAS VISUAL MUTLAK — **STUDIO CERITA INDOOR PIXAR (100% BERBEDA DARI 3D DIORAMA LUAR!)**:\n"
-            "- WAJIB awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang'|'dapur'|'teras');` — **DILARANG KERAS** memakai `H.env('meadow'|'city'|'ocean'|'archipelago')` agar tampil hangat di dalam studio cerita indoor!\n"
-            f"- WAJIB hadirkan host pilihan pengguna: `var host = H.nalaChar(H.world, -1.6, 0, -0.5, {{preset: DATA.character || '{char_key}', scale: 1.05, expr: 'semangat', talking: true}});` dan teman pendamping `var teman = H.nalaChar(H.world, 1.7, 0, -0.6, {{preset: '{'siti' if char_key != 'siti' else 'raka'}', scale: 0.92, expr: 'senyum'}});`!\n"
-            "- **WAJIB 3–4 BABAK (`H.createAct(0..3)`) DI ATAS MEJA STUDIO (`y = rm.tableY, z = rm.tableZ`)**:\n"
-            "  * Letakkan **miniatur 3D LITERAL sesuai topik** tepat di atas meja kayu studio (mis. topik hewan -> `H.animal(act0, 'hippo'|'whale'|'horse'|..., 0, rm.tableY, rm.tableZ, 0.42)`, topik buah/makanan -> `H.fruit(...)`, topik uang/bisnis -> `H.coinStack`/`H.barChart3D`/`H.shop` skala `0.45`, topik rumah/properti -> `H.building` skala `0.38`, topik teknologi -> `H.prop('phone'|'gear'|'rocket')` + model fisik!). **DILARANG** objek generik yang tidak sesuai topik!\n"
-            "- Ubah ekspresi `host.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` & `teman.setExpr(...)` tiap babak, dan panggil `H.setAct(...)`!\n"
-            "- Kamera hangat close-up studio: `H.trackCam(0, 2.0, 0.8, azDeg, elDeg, dist, 48)` dengan **`dist = 11.5..15.5`**, **`elDeg = 14..24`**, `azDeg = -28..28`!\n\n"
+            "IDENTITAS VISUAL MUTLAK — **STUDIO 3D MINIMALIS ALA 'KOK BISA?' (BUKAN DISNEY, BUKAN DIORAMA LUAR!)**:\n"
+            "- WAJIB awali `buildWorld` dengan `var rm = H.cozyRoom(H.world, 'ruang'|'dapur'|'teras');` — studio edukasi modern cerah flat-pastel minimalis! **DILARANG KERAS** memakai `H.env('meadow'|'city'|'ocean'|'archipelago')`!\n"
+            f"- WAJIB hadirkan host pilihan pengguna: `var host = H.nalaChar(H.world, -1.6, 0, -0.5, {{preset: DATA.character || '{char_key}', scale: 1.0, expr: 'semangat', talking: true}});` dan teman pendamping `var teman = H.nalaChar(H.world, 1.7, 0, -0.6, {{preset: '{'siti' if char_key != 'siti' else 'raka'}', scale: 0.94, expr: 'senyum'}});`!\n"
+            "- **WAJIB 3–4 BABAK (`H.createAct(0..3)`) — OBJEK GANTI/MENGHILANG SAAT GANTI TOPIK**:\n"
+            "  * Letakkan **miniatur 3D LITERAL sesuai topik** tepat di atas meja studio (`y = rm.tableY, z = rm.tableZ`): mangkuk berisi nyata `H.bowl(act, 0, rm.tableY, rm.tableZ, 0.72, {fill:'soup'|'rice'|'fruit'|'water'|'seeds'})`, tanaman `H.plant(act, ..., 0.75, 'pot'|'sprout'|'flower')`, matahari `H.sun3D(act, 0, rm.tableY + 2.6, -1.5, 0.65)`, hewan `H.animal(...)` skala `0.42`, buah `H.fruit(...)`, koin/grafik `H.coinStack`/`H.barChart3D`! **Saat narasi berpindah objek, objek lama WAJIB hilang** (taruh di `act` berbeda & panggil `H.setAct(...)`).\n"
+            "- Ubah ekspresi `host.setExpr('kaget'|'pikir'|'semangat'|'senyum', true)` & `teman.setExpr(...)` tiap babak!\n"
+            "- **KAMERA DRAMATIS (WAJIB JAUH -> ZOOM IN OBJEK -> JAUH!)**: awal babak wide `dist = 18..22` (kelihatan studio + seluruh karakter + meja), saat menjelaskan objek meja/matahari/mangkuk/tanaman **ZOOM IN dramatis** ke objek `H.trackCam(objX, objY, objZ, az, 16, 7.8..10.5, 48)`, lalu **ZOOM OUT** kembali ke `dist = 18..21`!\n\n"
         )
     else:
         nala_note = (
             "IDENTITAS VISUAL MUTLAK — **DIORAMA DUNIA MINIATUR LUAR RUANGAN (`H.env(...)`)**:\n"
-            "- WAJIB memakai latar luar ruangan penuh 360° `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (atau `H.narrowLot`/`H.tJunction` untuk properti). **DILARANG** memakai `H.cozyRoom` agar tidak mirip Cerita 3D NALA!\n\n"
+            "- WAJIB memakai latar luar ruangan penuh 360° `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (atau `H.narrowLot`/`H.tJunction` untuk properti). **DILARANG** memakai `H.cozyRoom`!\n"
+            "- **WAJIB BANYAK KARAKTER NPC**: tambahkan `H.crowd(H.world, 5..7, cx, cz, 5.5)` di ruang terbuka agar dunia terasa hidup & ramai!\n\n"
         )
     ar_key = str(plan.get("aspect_ratio") or "9:16").strip()
     ar_desc = {
@@ -3341,7 +3500,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "6 ATURAN EMAS VISUAL VIRAL (WAJIB DIPATUHI 100%):\n"
         "1. **WAJIB CERAH & HIDUP**:\n"
         + (
-            "   - Karena mode adalah **Cerita 3D NALA**, pakai `H.cozyRoom(...)` indoor hangat (BUKAN `H.env('city'|'meadow')`).\n"
+            "   - Karena mode adalah **3D Kok Bisa (Studio)**, pakai `H.cozyRoom(...)` studio flat-pastel bersih (BUKAN `H.env('city'|'meadow')`).\n"
             if mode == "html_nala_3d"
             else "   - Awali `buildWorld(H, DATA)` dengan `H.env('meadow'|'ocean'|'archipelago'|'city'|'mountain')` (langit biru `#aee2ff`, matahari hangat, awan putih bergerak, bukit hijau, & tanah/laut bertekstur).\n"
         )
@@ -3366,23 +3525,28 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "   - DILARANG 1 adegan statis dari awal sampai akhir!\n"
         "   - Buat **3–5 babak panggung berbeda** memakai `var act0 = H.createAct(0); var act1 = H.createAct(1); var act2 = H.createAct(2); ...` (setiap babak punya komposisi objek, sudut pandang, properti, atau perbandingan visual yang JELAS berbeda — latar `H.env(...)` tetap berada di `H.world`!).\n"
         "   - Di `updateWorld(t, si, p, sc, H, DATA)`, WAJIB panggil `H.setAct(Math.min(numActs - 1, Math.floor(si * numActs / DATA.scenes.length)));` agar panggung benar-benar berganti adegan lengkap dengan transisi lembut!\n"
-        "4. **KAMERA DINAMIS: ZOOM IN, ZOOM OUT & ORBIT NYATA (ANTI KAMERA MATI!)**:\n"
+        "4. **KAMERA DRAMATIS (WAJIB JAUH -> ZOOM IN OBJEK -> ZOOM OUT!)**:\n"
         + (
-            "   - Untuk **Cerita 3D NALA (Indoor Studio)**, panggil `H.trackCam(0, 2.0, 0.8, azDeg, elDeg, dist, 48)` tiap frame: wide `dist = 14.5..15.5`, close-up `dist = 11.5..13.0`, `elDeg = 14..24`, `azDeg = -28..28`!\n"
+            "   - Untuk **3D Kok Bisa (Studio)**, panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame:\n"
+            "     * Awal / Idle WIDE: `dist = 18..22`, `elDeg = 16..24` (kelihatan studio + seluruh karakter + meja)\n"
+            "     * Saat menjelaskan objek (mangkuk/tanaman/matahari/koin): **ZOOM IN dramatis** langsung ke koordinat objek (`tx, ty, tz = posObjek`, `dist = 7.8..10.5`!)\n"
+            "     * Akhir babak / transisi: **ZOOM OUT** kembali ke `dist = 18..21`!\n"
             if mode == "html_nala_3d"
             else (
-                "   - Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame dengan variasi nyata antar babak & beat:\n"
-                "     * Wide establishing / zoom out: `dist = 24..31`, `elDeg = 28..42`\n"
-                "     * Close-up / zoom in subjek utama: `dist = 14.5..18.5`, `elDeg = 18..28`\n"
-                "     * Sudut orbit bergantian kiri-kanan-depan: `azDeg` berubah `-42..42`! Gabungkan `H.lerp` & `H.smooth` agar zoom in/out terasa sinematik dan hidup!\n"
+                "   - Panggil `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, 48)` tiap frame dengan kontras dramatis nyata:\n"
+                "     * Awal / Idle WIDE (WAJIB jauh dulu agar semua NPC & lingkungan kelihatan!): `dist = 28..38`, `elDeg = 28..42`\n"
+                "     * Saat membahas objek tertentu (mis. matahari / mangkuk / tanaman / hewan): **ZOOM IN dramatis** langsung ke posisi objek (`tx, ty, tz = posObjek`, `dist = 8.8..13.5`, `elDeg = 14..26`!)\n"
+                "     * Setelah detail selesai: **ZOOM OUT** kembali ke `dist = 26..35` dengan orbit `azDeg` berubah `-42..42`!\n"
             )
         )
         + "5. **DILARANG MEJA BUNDAR (TURNTABLE) & DILARANG SLIDE TULISAN BESAR** di tengah layar!\n"
         "6. **ANIMASI PADAT UNTUK SEMUA " + str(len(scenes)) + " BEAT (`si = 0.." + str(max(0, len(scenes) - 1)) + "`) & THUMBNAIL SETIA JUDUL**:\n"
-        "   - Gunakan `H.showBeat`, `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath` (deterministik murni dari `t, si, p`, TANPA `Math.random()` di `updateWorld`).\n"
-        "   - **ATURAN THUMBNAIL `window.THUMB_META`**: `line1` dan `line2` WAJIB memakai **kata kunci asli dari JUDUL/TOPIK**! DILARANG mengarang topik sampingan yang tidak ada di judul (mis. jika judul `'Mengapa Kuda Nil Disebut Kuda?'`, maka `line1: 'KUDA NIL'`, `line2: 'KOK DISEBUT KUDA?'`, BUKAN `'PAUS & LUMBA'` atau `'100% NON-KUDA'`!). Jika tidak ada angka nyata di topik, kosongkan `stat: ''`!\n\n"
+        + lang_rule
+        + "   - Gunakan `H.showBeat`, `H.animBob`, `H.animSpin`, `H.animPulse`, `H.drivePath` (deterministik murni dari `t, si, p`, TANPA `Math.random()` di `updateWorld`). Objek lama WAJIB hilang saat topik berganti ke objek lain (`H.createAct`/`H.setAct`).\n"
+        "   - **ATURAN THUMBNAIL `window.THUMB_META`**: `line1` dan `line2` WAJIB memakai **kata kunci asli dari JUDUL/TOPIK**! DILARANG mengarang topik sampingan yang tidak ada di judul. Jika tidak ada angka nyata di topik, kosongkan `stat: ''`!\n\n"
         "API HELPER `H` TERSEDIA:\n"
-        "- Babak multi-adegan: `H.createAct(idx)` -> Group, `H.setAct(idx)` (ganti babak aktif + transisi!)\n"
+        "- Babak multi-adegan (ganti/hilangkan objek antar topik!): `H.createAct(idx)` -> Group, `H.setAct(idx)`\n"
+        "- Objek nyata detail (WAJIB dipakai saat dibahas!): `H.plant(p, x, y, z, s, 'pot'|'sprout'|'flower'|'bush')` -> Group | `H.bowl(p, x, y, z, s, {fill:'soup'|'rice'|'fruit'|'water'|'seeds', color, rimColor})` -> Group (isi mangkuk terlihat jelas!) | `H.sun3D(p, x, y, z, s)` -> Group | `H.crowd(p, count, cx, cz, spread)` -> Group (kumpulan 4-8 NPC!)\n"
         "- Hewan 3D organik halus (WAJIB untuk hewan!): `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
         "- `H.env(theme)` -> `{group, clouds, water, update}` (`'meadow'|'ocean'|'archipelago'|'city'|'mountain'|'room'`; auto-animated!) | `H.cozyRoom(p, 'ruang'|'dapur'|'teras')` -> `{group, tableY, tableZ}`\n"
         "- `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` -> Group (`setExpr(expr, isTalk)`)\n"
@@ -3444,8 +3608,8 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "6. WAJIB DEFINISIKAN:\n"
         "   - `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI JUDUL', hook: 'kalimat pendek utuh <= 34 huruf', stat: '' };` (WAJIB setia kata kunci JUDUL/TOPIK — dilarang mengarang topik sampingan atau angka palsu!)\n"
         "   - `window.SCENE_META = [ { label: '2-3 KATA', cue: '1-2 KATA' }, ... ];` (panjang tepat " + str(len(scenes)) + ")\n"
-        "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:1.02, z1:1.12, cue:'', icon:'' }, ... ];` (selang-seling zoom halus `1.02..1.14`, **DILARANG** `z1 > 1.18` agar objek tidak terpotong di layar 9:16, TANPA lingkaran kuning!)\n"
-        "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };`\n"
+        "   - `window.SCENE_CAM = [ { x:360, y:580, r:140, z0:0.96, z1:1.32, cue:'', icon:'' }, ... ];` (WAJIB dramatis: mulai jauh `0.94..1.00`, zoom-in ke objek `1.22..1.38`, lalu zoom-out kembali, **DILARANG** `z1 > 1.42`, TANPA lingkaran kuning!)\n"
+        "   - `window.drawCustomScene = function(ctx, t, si, p, H2, DATA) { ... };` (ganti & hilangkan objek lama saat beat membahas objek baru!)\n"
     )
     return sys_p, usr_p
 

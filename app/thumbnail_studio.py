@@ -337,11 +337,20 @@ def _build_thumb_copy(
             line1 = " ".join(words[:2]).upper()
             line2 = words[2].upper()
         else:
-            split_at = 2 if len(" ".join(words[:2])) <= 14 else 1
-            line1 = " ".join(words[:split_at]).upper()
-            line2 = " ".join(words[split_at:split_at + 3]).upper()
-        line1 = _strip_dangling(_truncate_phrase(line1, 18))
-        line2 = _strip_dangling(_truncate_phrase(line2, 18))
+            best_i = max(1, min(len(words) - 1, len(words) // 2))
+            best_score = 999
+            for k in range(1, len(words)):
+                a = " ".join(words[:k])
+                b = " ".join(words[k:])
+                if len(a) <= 22 and len(b) <= 22:
+                    sc = abs(len(a) - len(b))
+                    if sc < best_score:
+                        best_score = sc
+                        best_i = k
+            line1 = " ".join(words[:best_i]).upper()
+            line2 = " ".join(words[best_i:]).upper()
+        line1 = _strip_dangling(_truncate_phrase(line1, 22))
+        line2 = _strip_dangling(_truncate_phrase(line2, 22))
 
     if not line2:
         line2 = "WAJIB CEK!"
@@ -630,12 +639,21 @@ THUMB_DIMENSIONS: dict[str, tuple[int, int]] = {
 }
 
 
+THUMB_CTA_BY_LANG = {
+    "id": "TONTON SAMPAI HABIS",
+    "en": "WATCH UNTIL THE END",
+    "zh": "看到最后",
+    "ja": "最後まで見てね",
+}
+
+
 def _render_thumbnail_pillow(
     raw_frame_path: Optional[Path],
     out_path: Path,
     copy_data: dict,
     theme: dict,
     aspect_ratio: str = "9:16",
+    language: str = "id",
 ) -> Path:
     W, H = THUMB_DIMENSIONS.get(aspect_ratio, (1080, 1920))
     is_land = W > H
@@ -736,7 +754,8 @@ def _render_thumbnail_pillow(
     cd.rounded_rectangle([px0, py0, px0 + pw, py0 + ph], radius=ph // 2, fill=(*pbg, 255), outline=(255, 255, 255, 255), width=6)
     cd.text((tx, py0 + ph // 2), sh_txt, font=fp, fill=(*pfg, 255), anchor="mm")
     if not is_sq:
-        cd.text((tx, (820 if is_land else H - 90)), "TONTON SAMPAI HABIS", font=_load_bold_font(28), fill=(255, 255, 255, 245), anchor="mm")
+        cta_txt = THUMB_CTA_BY_LANG.get(str(language or "id").strip().lower(), "TONTON SAMPAI HABIS")
+        cd.text((tx, (820 if is_land else H - 90)), cta_txt, font=_load_bold_font(28), fill=(255, 255, 255, 245), anchor="mm")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(out_path, format="JPEG", quality=92, optimize=True)
@@ -755,6 +774,7 @@ def generate_viral_thumbnail(
     use_browser: bool = True,
     thumb_meta: Optional[dict] = None,
     aspect_ratio: str = "9:16",
+    language: str = "id",
 ) -> Path:
     """Hasilkan thumbnail penuh warna sesuai rasio video (9:16, 16:9, 1:1, 4:5)."""
     out_path = Path(out_path)
@@ -768,6 +788,9 @@ def generate_viral_thumbnail(
     if ar == "9:16" and use_browser and node and CAPTURE_SINGLE_SCRIPT.exists():
         img_uri = _image_to_data_uri(Path(raw_frame_path)) if raw_frame_path else ""
         html_src = _build_thumbnail_html(img_uri, copy_data, theme, idx)
+        if language and language != "id":
+            cta_loc = THUMB_CTA_BY_LANG.get(str(language).strip().lower(), "TONTON SAMPAI HABIS")
+            html_src = html_src.replace("TONTON SAMPAI HABIS", _html.escape(cta_loc))
         with tempfile.TemporaryDirectory() as tmp:
             html_file = Path(tmp) / "thumb.html"
             html_file.write_text(html_src, encoding="utf-8")
@@ -792,7 +815,7 @@ def generate_viral_thumbnail(
             except Exception:
                 pass
 
-    return _render_thumbnail_pillow(Path(raw_frame_path) if raw_frame_path else None, out_path, copy_data, theme, aspect_ratio=ar)
+    return _render_thumbnail_pillow(Path(raw_frame_path) if raw_frame_path else None, out_path, copy_data, theme, aspect_ratio=ar, language=language)
 
 
 def regenerate_video_cover(

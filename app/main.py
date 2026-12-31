@@ -89,7 +89,7 @@ def cmd_approve(args):
     return 0
 
 
-def build_output_package(draft: dict, rate_override: str | None = None, generate_pil_cover: bool = True) -> tuple[Path, list[dict]]:
+def build_output_package(draft: dict, rate_override: str | None = None, generate_pil_cover: bool = True, language: str = "id") -> tuple[Path, list[dict]]:
     out = OUTPUT / draft["id"]
     out.mkdir(parents=True, exist_ok=True)
 
@@ -128,6 +128,7 @@ def build_output_package(draft: dict, rate_override: str | None = None, generate
         out / "voiceover.mp3",
         rate_override=rate_override,
         beat_speakers=beat_speakers if any(beat_speakers) else None,
+        language=language,
     )
     (out / "voice_status.txt").write_text(voice_status, encoding="utf-8")
     return out, word_timings
@@ -210,6 +211,9 @@ def cmd_auto(args):
     style_name = style_info["name"]
     custom_script = getattr(args, "custom_script", None)
     custom_instructions = getattr(args, "custom_instructions", "")
+    language = str(getattr(args, "language", "id") or "id").strip().lower()
+    if language not in ("id", "en", "zh", "ja"):
+        language = "id"
 
     if style in (6, 9):
         from .remotion_bridge import is_remotion_available
@@ -222,7 +226,7 @@ def cmd_auto(args):
         print(f"\n[Langkah 1/5] Menggunakan naskah kustom pengguna untuk: '{title}'...")
         script_data = build_custom_script_data(title, custom_script, custom_hook=getattr(args, "custom_hook", ""))
     else:
-        print(f"\n[Langkah 1/5] Menghasilkan naskah & koreografi beat untuk: '{title}'...")
+        print(f"\n[Langkah 1/5] Menghasilkan naskah & koreografi beat ({language.upper()}) untuk: '{title}'...")
         script_data = generate_script(
             args.topic,
             title,
@@ -230,6 +234,7 @@ def cmd_auto(args):
             custom_instructions=custom_instructions,
             strict=strict,
             duration_mode=getattr(args, "duration_mode", "auto"),
+            language=language,
         )
 
     # Normalisasi angka -> kata lisan khusus Style 9 (aturan 3D Engineering untuk sinkronisasi 1:1)
@@ -242,6 +247,7 @@ def cmd_auto(args):
         "id": draft_id,
         "title": title,
         "topic": args.topic,
+        "language": language,
         "created_at": datetime.now().isoformat(timespec="seconds"),
         "animation_style": style,
         "animation_style_name": style_name,
@@ -262,11 +268,12 @@ def cmd_auto(args):
     if style in (6, 7, 8) and configured_rate in ("", "+0%", "0%"):
         rate_override = env("EXPLAINER_TTS_RATE").strip() or "+12%"
 
-    print("[Langkah 3/5] Menyiapkan paket output & memproses suara natural Indonesia (Gemini Native TTS / Edge id-ID)...")
+    print(f"[Langkah 3/5] Menyiapkan paket output & memproses suara natural ({language.upper()})...")
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
         generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)),
+        language=language,
     )
 
     final_video = out_dir / "video-final.mp4"
@@ -354,6 +361,7 @@ def cmd_auto(args):
             aspect_ratio=getattr(args, "aspect_ratio", "9:16"),
             character=getattr(args, "character", "nala"),
             thumb_theme=getattr(args, "thumb_theme", "auto"),
+            language=language,
         )
     elif style == 5:
         from .remotion_bridge import assemble_remotion_short, is_remotion_available

@@ -535,7 +535,7 @@ def chat_completion(
 
 def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2D Viral",
                     custom_instructions: str = "", strict: bool = True,
-                    duration_mode: str = "auto") -> dict:
+                    duration_mode: str = "auto", language: str = "id") -> dict:
     """Hasilkan naskah Shorts lengkap dan koreografi beat visual per scene.
     Jika `strict=True` (default), kegagalan seluruh API melempar `AIProviderError`
     alih-alih diam-diam menghasilkan naskah generik kosong.
@@ -555,8 +555,16 @@ def generate_script(topic: str, title: str, style_name: str = "Motion Graphics 2
             "buat 65-95 detik / lebih dari 1 menit (185-265 kata, 14-18 beat) agar tuntas tanpa dipotong!"
         ),
     }
+    lang = str(language or "id").strip().lower()
+    lang_guides = {
+        "en": "BAHASA WAJIB 100% ENGLISH (Natural American/global YouTube Shorts narration): Write the ENTIRE script, hook, facts, twist, closing, title, and ALL beat headlines/narration_segments natively in fluent English! Zero Indonesian words.",
+        "zh": "语言必须100%简体中文 (自然流畅的短视频解说口吻): 请将全部脚本 (script)、开头钩子 (hook)、事实 (facts)、反转 (twist)、结尾 (closing) 以及所有分镜标题 (headline/narration_segment) 完全用简体中文写作！禁止出现印尼语。",
+        "ja": "言語は100%日本語（自然で聞きやすいショート動画のナレーション）: script、hook、facts、twist、closing、すべてのbeatのheadline・narration_segmentを自然な日本語のみで書いてください！インドネシア語は絶対に含めないでください。",
+    }
     user_message = USER_PROMPT.format(topic=topic, title=title, style_name=style_name)
     user_message += f"\n\n{dur_guides.get(dm, dur_guides['auto'])}"
+    if lang in lang_guides:
+        user_message += f"\n\n{lang_guides[lang]}"
     if custom_instructions.strip():
         user_message += f"\n\nINSTRUKSI KHUSUS PENGGUNA (Wajib dipatuhi):\n{custom_instructions.strip()}"
 

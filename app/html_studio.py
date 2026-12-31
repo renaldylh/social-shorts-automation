@@ -536,6 +536,7 @@ def plan_html_scenes(
     skip_llm: bool = False,
     aspect_ratio: str = "9:16",
     character: str = "nala",
+    language: str = "id",
 ) -> dict:
     """Rencanakan beat visual padat tak terbatas + kamera zoom dramatis + objek 3D / SVG kustom."""
     topic = str(draft.get("topic") or draft.get("title") or "Fakta Menarik")
@@ -755,12 +756,16 @@ def plan_html_scenes(
     char_clean = str(character or "nala").strip().lower()
     if char_clean not in ("nala", "raka", "siti", "prof", "koko", "robo"):
         char_clean = "nala"
+    lang_clean = str(language or "id").strip().lower()
+    if lang_clean not in ("id", "en", "zh", "ja"):
+        lang_clean = "id"
     return {
         "title": title,
         "topic": topic,
         "mode": mode,
         "aspect_ratio": ar_clean,
         "character": char_clean,
+        "language": lang_clean,
         "world": world_type,
         "subtheme": subtheme,
         "kit": final_scenes[0]["subject_3d"] if final_scenes else "eye_blink",
@@ -2774,6 +2779,7 @@ def build_html_animation(
     require_ai: bool = False,
     aspect_ratio: str = "9:16",
     character: str = "nala",
+    language: str = "id",
 ) -> tuple[Path, dict]:
     """Bangun 1 file HTML mandiri untuk salah satu mode Studio Animasi.
     Jika require_ai=True, wajib dibuat khusus topik oleh AI Scene Coder + validasi Chromium
@@ -2787,10 +2793,13 @@ def build_html_animation(
     char_clean = str(character or "nala").strip().lower()
     if char_clean not in CHARACTER_PRESETS:
         char_clean = "nala"
+    lang_clean = str(language or "id").strip().lower()
+    if lang_clean not in ("id", "en", "zh", "ja"):
+        lang_clean = "id"
     plan = plan_html_scenes(
         draft, word_timings, total_dur,
         mode=mode, skip_llm=require_ai,
-        aspect_ratio=ar_clean, character=char_clean,
+        aspect_ratio=ar_clean, character=char_clean, language=lang_clean,
     )
 
     if require_ai:
@@ -2816,7 +2825,7 @@ def build_html_animation(
 
 
 def resolve_html_render_profile(mode: str, preset: str, aspect_ratio: str = "9:16") -> dict:
-    """Profil render Studio Animasi: turbo (480p super cepat) / fast (720p) / balanced (1080p) / ultra."""
+    """Profil render Studio Animasi: turbo (480p cepat, 2 worker anti macet) / fast (720p) / balanced (1080p) / ultra."""
     p = (preset or "balanced").strip().lower()
     ar_key = str(aspect_ratio or "9:16").strip()
     ar_cfg = ASPECT_RATIOS.get(ar_key, ASPECT_RATIOS["9:16"])
@@ -2827,16 +2836,16 @@ def resolve_html_render_profile(mode: str, preset: str, aspect_ratio: str = "9:1
     hd_w, hd_h = ar_cfg["out"]
     if mode in ("html_diorama", "html_nala_3d"):
         if p == "turbo":
-            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
+            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
         if p == "fast":
-            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
+            return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
         if p == "ultra":
             return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": False, "cap_w": hd_w, "cap_h": hd_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 94, "crf": 18}
-        return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 92, "crf": 19}
+        return {"render_mode": "3d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": True, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 92, "crf": 19}
     if p == "turbo":
-        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
+        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": True, "cap_w": turbo_w, "cap_h": turbo_h, "cap_fps": 24, "pr": 0.85, "out_w": turbo_w, "out_h": turbo_h, "out_fps": 30, "jpeg_q": 84, "crf": 23}
     if p == "fast":
-        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 4, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
+        return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": cap_w, "out_h": cap_h, "out_fps": 30, "jpeg_q": 88, "crf": 21}
     if p == "ultra":
         return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 2, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 60, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 60, "jpeg_q": 94, "crf": 18}
     return {"render_mode": "2d", "aspect_ratio": ar_key, "workers": 3, "fast_flag": False, "cap_w": cap_w, "cap_h": cap_h, "cap_fps": 30, "pr": 1.0, "out_w": hd_w, "out_h": hd_h, "out_fps": 30, "jpeg_q": 92, "crf": 19}
@@ -2853,6 +2862,7 @@ def assemble_html_studio_short(
     aspect_ratio: str = "9:16",
     character: str = "nala",
     thumb_theme: str = "auto",
+    language: str = "id",
 ) -> dict:
     """Bangun animation.html -> rekam MP4 >=30fps -> buat thumbnail viral -> mix audio."""
     node = shutil.which("node")
@@ -2873,6 +2883,9 @@ def assemble_html_studio_short(
     char_clean = str(character or "nala").strip().lower()
     if char_clean not in CHARACTER_PRESETS:
         char_clean = "nala"
+    lang_clean = str(language or "id").strip().lower()
+    if lang_clean not in ("id", "en", "zh", "ja"):
+        lang_clean = "id"
     prof = resolve_html_render_profile(mode, preset, aspect_ratio=ar_clean)
     audio_dur = _probe_duration(Path(narration_path))
     if audio_dur <= 1.0:
@@ -2883,7 +2896,7 @@ def assemble_html_studio_short(
     html_path = out_dir / "animation.html"
     _, plan = build_html_animation(
         draft, word_timings, total_dur, html_path,
-        mode=mode, require_ai=True, aspect_ratio=ar_clean, character=char_clean,
+        mode=mode, require_ai=True, aspect_ratio=ar_clean, character=char_clean, language=lang_clean,
     )
     cover_path = out_dir / "cover.jpg"
     print(
@@ -2965,6 +2978,7 @@ def assemble_html_studio_short(
                 thumb_meta=plan.get("thumb_meta"),
                 aspect_ratio=ar_clean,
                 theme_index=chosen_theme_idx,
+                language=lang_clean,
             )
             print(f"[HTML Studio] Thumbnail viral dibuat -> {cover_path.name}", flush=True)
         except Exception as thumb_exc:

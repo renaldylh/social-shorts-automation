@@ -133,3 +133,70 @@ def get_random_viral_idea(category: Optional[str] = None) -> dict:
     if pb_pool and (not other_pool or random.random() < 0.65):
         return random.choice(pb_pool)
     return random.choice(other_pool or CURATED_VIRAL_KNOWLEDGE)
+
+
+def generate_viral_seo_ideas(niche: str = "", language: str = "id", count: int = 5) -> list[dict]:
+    """Hasilkan ide topik SEO viral ber-CTR tinggi (lengkap kata kunci, hook, skor viral & rekomendasi gaya)."""
+    import json
+    from .ai import _clean_json_response, chat_completion
+
+    lang = str(language or "id").strip().lower()
+    lang_desc = {
+        "en": "English (global YouTube Shorts / TikTok SEO)",
+        "zh": "简体中文 (Chinese short video viral SEO)",
+        "ja": "日本語 (Japanese YouTube Shorts / TikTok SEO)",
+    }.get(lang, "Bahasa Indonesia (YouTube Shorts / TikTok Indonesia SEO)")
+    niche_txt = f"Niche fokus: {niche.strip()}" if niche.strip() else "Niche bebas viral (properti, bisnis, sains unik, psikologi, makanan, alam)"
+    n = max(3, min(8, int(count or 5)))
+    prompt = (
+        f"Buatkan tepat {n} ide topik video pendek SEO paling viral & cepat ramai untuk {lang_desc}.\n"
+        f"{niche_txt}\n"
+        "Setiap ide WAJIB punya judul ber-CTR tinggi, hook pembuka penasaran, 3-4 kata kunci SEO pencarian, skor viral (80-98), "
+        "dan best_style (pilih angka: 11=3D Diorama, 22=3D Kok Bisa Studio, 7=Whiteboard, 8=Stickman, 12=Infografis, 29=Dapur/UMKM, 30=Siklus Alam, 32=Tutorial HP).\n"
+        'Kembalikan HANYA JSON valid: {"ideas": [{"title": "...", "hook": "...", "keywords": ["..."], "viral_score": 92, "best_style": 11}]}'
+    )
+    try:
+        raw, _lbl = chat_completion(
+            [
+                {"role": "system", "content": "Kamu pakar algoritma SEO YouTube Shorts & TikTok. Balas JSON valid saja."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+            temperature=0.85,
+            timeout_base=30,
+        )
+        parsed = json.loads(_clean_json_response(raw))
+        raw_ideas = parsed.get("ideas") if isinstance(parsed, dict) else None
+        if isinstance(raw_ideas, list) and raw_ideas:
+            out = []
+            for it in raw_ideas[:n]:
+                if not isinstance(it, dict) or not str(it.get("title") or "").strip():
+                    continue
+                kws = [str(k).strip() for k in (it.get("keywords") or []) if str(k).strip()][:4]
+                bs = int(it.get("best_style") or 11) if str(it.get("best_style") or "").isdigit() else 11
+                out.append({
+                    "title": str(it["title"]).strip()[:95],
+                    "hook": str(it.get("hook") or "").strip()[:140],
+                    "keywords": kws,
+                    "viral_score": max(75, min(99, int(it.get("viral_score") or 88))),
+                    "best_style": bs,
+                })
+            if out:
+                return out
+    except Exception:
+        pass
+
+    sample = random.sample(CURATED_VIRAL_KNOWLEDGE, min(n, len(CURATED_VIRAL_KNOWLEDGE)))
+    out = []
+    for it in sample:
+        t = str(it.get("title") or "").strip()
+        cat = str(it.get("category") or "edukasi")
+        style_map = {"properti": 11, "bisnis": 12, "sains": 22, "psikologi": 8}
+        out.append({
+            "title": t,
+            "hook": f"Banyak orang belum sadar fakta mengejutkan soal {t[:40]}!",
+            "keywords": [cat, "fakta unik", "viral shorts"],
+            "viral_score": random.randint(84, 94),
+            "best_style": style_map.get(cat, 11),
+        })
+    return out
