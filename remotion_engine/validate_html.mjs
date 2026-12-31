@@ -214,10 +214,12 @@ async function main() {
     if (!ready) return failOut("Timeout menunggu window.__animReady (kode JS tidak selesai inisialisasi atau syntax error).");
 
     const sampleTs = [
-      Math.min(duration - 0.1, 0.35),
-      duration * 0.28,
-      duration * 0.56,
-      Math.min(duration - 0.1, duration * 0.84),
+      Math.max(0.25, duration * 0.08),
+      duration * 0.24,
+      duration * 0.42,
+      duration * 0.60,
+      duration * 0.78,
+      Math.min(duration - 0.1, duration * 0.92),
     ];
 
     const camSamples = [];
@@ -229,11 +231,13 @@ async function main() {
           window.seek(${ts.toFixed(3)});
           const out = { mode: ${JSON.stringify(renderMode)} };
           const topicStr = String((typeof DATA !== 'undefined' && DATA && (DATA.topic + ' ' + DATA.title)) || '');
+          out.expectedShots = (typeof DATA !== 'undefined' && DATA && Array.isArray(DATA.storyboard)) ? DATA.storyboard.length : 0;
           out.isSpace = /\\b(antariksa|luar angkasa|lubang hitam|black hole|galaksi|tata surya|kosmos|astronot|meteor|planet)\\b/i.test(topicStr);
           if (out.mode === '3d' && window.__H && window.__H.camera && window.__H.scene) {
             const p = window.__H.camera.position;
             const d = window.__H.camera.getWorldDirection(new window.__H.THREE.Vector3());
             out.children = window.__H.scene.children.length;
+            out.actCount = window.__H._acts ? Object.keys(window.__H._acts).length : 0;
             let meshCount = 0;
             if (window.__H.world && typeof window.__H.world.traverse === 'function') {
               window.__H.world.traverse((obj) => { if (obj && obj.isMesh) meshCount++; });
@@ -303,11 +307,39 @@ async function main() {
       gridSamples.push(val.grid || []);
     }
 
+    function gridSimilarity(a, b) {
+      if (!a || !b || !a.length || a.length !== b.length) return 0;
+      let match = 0;
+      for (let k = 0; k < a.length; k++) {
+        const pa = String(a[k]).split(",").map(Number);
+        const pb = String(b[k]).split(",").map(Number);
+        if (Math.abs(pa[0] - pb[0]) + Math.abs(pa[1] - pb[1]) + Math.abs(pa[2] - pb[2]) <= 36) match++;
+      }
+      return match / a.length;
+    }
+
+    let identicalPairs = 0;
+    const simThreshold = renderMode === "2d" ? 0.94 : 0.96;
+    for (let i = 0; i < gridSamples.length; i++) {
+      for (let j = i + 1; j < gridSamples.length; j++) {
+        if (gridSimilarity(gridSamples[i], gridSamples[j]) >= simThreshold) identicalPairs++;
+      }
+    }
+
     if (renderMode === "3d") {
       const first = camSamples[0] || {};
       const mid = camSamples[1] || first;
       if ((first.children || 0) < 4) {
         return failOut("Scene 3D kosong: H.scene.children.length < 4.");
+      }
+      if (!Array.isArray(first.cam) || first.cam.some((v) => !Number.isFinite(v))) {
+        return failOut("Kamera 3D bernilai NaN/tidak valid!");
+      }
+      if ((first.expectedShots || 0) >= 6 && (first.actCount || 0) > 0 && (first.actCount || 0) < 6) {
+        return failOut(`Babak 3D terlalu sedikit (hanya ${first.actCount} act, wajib >= 6 sesuai storyboard)!`);
+      }
+      if (identicalPairs >= 3) {
+        return failOut(`Terlalu banyak adegan 3D yang berulang/sama antar segmen (${identicalPairs} pasangan mirip). Wajib buat adegan visual unik berbeda untuk setiap shot storyboard!`);
       }
       const meshTotal = first.worldMeshes || 0;
       if (meshTotal < 12) {
@@ -334,8 +366,8 @@ async function main() {
           maxCamDelta = Math.max(maxCamDelta, posDist, dirDist);
         }
       }
-      if (maxCamDelta <= 0.6) {
-        return failOut(`Kamera 3D tidak bergerak/zoom antar adegan (maxCamDelta=${maxCamDelta.toFixed(2)} <= 0.6).`);
+      if (maxCamDelta <= 1.0) {
+        return failOut(`Kamera 3D tidak bergerak/zoom antar adegan (maxCamDelta=${maxCamDelta.toFixed(2)} <= 1.0).`);
       }
     } else {
       const s1 = camSamples[1] || {};
@@ -350,7 +382,10 @@ async function main() {
         return failOut(`Ilustrasi Canvas 2D terlalu kosong/monoton (${maxBuckets} warna di area tengah, wajib >= 3). Gambar objek nyata penuh warna (H2.skyGround, H2.person2D, H2.flagID, H2.archipelago2D, H2.mountain2D, H2.fruit2D) — bukan kotak teks polos!`);
       }
       if (g1.length && g2.length && g1.join("|") === g2.join("|")) {
-        return failOut("Canvas 2D tampak statis (tidak berubah antara t=28% dan t=56%).");
+        return failOut("Canvas 2D tampak statis (tidak berubah antara t=24% dan t=42%).");
+      }
+      if (identicalPairs >= 3) {
+        return failOut(`Terlalu banyak adegan 2D yang berulang/sama antar segmen (${identicalPairs} pasangan mirip). Wajib buat adegan visual unik berbeda untuk setiap shot storyboard sesuai narasi!`);
       }
     }
 

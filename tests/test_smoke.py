@@ -1845,6 +1845,68 @@ def test_round3_lang_seo_zoom_kokbisa_autosend():
             STATE_FILE.write_bytes(old_state)
 
 
+def test_round4_storyboard_tracking_and_antirepeat():
+    """Uji storyboard berurutan 8-12 shot, tracking objek 3D/2D, props baru, & validator anti-pengulangan modulo."""
+    from unittest.mock import patch
+    from app.ai_scene_coder import (
+        _validate_js_safety,
+        build_bespoke_2d_html,
+        build_bespoke_3d_html,
+        plan_storyboard_from_voice,
+    )
+
+    # 1. Storyboard 42s / 36 beat -> 8..12 shot berurutan tanpa celah
+    scenes = [
+        {"start": round(i * 1.16, 2), "dur": 1.16, "text": f"Beat narasi nomor {i + 1} tentang topik."}
+        for i in range(36)
+    ]
+    plan = {
+        "title": "Kenapa baru gajian saldo ATM langsung bocor?",
+        "topic": "Kenapa baru gajian saldo ATM langsung bocor?",
+        "duration": 42.0,
+        "language": "id",
+        "scenes": scenes,
+        "words": [],
+    }
+    mock_sb = '{"shots": [' + ",".join(
+        f'{{"shot_id":{k},"scene_title":"SHOT {k+1}","hero_object":"Objek Unik {k+1}","props":["p{k}"],"cam_motion":"wide_to_closeup","cam_focus_2d":{{"x":360,"y":540,"z0":0.96,"z1":1.30}},"cam_focus_3d":{{"az":10,"el":20,"dist_wide":22,"dist_close":9.5}}}}'
+        for k in range(10)
+    ) + ']}'
+    with patch("app.ai_scene_coder.chat_completion", return_value=(mock_sb, "mock")):
+        shots = plan_storyboard_from_voice(plan, "html_nala_3d")
+    assert 8 <= len(shots) <= 12, f"Expected 8..12 shots, got {len(shots)}"
+    assert shots[0]["start_si"] == 0 and shots[-1]["end_si"] == 35
+    for i in range(1, len(shots)):
+        assert shots[i]["start_si"] == shots[i - 1]["end_si"] + 1, "Storyboard ada celah/overlap!"
+
+    # 2. Validator menolak modulo si % 4 pada 2D & createAct < 6 pada 3D (saat storyboard_len >= 6)
+    bad_2d = "window.drawCustomScene = function(ctx,t,si,p,H2,DATA){ switch(si % 4){ case 0: break; } " + ("// pad\n" * 15) + "};"
+    try:
+        _validate_js_safety(bad_2d, "2d", storyboard_len=10)
+        raise AssertionError("Harus menolak switch(si % 4) saat storyboard_len=10!")
+    except ValueError as exc:
+        assert "modulo" in str(exc).lower()
+
+    good_2d = "window.drawCustomScene = function(ctx,t,si,p,H2,DATA){ var s=H2.shotIndex(si); switch(s){ case 0: break; } " + ("// pad\n" * 15) + "};"
+    _validate_js_safety(good_2d, "2d", storyboard_len=10)
+
+    bad_3d = "window.buildWorld=function(H){H.createAct(0);H.createAct(1);H.createAct(2);};window.updateWorld=function(){};" + ("// pad\n" * 15)
+    try:
+        _validate_js_safety(bad_3d, "3d", storyboard_len=10)
+        raise AssertionError("Harus menolak < 6 createAct saat storyboard_len=10!")
+    except ValueError as exc:
+        assert "createAct" in str(exc)
+
+    # 3. Runtime 3D & 2D memuat helper tracking objek, shotIndex, shotProgress, & props sehari-hari
+    html_3d = build_bespoke_3d_html(plan, "window.buildWorld=function(){};window.updateWorld=function(){};")
+    for tok in ("shotIndex: function(", "shotProgress: function(", "focusObj: function(", "camShot: function(", 'k === "wallet"', 'k === "atm"', 'k === "trash"', 'k === "laptop"', 'k === "bag"', 'k === "ticket"', 'k === "cup"'):
+        assert tok in html_3d, f"Token 3D Round 4 hilang: {tok!r}"
+
+    html_2d = build_bespoke_2d_html("html_stickman", plan, "window.drawCustomScene=function(){};")
+    for tok in ("shotIndex: function(", "shotProgress: function(", "sbShot.cam_focus_2d", "bonus"):
+        assert tok in html_2d, f"Token 2D Round 4 hilang: {tok!r}"
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -1871,4 +1933,5 @@ if __name__ == "__main__":
     test_voice_thumbnail_multiact_and_ratios()
     test_turbo_cover_picker_style_guides_nala_duration_and_sequel()
     test_round3_lang_seo_zoom_kokbisa_autosend()
+    test_round4_storyboard_tracking_and_antirepeat()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")
