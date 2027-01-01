@@ -136,9 +136,9 @@ def fetch_web_research_data(topic: str, language: str = "id") -> dict[str, Any]:
     facts_text = "\n".join(snippets[:3]).strip()
     if sources:
         first_src = sources[0]["source"].split()[0].upper()
-        badge = f"DATA WEB • {first_src}"
+        badge = f"CERITA INTERNET • {first_src}"
     else:
-        badge = "DATA INTERNET"
+        badge = "CERITA INTERNET"
     return {"facts_text": facts_text, "sources": sources[:4], "badge": badge}
 
 
@@ -659,7 +659,7 @@ def assemble_web_footage_short(
     title = str(draft.get("title") or topic)
     script_text = str((draft.get("script_data") or {}).get("script") or topic)
     web_data = draft.get("web_research") or fetch_web_research_data(topic, language=language)
-    badge_text = str(web_data.get("badge") or "DATA INTERNET")
+    badge_text = str(web_data.get("badge") or "CERITA INTERNET")
 
     scenes = _split_script_into_scenes(script_text, total_dur=total_dur, word_timings=word_timings)
     plan = {

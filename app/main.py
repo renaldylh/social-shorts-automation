@@ -237,6 +237,14 @@ def cmd_auto(args):
                 + "FAKTA INTERNET TERVERIFIKASI (gunakan sebagai landasan utama naskah):\n"
                 + web_research_data["facts_text"]
             )
+        if "GAYA VOICE CERITA" not in custom_instructions:
+            custom_instructions = (
+                (custom_instructions + "\n\n" if custom_instructions.strip() else "")
+                + "GAYA VOICE CERITA (WAJIB — BUKAN ANIMASI):\n"
+                + "- Tulis naskah seperti pendongeng dokumenter nyata yang hangat, mengalir, dan enak didengar (bukan daftar poin/slide kaku).\n"
+                + "- Alur 4 babak alami: (1) pembuka cerita penuh rasa ingin tahu, (2) latar kisah & fakta nyata dari internet, (3) puncak/twist mengejutkan, (4) penutup reflektif yang membekas.\n"
+                + "- Gunakan kalimat visual alami yang cocok dipasangkan dengan rekaman video/foto asli dari internet."
+            )
 
     if custom_script and custom_script.strip():
         print(f"\n[Langkah 1/5] Menggunakan naskah kustom pengguna untuk: '{title}'...")
@@ -285,6 +293,8 @@ def cmd_auto(args):
     rate_override = None
     if style in (6, 7, 8) and configured_rate in ("", "+0%", "0%"):
         rate_override = env("EXPLAINER_TTS_RATE").strip() or "+12%"
+    elif style == 34 and configured_rate in ("", "+0%", "0%"):
+        rate_override = env("STORY_TTS_RATE").strip() or "-2%"
 
     print(f"[Langkah 3/5] Menyiapkan paket output & memproses suara natural ({language.upper()})...")
     out_dir, word_timings = build_output_package(

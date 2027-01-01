@@ -966,8 +966,9 @@ def test_html_studio_and_clean_menus():
         tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
 
         kb = tg.get_main_keyboard()
-        assert len(kb["inline_keyboard"]) == 2
-        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
+        assert len(kb["inline_keyboard"]) == 3
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 5
+        assert any(btn.get("callback_data") == "menu_internet" for row in kb["inline_keyboard"] for btn in row)
 
         tg.handle_message(12345, "/html")
         assert any("Studio Animasi" in str((d or {}).get("text", "")) for m, d in sent if m == "sendMessage")
@@ -1287,13 +1288,13 @@ def test_html_template_pack_12_themes():
                 for i in range(1, len(cams)):
                     assert abs(cams[i]["z0"] - cams[i - 1]["z1"]) < 0.001, f"Non-continuous zoom in {mode}"
 
-        # 4. Telegram /html, /kartun../peta, callbacks style_13..21, main menu 2x2
+        # 4. Telegram /html, /kartun../peta, callbacks style_13..21, main menu 3 rows / 5 buttons (+ Video Cerita Internet)
         tg = TelegramShortsAgent(token="dummy_token_test")
         sent = []
         tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
         kb = tg.get_main_keyboard()
-        assert len(kb["inline_keyboard"]) == 2
-        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
+        assert len(kb["inline_keyboard"]) == 3
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 5
 
         tg.handle_message(12345, "/html")
         for cmd in ("/kartun", "/chibi", "/maskot", "/robot", "/papercut", "/pixel", "/clay", "/komik", "/peta"):
@@ -1513,13 +1514,14 @@ def test_bespoke_ai_scene_coder_and_no_silent_fallback():
         assert "17.000" in combined and "INDONESIA" in combined, f"Bad copy: {id_copy}"
         assert not combined.strip().endswith("LEBIH"), f"Dangling headline: {id_copy}"
 
-        # 5. Routing topik standalone langsung ke create_video + menu /properti /bisnis (home tetap 2x2)
+        # 5. Routing topik standalone langsung ke create_video + menu /properti /bisnis + Video Cerita Internet
         tg = TelegramShortsAgent(token="dummy_token_test")
         sent = []
         tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 1})
         kb = tg.get_main_keyboard()
-        assert len(kb["inline_keyboard"]) == 2
-        assert sum(len(row) for row in kb["inline_keyboard"]) == 4
+        assert len(kb["inline_keyboard"]) == 3
+        assert sum(len(row) for row in kb["inline_keyboard"]) == 5
+        assert any(btn.get("callback_data") == "menu_internet" for row in kb["inline_keyboard"] for btn in row)
         tg.handle_message(12345, "/properti")
         tg.handle_message(12345, "/bisnis")
         tg.handle_callback(12345, "prop_biz_topics")
@@ -2763,6 +2765,31 @@ def test_round11_web_footage_and_creative_animations():
         else:
             os.environ["WEB_FOOTAGE_OFFLINE"] = old_off
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+    # 5. Dedicated Video Cerita Internet menu separated from Animation menus
+    from app.telegram_bot import TelegramShortsAgent
+    tg = TelegramShortsAgent(token="dummy_token_test")
+    sent = []
+    tg.api_call = lambda method, data=None, files=None, timeout=None: (sent.append((method, data)) or {"message_id": 55})
+    kb = tg.get_main_keyboard()
+    assert any(b.get("callback_data") == "menu_internet" for r in kb["inline_keyboard"] for b in r)
+    # Animation studio menu must NOT mix Style 34 button into animation grid
+    tg.handle_callback(12345, "menu_html")
+    anim_msg = next((d for m, d in reversed(sent) if m == "sendMessage"), {})
+    assert "style_34" not in str(anim_msg.get("reply_markup", "")), "Style 34 tidak boleh tercampur di menu Animasi!"
+    # Dedicated menu_internet works cleanly
+    tg.handle_callback(12345, "menu_internet")
+    inet_msg = next((d for m, d in reversed(sent) if m == "sendMessage"), {})
+    inet_txt = str(inet_msg.get("text", ""))
+    assert "Video Cerita Internet" in inet_txt and "Bukan Animasi" in inet_txt and "Voice Cerita" in inet_txt
+    tg.handle_callback(12345, "inet_tone_misteri")
+    assert tg.state.get("internet_story_tone") == "misteri"
+    tg.handle_callback(12345, "inet_ask_topic", message_id=55)
+    assert tg.state.get("awaiting_internet_topic") is True
+    assert any(m == "deleteMessage" and (d or {}).get("message_id") == 55 for m, d in sent)
+    tg.handle_message(12345, "/internet")
+    assert tg.state.get("awaiting_internet_topic") is False
 
 
 if __name__ == "__main__":

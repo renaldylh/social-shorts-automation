@@ -110,7 +110,7 @@ BOT_COMMANDS = [
     ("seo", "Ide topik SEO paling viral & cepat ramai"),
     ("resolusi", "Pilih resolusi & kecepatan render (480p / 720p / 1080p)"),
     ("hybrid", "Video Cinema 2.5D Realistis: /hybrid <topik>"),
-    ("internet", "Video klip & data asli internet (bukan animasi): /internet <topik>"),
+    ("internet", "Menu khusus Video Cerita Internet (bukan animasi): /internet <topik>"),
     ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
     ("diorama", "Video 3D Diorama AI (ZeroGPU): /diorama <topik>"),
     ("anime", "Video Anime 2D AI (SFW): /anime <topik>"),
@@ -178,12 +178,38 @@ STYLE_PRESETS = {
     31: ("Game Platformer", "NALA berlari & melompat di platform paralaks mengumpulkan koin & bintang"),
     32: ("Tutorial Interaktif", "Mockup layar HP, tombol ditekan, efek ketik, dan kartu langkah demi langkah"),
     33: ("Cinema 2.5D Realistis", "Gambar realistis khusus tiap kalimat suara + animasi 2.5D parallax, transisi & waveform suara 30fps"),
-    34: ("Video Data Internet", "Bukan animasi: klip video & foto asli dari internet + riset fakta web, suara tetap natural"),
+    34: ("Video Cerita Internet", "Bukan animasi: klip video & foto asli dari internet + riset fakta web & voice cerita hangat"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
     6: ("Momo 2D Remotion", "Motion graphics 2D keluarga (Remotion)"),
 }
+
+INTERNET_STORY_TONES = {
+    "cerita": (
+        "Cerita Mengalir",
+        "Narasi hangat mengalir seperti pendongeng dokumenter nyata yang enak didengar.",
+    ),
+    "misteri": (
+        "Misteri & Twist",
+        "Nada penasaran dramatis dengan fakta mengejutkan atau twist tak terduga di klimaks.",
+    ),
+    "dokumenter": (
+        "Dokumenter Fakta",
+        "Lugas, informatif, terstruktur, dan kaya data/angka nyata dari internet.",
+    ),
+    "sejarah": (
+        "Kisah Dunia",
+        "Alur kronologis kisah nyata sejarah, penemuan besar, atau fenomena dunia.",
+    ),
+}
+
+INTERNET_STORY_IDEAS = [
+    ("Pesawat Ratusan Ton", "Kenapa pesawat bisa terbang padahal beratnya ratusan ton?"),
+    ("Palung Mariana", "Apa yang sebenarnya tersembunyi di dasar Palung Mariana?"),
+    ("Belanda di Bawah Laut", "Bagaimana Belanda menahan air laut agar negaranya tidak tenggelam?"),
+    ("Piramida Mesir", "Bagaimana orang Mesir kuno membangun piramida raksasa tanpa mesin modern?"),
+]
 
 
 class _Args:
@@ -714,7 +740,7 @@ class TelegramShortsAgent:
 
     # ------------------------------------------------------------ keyboards
     def get_main_keyboard(self) -> Dict:
-        """Menu utama super ringkas 4 tombol (2 baris x 2) agar ramah & tidak membingungkan."""
+        """Menu utama ringkas: memisahkan Animasi dengan Video Cerita Internet (bukan animasi)."""
         return {
             "inline_keyboard": [
                 [
@@ -722,11 +748,27 @@ class TelegramShortsAgent:
                     {"text": "Pilih Gaya Animasi", "callback_data": "menu_html"},
                 ],
                 [
+                    {"text": "Video Cerita Internet", "callback_data": "menu_internet"},
                     {"text": "Video Saya", "callback_data": "menu_library"},
+                ],
+                [
                     {"text": "Menu Lainnya", "callback_data": "menu_more"},
                 ],
             ]
         }
+
+    def _internet_story_instructions(self) -> str:
+        tone = str(self.state.get("internet_story_tone") or "cerita").strip().lower()
+        if tone not in INTERNET_STORY_TONES:
+            tone = "cerita"
+        tone_label, tone_desc = INTERNET_STORY_TONES[tone]
+        return (
+            f"GAYA VOICE CERITA ({tone_label} — BUKAN ANIMASI):\n"
+            f"- Pembawaan: {tone_desc}\n"
+            "- Tulis naskah seperti narator cerita dokumenter nyata yang hangat, mengalir, dan memancing rasa ingin tahu (bukan poin slide kaku).\n"
+            "- Susun 4 babak cerita: (1) pembuka cerita bikin penasaran, (2) latar kisah & fakta nyata dari internet, (3) puncak/twist mengejutkan, (4) penutup reflektif yang membekas.\n"
+            "- Gunakan deskripsi konkret nyata agar cocok dengan klip video & foto asli dari internet."
+        )
 
     def _back_row(self) -> list:
         return [{"text": "Menu Utama", "callback_data": "main_menu"}]
@@ -1108,10 +1150,12 @@ class TelegramShortsAgent:
 
         if cmd.startswith("/") and (
             self.state.get("awaiting_topic")
+            or self.state.get("awaiting_internet_topic")
             or self.state.get("awaiting_sequel_custom")
             or self.state.get("awaiting_seo_niche")
         ):
             self.state["awaiting_topic"] = False
+            self.state["awaiting_internet_topic"] = False
             self.state["awaiting_sequel_custom"] = False
             self.state["awaiting_seo_niche"] = False
             self._save_state()
@@ -1135,12 +1179,23 @@ class TelegramShortsAgent:
             self.execute_carousel_3d(chat_id, arg)
         elif cmd in ("/gaya", "/style"):
             self.show_style_menu(chat_id)
+        elif cmd in ("/internet", "/ceritainternet"):
+            if not arg:
+                self.show_internet_story_menu(chat_id)
+                return
+            self.execute_generation_flow(
+                chat_id,
+                arg,
+                preset=self.preset,
+                style=34,
+                custom_instructions=self._internet_story_instructions(),
+            )
         elif cmd in (
             "/htmldiorama", "/infografis", "/stickman", "/whiteboard",
             "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
             "/pixel", "/clay", "/komik", "/peta", "/cerita3d", "/dinamis",
             "/rube", "/morph", "/fpv", "/popup", "/origami", "/dapur",
-            "/siklus", "/game", "/tutorial", "/hybrid", "/internet",
+            "/siklus", "/game", "/tutorial", "/hybrid",
             "/3d", "/diorama", "/anime",
         ):
             style_map = {
@@ -1169,7 +1224,6 @@ class TelegramShortsAgent:
                 "/game": 31,
                 "/tutorial": 32,
                 "/hybrid": 33,
-                "/internet": 34,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -1306,6 +1360,17 @@ class TelegramShortsAgent:
                 self._save_state()
                 self.execute_generation_flow(chat_id, text, preset=self.preset, check_suitability=True)
                 return
+            if self.state.get("awaiting_internet_topic"):
+                self.state["awaiting_internet_topic"] = False
+                self._save_state()
+                self.execute_generation_flow(
+                    chat_id,
+                    text,
+                    preset=self.preset,
+                    style=34,
+                    custom_instructions=self._internet_story_instructions(),
+                )
+                return
             if self.state.get("awaiting_topic"):
                 self.state["awaiting_topic"] = False
                 self._save_state()
@@ -1413,29 +1478,70 @@ class TelegramShortsAgent:
             )
         else:
             rows = [
-                [_sbtn(34), _sbtn(33)],
-                [_sbtn(22), _sbtn(11)],
-                [_sbtn(7), _sbtn(23)],
-                [_sbtn(8), _sbtn(12)],
-                [_sbtn(13), _sbtn(14)],
-                [_sbtn(15), _sbtn(16)],
-                [_sbtn(17), _sbtn(18)],
-                [_sbtn(19), _sbtn(20)],
-                [_sbtn(21), {"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
+                [_sbtn(33), _sbtn(22)],
+                [_sbtn(11), _sbtn(7)],
+                [_sbtn(23), _sbtn(8)],
+                [_sbtn(12), _sbtn(13)],
+                [_sbtn(14), _sbtn(15)],
+                [_sbtn(16), _sbtn(17)],
+                [_sbtn(18), _sbtn(19)],
+                [_sbtn(20), _sbtn(21)],
+                [{"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
                 [{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
+                [{"text": "Buka Menu Video Cerita Internet ->", "callback_data": "menu_internet"}],
                 self._back_row(),
             ]
             body = (
-                "<b>Studio Animasi &amp; Data Internet — Hal. 1/2 (25 Tema, Min 30 FPS)</b>\n"
-                "<i>Setiap gaya punya kekuatan &amp; batasan topik tersendiri agar tidak gagal render.</i>\n\n"
+                "<b>Studio Animasi — Hal. 1/2 (24 Tema, Min 30 FPS)</b>\n"
+                "<i>Khusus video animasi. Untuk klip video asli internet + voice cerita, buka menu Video Cerita Internet.</i>\n\n"
                 f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>{guide_txt}\n"
                 "<b>Catatan cepat:</b>\n"
-                "- <b>Video Data Internet</b> = bukan animasi: klip video &amp; foto asli dari internet + riset fakta web\n"
                 "- <b>Cinema 2.5D Realistis</b> = foto realistis per kalimat + parallax &amp; waveform suara\n"
                 "- 3D Diorama = dunia luar 360° (tanah, rumah, jalan, hewan 3D)\n"
                 "- 3D Kok Bisa (Studio) = studio edukasi minimalis flat-pastel + tokoh pilihan (<code>/tokoh</code>)\n"
                 "- Whiteboard / Stickman / Infografis = konsep, psikologi, angka\n"
             )
+        self._show_menu(chat_id, body, reply_markup={"inline_keyboard": rows}, message_id=message_id)
+
+    def show_internet_story_menu(self, chat_id, message_id: Optional[int] = None) -> None:
+        tone = str(self.state.get("internet_story_tone") or "cerita").strip().lower()
+        if tone not in INTERNET_STORY_TONES:
+            tone = "cerita"
+        tone_label, tone_desc = INTERNET_STORY_TONES[tone]
+
+        def _tbtn(tk: str) -> dict:
+            lbl, _d = INTERNET_STORY_TONES[tk]
+            mark = "[Aktif] " if tk == tone else ""
+            return {"text": f"{mark}{lbl}", "callback_data": f"inet_tone_{tk}"}
+
+        rows = [
+            [{"text": "Ketik Topik Cerita Internet", "callback_data": "inet_ask_topic"}],
+            [_tbtn("cerita"), _tbtn("misteri")],
+            [_tbtn("dokumenter"), _tbtn("sejarah")],
+            [
+                {"text": INTERNET_STORY_IDEAS[0][0], "callback_data": "inet_idea_0"},
+                {"text": INTERNET_STORY_IDEAS[1][0], "callback_data": "inet_idea_1"},
+            ],
+            [
+                {"text": INTERNET_STORY_IDEAS[2][0], "callback_data": "inet_idea_2"},
+                {"text": INTERNET_STORY_IDEAS[3][0], "callback_data": "inet_idea_3"},
+            ],
+            [
+                {"text": "Pengaturan Rasio/Durasi", "callback_data": "menu_settings"},
+                {"text": "Menu Utama", "callback_data": "main_menu"},
+            ],
+        ]
+        body = (
+            "<b>Video Cerita Internet (Bukan Animasi)</b>\n"
+            "<i>Klip video &amp; foto asli dari internet yang dirangkai seperti dokumenter dengan <b>Voice Cerita</b> hangat &amp; fakta web real-time.</i>\n\n"
+            f"<b>Gaya Voice Cerita aktif:</b> {E(tone_label)}\n"
+            f"<i>{E(tone_desc)}</i>\n\n"
+            "<b>Sumber otomatis (100% gratis):</b>\n"
+            "- Riset fakta: Wikipedia (ID/EN) &amp; DuckDuckGo\n"
+            "- Rekaman asli: Wikimedia Commons, Internet Archive &amp; foto realistis\n"
+            "- Output: Voice cerita mengalir + subtitle sinkron kata + cover dokumenter\n\n"
+            "<i>Ketuk <b>Ketik Topik Cerita Internet</b>, pilih ide cepat di bawah, atau kirim <code>/internet topik kamu</code>.</i>"
+        )
         self._show_menu(chat_id, body, reply_markup={"inline_keyboard": rows}, message_id=message_id)
 
     def show_property_business_topics(self, chat_id, message_id: Optional[int] = None) -> None:
@@ -1581,11 +1687,12 @@ class TelegramShortsAgent:
     def show_style_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
         rows = []
-        for sid in (34, 33, 11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
+        for sid in (33, 11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
             label, _desc = STYLE_PRESETS[sid]
             mark = "[Aktif] " if sid == cur else ""
             rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
         rows.append([{"text": "Buka Studio Animasi", "callback_data": "menu_html"}])
+        rows.append([{"text": "Buka Video Cerita Internet (Non-Animasi)", "callback_data": "menu_internet"}])
         rows.append(self._back_row())
         cur_label, cur_desc = STYLE_PRESETS[cur]
         cur_guide = STYLE_GUIDES.get(cur, {"best_for": "Edukasi umum", "avoid": "Topik tidak sesuai"})
@@ -1596,7 +1703,6 @@ class TelegramShortsAgent:
             f"<b>Cocok untuk:</b> {E(cur_guide['best_for'])}\n"
             f"<b>Hindari:</b> {E(cur_guide['avoid'])}\n\n"
             "<b>Ringkasan Kecocokan:</b>\n"
-            "- <b>Video Data Internet</b>: bukan animasi! Klip video &amp; foto asli dari internet + riset fakta web (<code>/internet</code>)\n"
             "- <b>Cinema 2.5D Realistis</b>: semua topik! Gambar sinematik realistis per kalimat + parallax &amp; waveform\n"
             "- <b>3D Diorama</b>: tanah, rumah, jalan, kota, hewan 3D luar ruangan\n"
             "- <b>3D Kok Bisa (Studio)</b>: studio edukasi minimalis flat-pastel + tokoh pilihan (<code>/tokoh</code>)\n"
@@ -1920,6 +2026,42 @@ class TelegramShortsAgent:
             self.show_html_studio_menu(chat_id, message_id=message_id, page=1)
         elif action == "menu_html_2":
             self.show_html_studio_menu(chat_id, message_id=message_id, page=2)
+        elif action == "menu_internet":
+            self.show_internet_story_menu(chat_id, message_id=message_id)
+        elif action == "inet_ask_topic":
+            if message_id:
+                self.delete_message(chat_id, message_id)
+            self.state["awaiting_internet_topic"] = True
+            self._save_state()
+            self.send_message(
+                chat_id,
+                "Ketik topik <b>Video Cerita Internet</b> yang ingin dibuat\n"
+                "(bukan animasi — klip asli internet + riset fakta web + voice cerita):\n"
+                "<i>Contoh: Apa yang tersembunyi di dasar Palung Mariana?</i>",
+            )
+        elif action.startswith("inet_tone_"):
+            tk = action.replace("inet_tone_", "", 1)
+            if tk in INTERNET_STORY_TONES:
+                self.state["internet_story_tone"] = tk
+                self._save_state()
+            self.show_internet_story_menu(chat_id, message_id=message_id)
+        elif action.startswith("inet_idea_"):
+            raw_idx = action.replace("inet_idea_", "", 1)
+            if raw_idx.isdigit():
+                idx = int(raw_idx)
+                if 0 <= idx < len(INTERNET_STORY_IDEAS):
+                    if message_id:
+                        self.delete_message(chat_id, message_id)
+                    _lbl, idea_topic = INTERNET_STORY_IDEAS[idx]
+                    self.execute_generation_flow(
+                        chat_id,
+                        idea_topic,
+                        preset=self.preset,
+                        style=34,
+                        custom_instructions=self._internet_story_instructions(),
+                    )
+                    return
+            self.show_internet_story_menu(chat_id, message_id=message_id)
         elif action == "menu_create":
             self.show_create_menu(chat_id, message_id=message_id)
         elif action == "menu_more":
