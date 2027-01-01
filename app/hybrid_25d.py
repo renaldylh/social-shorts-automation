@@ -19,6 +19,7 @@ import json
 import math
 import os
 import random
+import threading
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -29,7 +30,8 @@ from .ai_scene_coder import (
     _run_validator,
     plan_storyboard_from_voice,
 )
-from .image_gen import generate_scene_image
+from .config import env
+from .image_gen import fetch_real_stock_photo, generate_scene_image
 
 
 _PALETTES = [
@@ -204,55 +206,89 @@ def _generate_shot_images(
     img_dir.mkdir(parents=True, exist_ok=True)
 
     results: dict[int, dict] = {}
+    used_urls: set[str] = set()
+    used_lock = threading.Lock()
+    has_paid_image_api = bool(env("APIMART_API_KEY") or env("FAL_KEY"))
+    topic_fallback = ""
+    if storyboard:
+        topic_fallback = str(storyboard[0].get("search_query_en") or "").strip()
+    if not topic_fallback:
+        topic_fallback = topic
+    ai_failures = [0]
+    ai_lock = threading.Lock()
 
     def _work(idx: int, shot: dict) -> tuple[int, dict]:
         hero = str(shot.get("hero_object") or shot.get("scene_title") or topic)
         props = ", ".join(str(x) for x in (shot.get("props") or [])[:4])
-        voice = str(shot.get("voice_text") or "")[:140]
+        # Gunakan deskripsi visual murni TANPA menyalin kalimat narasi/judul mentah agar AI tidak mencetak teks rusak di gambar!
+        visual_subject = str(shot.get("visual_prompt_en") or "").strip()
+        if not visual_subject:
+            visual_subject = f"close-up scene showing {hero}" + (f" with {props}" if props else "")
+        search_query = str(shot.get("search_query_en") or shot.get("visual_prompt_en") or f"{hero} {topic}").strip()
         prompt = (
-            f"Modern stylized 3D-illustrated editorial frame depicting {hero} "
-            f"for the topic '{topic}'. Supporting props: {props or hero}. "
-            f"Scene context: {voice}. Vibrant lighting, clear central subject, "
-            "depth of field, cinematic composition, no text, no letters, no watermark."
+            f"Pure visual photography without any typography, showing {visual_subject}. "
+            "Dramatic natural lighting, ultra detailed realistic materials, shallow depth of field, "
+            "clean vertical cinematic framing, wholesome family-friendly documentary photography."
         )
         data_uri = ""
         source = "illustrated_25d"
         if use_cloud:
             target = img_dir / f"shot_{idx:02d}.jpg"
-            try:
-                generate_scene_image(
-                    {"visual_prompt": prompt, "headline": shot.get("scene_title", ""), "text": voice},
+            with ai_lock:
+                try_ai = has_paid_image_api and ai_failures[0] < 2
+            if try_ai:
+                try:
+                    generate_scene_image(
+                        {"visual_prompt": prompt, "headline": shot.get("scene_title", ""), "text": ""},
+                        target,
+                        scene_num=idx + 1,
+                        style=33,
+                        allow_fallback=False,
+                    )
+                    if target.exists() and target.stat().st_size > 4000:
+                        data_uri = _file_to_data_uri(target)
+                        source = "ai_image"
+                except Exception as exc:
+                    with ai_lock:
+                        ai_failures[0] += 1
+                    print(f"[Hybrid 2.5D] Shot {idx + 1} AI gagal ({str(exc)[:80]}) -> coba foto realistis gratis", flush=True)
+            if not data_uri:
+                photo_ok = fetch_real_stock_photo(
+                    search_query,
                     target,
-                    scene_num=idx + 1,
-                    style=1,
-                    allow_fallback=False,
+                    aspect_ratio=aspect_ratio,
+                    used_urls=used_urls,
+                    used_lock=used_lock,
+                    fallback_query=topic_fallback,
                 )
-                if target.exists() and target.stat().st_size > 4000:
+                if photo_ok and target.exists() and target.stat().st_size > 4000:
                     data_uri = _file_to_data_uri(target)
-                    source = "ai_image"
-            except Exception as exc:
-                print(f"[Hybrid 2.5D] Shot {idx + 1} pakai ilustrasi berlapis lokal ({str(exc)[:100]})", flush=True)
+                    source = "real_photo"
+                    print(f"[Hybrid 2.5D] Shot {idx + 1} foto realistis OK ({search_query[:40]})", flush=True)
         if not data_uri:
             data_uri = _render_fallback_shot_data_uri(shot, idx, topic, width=cv_w, height=cv_h)
+        trans_cycle = ("whip_slide", "zoom_punch", "light_sweep", "cross_dissolve")
         return idx, {
             "shot_id": int(shot.get("shot_id", idx)),
             "start_sec": float(shot.get("start_sec", 0.0)),
             "end_sec": float(shot.get("end_sec", 4.0)),
             "scene_title": str(shot.get("scene_title") or f"SHOT {idx + 1}").upper()[:26],
             "hero_object": str(shot.get("hero_object") or "").upper()[:28],
+            "highlight_stat": str(shot.get("highlight_stat") or "").upper()[:18],
             "cam_motion": str(shot.get("cam_motion") or "wide_to_closeup"),
+            "transition": trans_cycle[idx % len(trans_cycle)],
             "src": data_uri,
             "source": source,
         }
 
     if use_cloud and len(storyboard) > 1:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            futs = [pool.submit(_work, idx, sh) for idx, sh in enumerate(storyboard[:10])]
+            futs = [pool.submit(_work, idx, sh) for idx, sh in enumerate(storyboard[:16])]
             for fut in as_completed(futs):
                 idx, item = fut.result()
                 results[idx] = item
     else:
-        for idx, sh in enumerate(storyboard[:10]):
+        for idx, sh in enumerate(storyboard[:16]):
             k, item = _work(idx, sh)
             results[k] = item
 
@@ -321,39 +357,52 @@ function shotIndexAt(t){
   return 0;
 }
 
-function drawCoverParallax(entry, sp, alpha, motionOverride){
+function voiceEnergy(t){
+  for (let i = 0; i < WORDS.length; i++){
+    const w = WORDS[i];
+    const st = Number(w.start || 0), en = Number(w.end || st + 0.18);
+    if (t >= st - 0.04 && t <= en + 0.05){
+      const u = clamp01((t - st) / Math.max(0.08, en - st));
+      return Math.sin(u * Math.PI) * 0.85 + 0.15;
+    }
+  }
+  return 0.0;
+}
+
+function drawCoverParallax(entry, sp, alpha, motionOverride, pulseScale, extraDx){
   if (!entry || !entry.ready || !entry.img || !entry.img.naturalWidth) return { dx: 0, dy: 0 };
   const img = entry.img;
   const u = smoother(sp);
   const motion = String(motionOverride || entry.meta.cam_motion || 'wide_to_closeup');
   let sc = 1.08, px = 0, py = 0;
   if (motion === 'closeup_to_wide'){
-    sc = lerp(1.22, 1.06, u);
+    sc = lerp(1.24, 1.06, u);
     px = lerp(0.02, -0.015, u);
     py = lerp(-0.02, 0.01, u);
   } else if (motion === 'pan_left_zoom'){
-    sc = lerp(1.12, 1.22, u);
-    px = lerp(0.045, -0.045, u);
+    sc = lerp(1.12, 1.24, u);
+    px = lerp(0.048, -0.048, u);
     py = lerp(0.01, -0.01, u);
   } else if (motion === 'pan_right_zoom'){
-    sc = lerp(1.12, 1.22, u);
-    px = lerp(-0.045, 0.045, u);
+    sc = lerp(1.12, 1.24, u);
+    px = lerp(-0.048, 0.048, u);
     py = lerp(-0.01, 0.01, u);
   } else if (motion === 'orbit_focus'){
-    sc = 1.15 + 0.06 * Math.sin(sp * Math.PI);
-    px = Math.sin(sp * Math.PI * 2) * 0.028;
-    py = Math.cos(sp * Math.PI * 2) * 0.016;
+    sc = 1.15 + 0.07 * Math.sin(sp * Math.PI);
+    px = Math.sin(sp * Math.PI * 2) * 0.030;
+    py = Math.cos(sp * Math.PI * 2) * 0.018;
   } else {
-    sc = lerp(1.06, 1.22, u);
+    sc = lerp(1.06, 1.24, u);
     px = lerp(-0.018, 0.018, u);
     py = lerp(0.016, -0.022, u);
   }
+  sc *= (pulseScale || 1.0);
   const cover = Math.max(CW / img.naturalWidth, CH / img.naturalHeight) * sc;
   const dw = img.naturalWidth * cover;
   const dh = img.naturalHeight * cover;
   const maxOx = Math.max(0, (dw - CW) * 0.5);
   const maxOy = Math.max(0, (dh - CH) * 0.5);
-  const dx = clamp(px * CW, -maxOx, maxOx);
+  const dx = clamp(px * CW, -maxOx, maxOx) + (extraDx || 0);
   const dy = clamp(py * CH, -maxOy, maxOy);
   ctx.save();
   ctx.globalAlpha = clamp01(alpha);
@@ -420,6 +469,50 @@ function drawLabelAndCue(shot, idx, t){
     rr(-cw/2, -ch/2, cw, ch, ch/2, '#ffffff', '#161616', Math.max(2, 3.5*uiS));
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#0f172a'; ctx.fillText(cue, 0, 1*uiS);
+    ctx.restore();
+  }
+
+  // Interactive shot counter pill (e.g. "03 / 14")
+  const counterTxt = String(idx + 1).padStart(2, '0') + ' / ' + String(SHOTS.length).padStart(2, '0');
+  const cntFs = Math.round((isWide ? 18 : 21) * uiS);
+  const cntX = 26 * uiS, cntY = isWide ? 24 * uiS : 28 * uiS;
+  rr(cntX, cntY, Math.round(92 * uiS), Math.round(34 * uiS), 17 * uiS, 'rgba(10,14,26,0.68)', 'rgba(255,255,255,0.45)', Math.max(1.5, 2*uiS));
+  ctx.font = 'bold ' + cntFs + 'px Arial';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffd23f';
+  ctx.fillText(counterTxt, cntX + Math.round(46 * uiS), cntY + Math.round(17 * uiS));
+
+  // Interactive 7-bar voice-synced waveform indicator (top right)
+  const ve = voiceEnergy(t);
+  const wfRight = CW - 28 * uiS;
+  const wfCy = isWide ? 41 * uiS : 45 * uiS;
+  const barW = Math.max(3, Math.round(5 * uiS));
+  const barGap = Math.max(3, Math.round(5 * uiS));
+  for (let b = 0; b < 7; b++){
+    const wave = 0.35 + 0.65 * Math.abs(Math.sin(t * (9.0 + b * 1.7) + b * 0.9));
+    const bh = Math.round((6 + ve * 22 * wave) * uiS);
+    const bx = wfRight - (7 - b) * (barW + barGap);
+    rr(bx, wfCy - bh / 2, barW, bh, barW / 2, ve > 0.1 ? '#ffd23f' : 'rgba(255,255,255,0.55)');
+  }
+
+  // Animated Stat / Highlight Callout Card when shot mentions numbers/metrics
+  const statTxt = String(shot.highlight_stat || '').trim();
+  if (statTxt){
+    const ss = 0.72 + 0.28 * Math.min(1.14, pop((t - startT - 0.18) / 0.36));
+    const sfs = Math.round((isWide ? 28 : 34) * uiS);
+    ctx.font = '900 ' + sfs + 'px Arial';
+    const sw = Math.min(CW * 0.62, ctx.measureText(statTxt).width + 44 * uiS);
+    const sh = Math.round(58 * uiS);
+    const sx = idx % 2 === 0 ? sw/2 + 30*uiS : CW - sw/2 - 30*uiS;
+    const sy = isWide ? Math.round(188 * uiS) : Math.round(252 * uiS);
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.scale(ss, ss);
+    rr(-sw/2 + 4*uiS, -sh/2 + 5*uiS, sw, sh, 16*uiS, 'rgba(0,0,0,0.36)');
+    rr(-sw/2, -sh/2, sw, sh, 16*uiS, '#e4572e', '#ffffff', Math.max(2, 4*uiS));
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(statTxt, 0, 1*uiS);
     ctx.restore();
   }
 }
@@ -496,22 +589,37 @@ function render(t){
   const dur = Math.max(0.5, Number(shot.end_sec || TOTAL) - Number(shot.start_sec || 0));
   const sp = clamp01((curT - Number(shot.start_sec || 0)) / dur);
   const dt = curT - Number(shot.start_sec || 0);
-  const transDur = 0.45;
+  const transDur = 0.42;
+  const ve = voiceEnergy(curT);
+  const pulseSc = 1.0 + ve * 0.012;
+  const transKind = String(shot.transition || 'cross_dissolve');
   let pOff = { dx: 0, dy: 0 };
   if (si > 0 && dt >= 0 && dt < transDur){
     const k = smoother(dt / transDur);
-    drawCoverParallax(IMGS[si - 1], 1.0, 1.0);
-    pOff = drawCoverParallax(IMGS[si], sp, k);
-    // Subtle directional light sweep across transition
-    const lx = lerp(-CW * 0.4, CW * 1.4, k);
-    const sw = ctx.createLinearGradient(lx - CW * 0.25, 0, lx + CW * 0.25, 0);
-    sw.addColorStop(0, 'rgba(255,248,210,0)');
-    sw.addColorStop(0.5, 'rgba(255,248,210,0.20)');
-    sw.addColorStop(1, 'rgba(255,248,210,0)');
-    ctx.fillStyle = sw;
-    ctx.fillRect(0, 0, CW, CH);
+    if (transKind === 'whip_slide'){
+      drawCoverParallax(IMGS[si - 1], 1.0, 1.0 - k * 0.35, null, 1.0, -k * CW * 0.85);
+      pOff = drawCoverParallax(IMGS[si], sp, 1.0, null, pulseSc, (1.0 - k) * CW * 0.85);
+      ctx.fillStyle = 'rgba(255,255,255,' + ((1 - Math.abs(k * 2 - 1)) * 0.22).toFixed(3) + ')';
+      ctx.fillRect(0, 0, CW, CH);
+    } else if (transKind === 'zoom_punch'){
+      drawCoverParallax(IMGS[si - 1], 1.0, 1.0 - k, null, 1.0 + k * 0.16, 0);
+      pOff = drawCoverParallax(IMGS[si], sp, k, null, pulseSc * lerp(1.16, 1.0, k), 0);
+    } else if (transKind === 'light_sweep'){
+      drawCoverParallax(IMGS[si - 1], 1.0, 1.0, null, 1.0, 0);
+      pOff = drawCoverParallax(IMGS[si], sp, k, null, pulseSc, 0);
+      const lx = lerp(-CW * 0.4, CW * 1.4, k);
+      const sw = ctx.createLinearGradient(lx - CW * 0.28, 0, lx + CW * 0.28, 0);
+      sw.addColorStop(0, 'rgba(255,248,210,0)');
+      sw.addColorStop(0.5, 'rgba(255,248,210,0.34)');
+      sw.addColorStop(1, 'rgba(255,248,210,0)');
+      ctx.fillStyle = sw;
+      ctx.fillRect(0, 0, CW, CH);
+    } else {
+      drawCoverParallax(IMGS[si - 1], 1.0, 1.0, null, 1.0, 0);
+      pOff = drawCoverParallax(IMGS[si], sp, k, null, pulseSc, 0);
+    }
   } else {
-    pOff = drawCoverParallax(IMGS[si], sp, 1.0);
+    pOff = drawCoverParallax(IMGS[si], sp, 1.0, null, pulseSc, 0);
   }
   drawAtmosphere(curT, pOff);
   if (!document.body.classList.contains('thumb-clean')){
@@ -624,6 +732,8 @@ def build_hybrid_25d_html(
     plan["thumb_meta"] = thumb_meta
     plan["bespoke_ai"] = True
     plan["ai_coder_model"] = "hybrid-2.5d-cinema"
-    cloud_cnt = sum(1 for s in shots if s.get("source") == "ai_image")
-    print(f"[Hybrid 2.5D] Siap {len(shots)} shot ({cloud_cnt} AI image, {len(shots) - cloud_cnt} illustrated 2.5D)", flush=True)
+    n_ai = sum(1 for s in shots if s.get("source") == "ai_image")
+    n_photo = sum(1 for s in shots if s.get("source") == "real_photo")
+    n_fb = len(shots) - n_ai - n_photo
+    print(f"[Hybrid 2.5D] Siap {len(shots)} shot ({n_ai} AI image, {n_photo} real photo, {n_fb} illustrated 2.5D)", flush=True)
     return out_html_path, plan

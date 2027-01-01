@@ -313,15 +313,17 @@ def local_plan_storyboard(plan: dict, mode: str) -> list[dict]:
         return []
 
     if duration >= 16.0:
-        target_shots = max(6, min(12, int(round(duration / 4.2))))
+        target_shots = max(8, min(16, int(round(duration / 3.0))))
     else:
-        target_shots = max(3, min(len(scenes), int(round(duration / 3.5))))
+        target_shots = max(3, min(len(scenes), int(round(duration / 3.2))))
     target_shots = min(len(scenes), target_shots)
 
     n_sc = len(scenes)
     cam_cycle = ["wide_to_closeup", "pan_left_zoom", "orbit_focus", "pan_right_zoom", "closeup_to_wide"]
     used_heroes: set[str] = set()
     shots: list[dict] = []
+
+    stat_pat = re.compile(r"\b(?:Rp\.?\s?\d[\d.,]*|\d+(?:[.,]\d+)?\s?(?:%|x|kali|ton|kg|km|meter|m|jam|menit|detik|tahun|juta|miliar|ribu|persen))\b", re.I)
 
     for k in range(target_shots):
         s_i = (k * n_sc) // target_shots
@@ -330,6 +332,8 @@ def local_plan_storyboard(plan: dict, mode: str) -> list[dict]:
         en = float(scenes[e_i].get("start", st)) + float(scenes[e_i].get("dur", 1.0))
         vtext = " ".join(str(scenes[j].get("text") or "").strip() for j in range(s_i, e_i + 1)).strip()
         scene_title, hero_obj, props = _match_entity_for_text(vtext, used_heroes, k)
+        m_stat = stat_pat.search(vtext)
+        highlight_stat = m_stat.group(0).strip().upper()[:18] if m_stat else ""
         fx_2d = (360, 295, 425, 320, 400)[k % 5]
         fy_2d = (545, 505, 595, 535, 575)[k % 5]
         az_3d = (-28, 24, -18, 32, 0, -34, 28)[k % 7]
@@ -344,6 +348,7 @@ def local_plan_storyboard(plan: dict, mode: str) -> list[dict]:
             "scene_title": scene_title[:26],
             "hero_object": hero_obj[:48],
             "props": props,
+            "highlight_stat": highlight_stat,
             "cam_motion": cam_cycle[k % len(cam_cycle)],
             "cam_focus_2d": {"x": fx_2d, "y": fy_2d, "z0": 0.96, "z1": 1.28},
             "cam_focus_3d": {

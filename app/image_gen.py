@@ -20,7 +20,7 @@ import urllib.parse
 from pathlib import Path
 
 import requests
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 from .config import env
 from .video import find_font
@@ -42,6 +42,11 @@ SFW_BLENDER_CUTAWAY_LOCK_PREFIX = (
     "soft global illumination, glowing warm internal mechanism details, shallow depth of field, "
     "vertical 9:16 composition, family-friendly SFW, "
 )
+SFW_CINEMA_REALISTIC_LOCK_PREFIX = (
+    "Photorealistic cinematic 3D film still, Unreal Engine 5 and Blender Cycles ultra-detailed PBR rendering, "
+    "dramatic natural lighting, shallow depth of field, rich realistic textures, "
+    "vertical 9:16 composition, family-friendly SFW, "
+)
 SFW_ANIME_LOCK_PREFIX = (
     "Clean modern 2D Japanese anime cel-shaded art, Studio Ghibli and Makoto Shinkai inspired warm lighting, "
     "consistent friendly Indonesian young narrator wearing a bright blue jacket over a white shirt, "
@@ -61,6 +66,8 @@ def _build_locked_prompt(prompt: str, style: int = 1) -> str:
         return f"{SFW_BLENDER_CUTAWAY_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
     if s == 2:
         return f"{SFW_ANIME_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
+    if s == 33:
+        return f"{SFW_CINEMA_REALISTIC_LOCK_PREFIX}{clean}{SFW_CLEAN_SUFFIX}"
     return f"Photorealistic 3D Blender Cycles studio render, soft daylight, vertical 9:16, family-friendly SFW, {clean}{SFW_CLEAN_SUFFIX}"
 
 
@@ -72,6 +79,21 @@ def _save_validated_image(raw_bytes: bytes, out_path: Path, crop_bottom_ratio: f
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
         w, h = img.size
         if w < 400 or h < 600:
+            return False
+        # Tolak gambar noise statis / corrupt (mis. dari ZeroGPU Space yang salah parameter)
+        thumb = img.resize((48, 48), Image.Resampling.BILINEAR)
+        px = thumb.load()
+        diffs = 0
+        samples = 0
+        for ty in range(47):
+            for tx in range(47):
+                r0, g0, b0 = px[tx, ty]
+                r1, g1, b1 = px[tx + 1, ty]
+                r2, g2, b2 = px[tx, ty + 1]
+                diffs += abs(r0 - r1) + abs(g0 - g1) + abs(b0 - b1) + abs(r0 - r2) + abs(g0 - g2) + abs(b0 - b2)
+                samples += 6
+        if samples and (diffs / samples) > 52.0:
+            print("[Image Validator] Gambar ditolak (terdeteksi noise statis / corrupt)")
             return False
         if crop_bottom_ratio > 0.0:
             cut_h = int(h * (1.0 - crop_bottom_ratio))
@@ -220,8 +242,6 @@ def _generate_hf_zerogpu_image(
          {"data": [prompt, 1280, 720, 9, seed, True]}),
         ("flux_eval", "https://evalstate-flux1-schnell.hf.space", "/gradio_api/call/infer",
          {"data": [prompt, seed, True, 768, 1344, 4]}),
-        ("flux_dev", "https://black-forest-labs-flux-1-dev.hf.space", "/gradio_api/call/infer",
-         {"data": [prompt, seed, True, 768, 1344, 3.5, 20]}),
     ]
     n = len(spaces)
     ordered = [spaces[(space_offset + i) % n] for i in range(n)]
@@ -271,6 +291,285 @@ def _generate_pollinations_image(prompt: str, out_path: Path, style: int = 1) ->
             return True
     except Exception:
         pass
+    return False
+
+
+_STOCK_FILLER_WORDS = {
+    "pure", "visual", "photography", "photo", "image", "without", "any", "typography",
+    "text", "words", "watermark", "showing", "show", "scene", "close", "closeup",
+    "dramatic", "natural", "lighting", "ultra", "detailed", "realistic", "materials",
+    "shallow", "depth", "field", "clean", "vertical", "cinematic", "framing",
+    "wholesome", "family", "friendly", "documentary", "shot", "with", "from", "into",
+    "over", "under", "very", "high", "quality", "resolution", "render", "blender",
+    "cycles", "background", "modern", "style", "bright", "warm", "soft", "rich",
+    "kunci", "rahasia", "fakta", "unik", "kenapa", "mengapa", "bisa", "padahal",
+    "dan", "yang", "dari", "pada", "untuk", "buat", "dengan", "dalam", "saat",
+    "ini", "itu", "bukan", "cuma", "lebih", "besar", "kecil", "adalah", "akan",
+    "ikut", "sambil", "atau", "kalau", "pas", "nih", "yah", "gak", "nggak",
+}
+
+_STOCK_SKIP_TITLE_TOKENS = (
+    "logo", "icon", "diagram", "chart", "graph", "map", "signature", "coat of arms",
+    "stamp", "flag of", "blank", "vector", "drawing", "sketch", "cartoon", "comic",
+    "screenshot", "plaque", "poster", "cover", "banner", "emblem", "seal", "herbarium",
+    "manuscript", "page ", "pdf", "svg", "formula", "equation", "schema", "plan of",
+    "schematic", "illustration", "clipart", "plot", "elevation", "topograph",
+    "figure ", "fig.", "table ", "airfoil", "lift", "drag", "thrust", "stop sign",
+    "textbook", "worksheet", "infographic", "blueprint", "cross section", "cross-section",
+    "animated", "puppet", "plush", "toy ",
+    "patch", "badge", "insignia", "archive", "scan", "album", "postcard", "decal", "sticker", "pin ",
+)
+
+_STOCK_ASPECT_TARGETS = {
+    "9:16": (720, 1280),
+    "16:9": (1280, 720),
+    "1:1": (960, 960),
+    "4:5": (768, 960),
+}
+
+
+def _clean_stock_queries(raw_query: str) -> list[str]:
+    """Bangun 2-3 query pencarian foto bahasa Inggris pendek dari deskripsi shot."""
+    cleaned = "".join(ch if ch.isalnum() or ch.isspace() else " " for ch in str(raw_query or "").lower())
+    words: list[str] = []
+    for w in cleaned.split():
+        if len(w) < 3 or w in _STOCK_FILLER_WORDS or w.isdigit():
+            continue
+        if w not in words:
+            words.append(w)
+    if not words:
+        return []
+    queries: list[str] = []
+    if len(words) >= 4:
+        queries.append(" ".join(words[:4]))
+    if len(words) >= 3:
+        q3 = " ".join(words[:3])
+        if q3 not in queries:
+            queries.append(q3)
+    q2 = " ".join(words[:2])
+    if q2 not in queries:
+        queries.append(q2)
+    if words[0] not in queries and len(words) > 1:
+        queries.append(words[0])
+    return queries[:3]
+
+
+def _save_stock_photo_bytes(raw_bytes: bytes, out_path: Path, aspect_ratio: str = "9:16") -> bool:
+    try:
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        w, h = img.size
+        if w < 400 or h < 300:
+            return False
+        tw, th = _STOCK_ASPECT_TARGETS.get(aspect_ratio, (720, 1280))
+        fitted = ImageOps.fit(img, (tw, th), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+        # Tolak diagram/grafik/foto produk latar putih polos, langit kosong datar, & scan bermargin polos
+        chk = fitted.resize((24, 24), Image.Resampling.BILINEAR)
+        px = chk.load()
+        white_cnt = 0
+        lumas: list[float] = []
+        rim_pixels: list[tuple[int, int, int]] = []
+        for cy in range(24):
+            for cx in range(24):
+                r, g, b = px[cx, cy]
+                if r > 240 and g > 240 and b > 240:
+                    white_cnt += 1
+                lumas.append(0.299 * r + 0.587 * g + 0.114 * b)
+                if cy in (0, 23) or cx in (0, 23):
+                    rim_pixels.append((r, g, b))
+        if (white_cnt / 576.0) > 0.36:
+            return False
+        mean_l = sum(lumas) / len(lumas)
+        luma_std = math.sqrt(sum((v - mean_l) ** 2 for v in lumas) / len(lumas))
+        if luma_std < 18.0:
+            return False
+        if rim_pixels:
+            mr = sorted(p[0] for p in rim_pixels)[len(rim_pixels) // 2]
+            mg = sorted(p[1] for p in rim_pixels)[len(rim_pixels) // 2]
+            mb = sorted(p[2] for p in rim_pixels)[len(rim_pixels) // 2]
+            same_rim = sum(1 for (r, g, b) in rim_pixels if (abs(r - mr) + abs(g - mg) + abs(b - mb)) <= 36)
+            if (same_rim / len(rim_pixels)) >= 0.78:
+                return False
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fitted.save(out_path, format="JPEG", quality=92)
+        return True
+    except Exception:
+        return False
+
+
+def _title_matches_keywords(text: str, keywords: list[str]) -> bool:
+    low = str(text or "").lower()
+    if not low or not keywords:
+        return False
+    for kw in keywords:
+        if len(kw) < 4:
+            continue
+        stem = kw[:5] if len(kw) >= 5 else kw
+        if kw in low or stem in low:
+            return True
+    return False
+
+
+def fetch_real_stock_photo(
+    query: str,
+    out_path: Path,
+    aspect_ratio: str = "9:16",
+    used_urls: set[str] | None = None,
+    used_lock=None,
+    fallback_query: str = "",
+) -> bool:
+    """Ambil foto realistis GRATIS, relevan & tanpa diagram dari Wikimedia Commons lalu Openverse."""
+    out_path = Path(out_path)
+    headers = {"User-Agent": "SocialShortsBot/1.0 (https://github.com/renaldylh/social-shorts-automation)"}
+    query_batches: list[list[str]] = []
+    q_primary = _clean_stock_queries(query)
+    if q_primary:
+        query_batches.append(q_primary)
+    if fallback_query:
+        q_fb = [x for x in _clean_stock_queries(fallback_query) if x not in q_primary]
+        if q_fb:
+            query_batches.append(q_fb)
+    if not query_batches:
+        return False
+
+    def _claim_url(u: str) -> bool:
+        if not u:
+            return False
+        if used_urls is None:
+            return True
+        if used_lock is not None:
+            with used_lock:
+                if u in used_urls:
+                    return False
+                used_urls.add(u)
+                return True
+        if u in used_urls:
+            return False
+        used_urls.add(u)
+        return True
+
+    def _release_url(u: str) -> None:
+        if used_urls is None or not u:
+            return
+        if used_lock is not None:
+            with used_lock:
+                used_urls.discard(u)
+        else:
+            used_urls.discard(u)
+
+    def _is_used(u: str) -> bool:
+        if used_urls is None:
+            return False
+        if used_lock is not None:
+            with used_lock:
+                return u in used_urls
+        return u in used_urls
+
+    for queries in query_batches:
+        # Source A: Wikimedia Commons API (JPEG dulu, wajib judul relevan!)
+        for q in queries:
+            keywords = [w for w in q.split() if len(w) >= 4]
+            try:
+                r = requests.get(
+                    "https://commons.wikimedia.org/w/api.php",
+                    params={
+                        "action": "query",
+                        "generator": "search",
+                        "gsrsearch": f"filetype:bitmap {q}",
+                        "gsrnamespace": 6,
+                        "gsrlimit": 16,
+                        "prop": "imageinfo",
+                        "iiprop": "url|mime|size",
+                        "iiurlwidth": 1000,
+                        "format": "json",
+                    },
+                    headers=headers,
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    continue
+                pages = list((r.json().get("query") or {}).get("pages", {}).values())
+                # Urutkan JPEG lebih dulu karena foto kamera asli umumnya JPEG
+                pages.sort(
+                    key=lambda pg: (
+                        0 if str(((pg.get("imageinfo") or [{}])[0]).get("mime") or "").lower() == "image/jpeg" else 1
+                    )
+                )
+                for page in pages:
+                    title_low = str(page.get("title") or "").lower()
+                    if any(tok in title_low for tok in _STOCK_SKIP_TITLE_TOKENS):
+                        continue
+                    if not _title_matches_keywords(title_low, keywords):
+                        continue
+                    ii = (page.get("imageinfo") or [{}])[0]
+                    mime = str(ii.get("mime") or "").lower()
+                    if mime not in ("image/jpeg", "image/png", "image/webp"):
+                        continue
+                    w = int(ii.get("width") or 0)
+                    h = int(ii.get("height") or 0)
+                    if w < 500 or h < 400:
+                        continue
+                    dl_url = str(ii.get("thumburl") or ii.get("url") or "")
+                    if not dl_url or _is_used(dl_url):
+                        continue
+                    if not _claim_url(dl_url):
+                        continue
+                    try:
+                        img_r = requests.get(dl_url, headers=headers, timeout=18)
+                        if img_r.status_code == 200 and _save_stock_photo_bytes(img_r.content, out_path, aspect_ratio):
+                            return True
+                    except Exception:
+                        pass
+                    _release_url(dl_url)
+            except Exception:
+                continue
+
+        # Source B: Openverse API (CC photography, wajib judul/tags relevan & utamakan JPEG)
+        for q in queries:
+            keywords = [w for w in q.split() if len(w) >= 4]
+            try:
+                r = requests.get(
+                    "https://api.openverse.org/v1/images/",
+                    params={"q": q, "page_size": 15},
+                    headers=headers,
+                    timeout=15,
+                )
+                if r.status_code != 200:
+                    continue
+                results = list(r.json().get("results") or [])
+                results.sort(
+                    key=lambda it: (
+                        0 if str(it.get("url") or "").lower().split("?")[0].endswith((".jpg", ".jpeg")) else 1
+                    )
+                )
+                for item in results:
+                    title_low = str(item.get("title") or "").lower()
+                    tags_text = " ".join(str(t.get("name") or "") for t in (item.get("tags") or []) if isinstance(t, dict)).lower()
+                    combined = f"{title_low} {tags_text}"
+                    if any(tok in combined for tok in _STOCK_SKIP_TITLE_TOKENS):
+                        continue
+                    if not _title_matches_keywords(combined, keywords):
+                        continue
+                    w = int(item.get("width") or 0)
+                    h = int(item.get("height") or 0)
+                    if (w and w < 500) or (h and h < 400):
+                        continue
+                    dl_url = str(item.get("url") or "")
+                    if not dl_url or not dl_url.startswith("http") or _is_used(dl_url):
+                        continue
+                    if not _claim_url(dl_url):
+                        continue
+                    try:
+                        img_r = requests.get(dl_url, headers=headers, timeout=18)
+                        ct = str(img_r.headers.get("content-type") or "").lower()
+                        if img_r.status_code == 200 and ("image" in ct or len(img_r.content) > 12000):
+                            if _save_stock_photo_bytes(img_r.content, out_path, aspect_ratio):
+                                return True
+                    except Exception:
+                        pass
+                    _release_url(dl_url)
+            except Exception:
+                continue
+
     return False
 
 

@@ -175,7 +175,7 @@ STYLE_PRESETS = {
     30: ("Siklus Alam", "Infografis alam bergerak: penguapan, awan, hujan, sungai mengalir, & pelangi"),
     31: ("Game Platformer", "NALA berlari & melompat di platform paralaks mengumpulkan koin & bintang"),
     32: ("Tutorial Interaktif", "Mockup layar HP, tombol ditekan, efek ketik, dan kartu langkah demi langkah"),
-    33: ("Hybrid 2.5D Cinema", "Gambar AI khusus tiap kalimat suara + animasi 2.5D parallax, partikel & transisi mulus 30fps"),
+    33: ("Cinema 2.5D Realistis", "Gambar realistis khusus tiap kalimat suara + animasi 2.5D parallax, transisi & waveform suara 30fps"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -1590,6 +1590,7 @@ class TelegramShortsAgent:
             f"<b>Cocok untuk:</b> {E(cur_guide['best_for'])}\n"
             f"<b>Hindari:</b> {E(cur_guide['avoid'])}\n\n"
             "<b>Ringkasan Kecocokan:</b>\n"
+            "- <b>Cinema 2.5D Realistis</b>: semua topik! Gambar sinematik realistis per kalimat + parallax &amp; waveform\n"
             "- <b>3D Diorama</b>: tanah, rumah, jalan, kota, hewan 3D luar ruangan\n"
             "- <b>3D Kok Bisa (Studio)</b>: studio edukasi minimalis flat-pastel + tokoh pilihan (<code>/tokoh</code>)\n"
             "- <b>Whiteboard</b>: sains, konsep, rumus, langkah &amp; perbandingan\n"

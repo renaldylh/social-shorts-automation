@@ -440,24 +440,48 @@ def _split_script_into_scenes(
         )
         phrases[best_i:best_i + 2] = [(phrases[best_i] + " " + phrases[best_i + 1]).strip()]
 
-    # Hitung batas waktu: snap ke word_timings jika tersedia & selaras
+    # Hitung batas waktu: snap ke word_timings memakai pencocokan kata monoton (anti-drift 1-3 detik)
     starts: list[float] = []
     use_wt = False
     min_step = max(0.45, min(0.85, total_dur / max(1, len(phrases) * 1.45)))
     if word_timings and len(word_timings) >= len(phrases):
         total_script_words = sum(max(1, len(p.split())) for p in phrases)
         wt_len = len(word_timings)
-        ratio_ok = 0.55 <= (wt_len / max(1, total_script_words)) <= 1.85
+        ratio_ok = 0.50 <= (wt_len / max(1, total_script_words)) <= 2.0
         if ratio_ok:
             use_wt = True
+            norm_wt = [re.sub(r"[^a-z0-9]", "", str(w.get("word") or "").lower()) for w in word_timings]
+            cursor = 0
             cum = 0
             for i, p in enumerate(phrases):
                 if i == 0:
                     starts.append(0.0)
                 else:
-                    wi = int(round(cum * wt_len / max(1, total_script_words)))
-                    wi = max(1, min(wt_len - 1, wi))
-                    st = float(word_timings[wi].get("start", 0.0))
+                    p_toks = [re.sub(r"[^a-z0-9]", "", w.lower()) for w in p.split()]
+                    p_toks = [t for t in p_toks if len(t) >= 2]
+                    est_wi = int(round(cum * wt_len / max(1, total_script_words)))
+                    search_lo = max(cursor + 1, est_wi - 6)
+                    search_hi = min(wt_len - 1, max(cursor + 18, est_wi + 10))
+                    found = -1
+                    if p_toks:
+                        first_tok = p_toks[0]
+                        second_tok = p_toks[1] if len(p_toks) > 1 else ""
+                        # Prioritas 1: cocok 2 kata berurutan
+                        if second_tok:
+                            for wi in range(min(search_lo, wt_len - 1), search_hi):
+                                if norm_wt[wi] == first_tok and wi + 1 < wt_len and norm_wt[wi + 1] == second_tok:
+                                    found = wi
+                                    break
+                        # Prioritas 2: cocok kata pertama
+                        if found < 0:
+                            for wi in range(min(search_lo, wt_len - 1), search_hi + 1):
+                                if norm_wt[wi] == first_tok:
+                                    found = wi
+                                    break
+                    if found < 0:
+                        found = max(cursor + 1 if cursor + 1 < wt_len else cursor, min(wt_len - 1, est_wi))
+                    cursor = found
+                    st = float(word_timings[found].get("start", 0.0))
                     st = max(starts[-1] + min_step, min(total_dur - min_step * (len(phrases) - i), st))
                     starts.append(round(st, 3))
                 cum += max(1, len(p.split()))

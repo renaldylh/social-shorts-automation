@@ -1874,7 +1874,7 @@ def test_round4_storyboard_tracking_and_antirepeat():
     ) + ']}'
     with patch("app.ai_scene_coder.chat_completion", return_value=(mock_sb, "mock")):
         shots = plan_storyboard_from_voice(plan, "html_nala_3d")
-    assert 8 <= len(shots) <= 12, f"Expected 8..12 shots, got {len(shots)}"
+    assert 12 <= len(shots) <= 16, f"Expected 12..16 shots, got {len(shots)}"
     assert shots[0]["start_si"] == 0 and shots[-1]["end_si"] == 35
     for i in range(1, len(shots)):
         assert shots[i]["start_si"] == shots[i - 1]["end_si"] + 1, "Storyboard ada celah/overlap!"
@@ -2614,6 +2614,82 @@ def test_round9_local_agent_offline_and_llm():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_round10_dynamic_voice_sync_realistic_cinema():
+    """Uji Round 10: sinkronisasi kata monoton, kepadatan 12-16 shot, highlight_stat, Cinema 2.5D Realistis (style 33), & voiceEnergy 3D."""
+    import shutil
+    from unittest.mock import patch
+    from app.ai_scene_coder import build_bespoke_3d_html, plan_storyboard_from_voice
+    from app.html_studio import _split_script_into_scenes
+    from app.hybrid_25d import build_hybrid_25d_html
+    from app.image_gen import _build_locked_prompt
+    from app.telegram_bot import STYLE_PRESETS
+
+    # 1. Monotonic word-aligned voice sync (handles expanded digits like "17.000" -> "tujuh belas ribu")
+    script = "Indonesia punya lebih dari 17.000 pulau tersebar luas. Fakta berikutnya bikin kamu kaget berat."
+    wt = [
+        {"word": "Indonesia", "start": 0.0, "end": 0.5},
+        {"word": "punya", "start": 0.55, "end": 0.8},
+        {"word": "lebih", "start": 0.85, "end": 1.1},
+        {"word": "dari", "start": 1.15, "end": 1.35},
+        {"word": "tujuh", "start": 1.4, "end": 1.7},
+        {"word": "belas", "start": 1.75, "end": 2.0},
+        {"word": "ribu", "start": 2.05, "end": 2.35},
+        {"word": "pulau", "start": 2.4, "end": 2.8},
+        {"word": "tersebar", "start": 2.85, "end": 3.3},
+        {"word": "luas", "start": 3.35, "end": 3.8},
+        {"word": "Fakta", "start": 4.2, "end": 4.6},
+        {"word": "berikutnya", "start": 4.65, "end": 5.2},
+        {"word": "bikin", "start": 5.25, "end": 5.6},
+        {"word": "kamu", "start": 5.65, "end": 5.95},
+        {"word": "kaget", "start": 6.0, "end": 6.4},
+        {"word": "berat", "start": 6.45, "end": 6.9},
+    ]
+    ph = _split_script_into_scenes(script, total_dur=7.2, target_n=2, word_timings=wt)
+    fakta_ph = next((x for x in ph if x["text"].lower().startswith("fakta")), None)
+    assert fakta_ph is not None and abs(fakta_ph["start"] - 4.2) <= 0.15, f"Alignment meleset: {ph}"
+
+    # 2. High-density storyboard (12-16 shots for 45s) + highlight_stat
+    scenes_45 = [
+        {"start": round(i * 1.25, 2), "dur": 1.25, "label": f"POIN {i+1}", "text": ("Pesawat beratnya 500 ton bisa terbang." if i == 3 else f"Kalimat narasi ke {i+1} tentang sayap pesawat.")}
+        for i in range(36)
+    ]
+    plan_45 = {
+        "title": "Kenapa pesawat bisa terbang padahal beratnya 500 ton?",
+        "topic": "Kenapa pesawat bisa terbang padahal beratnya 500 ton?",
+        "duration": 45.0,
+        "language": "id",
+        "scenes": scenes_45,
+        "words": [{"word": "pesawat", "start": 0.2, "end": 0.7}],
+    }
+    with patch("app.ai_scene_coder.chat_completion", side_effect=Exception("offline test")):
+        sb = plan_storyboard_from_voice(plan_45, "html_hybrid_25d")
+    assert 12 <= len(sb) <= 16, f"Expected 12..16 shots for 45s, got {len(sb)}"
+    assert any("500" in str(s.get("highlight_stat") or "") for s in sb), f"highlight_stat hilang: {sb}"
+
+    # 3. Style 33 photorealistic cinema prompt lock (NOT isometric diorama)
+    p33 = _build_locked_prompt("pesawat terbang di awan", style=33)
+    assert "Photorealistic cinematic 3D film still" in p33 and "isometric miniature" not in p33
+
+    # 4. 3D runtime has voiceEnergy, rim DirectionalLight, and multi-motion camShot
+    html_3d = build_bespoke_3d_html(plan_45, "window.buildWorld=function(){};window.updateWorld=function(){};")
+    for tok in ("voiceEnergy: function(", "DirectionalLight", "pan_left_zoom", "closeup_to_wide"):
+        assert tok in html_3d, f"Token 3D Round 10 hilang: {tok!r}"
+
+    # 5. Hybrid 2.5D Cinema supports >10 shots (all 12+ shots), transitions, waveform HUD, & clean Telegram label
+    assert STYLE_PRESETS[33][0] == "Cinema 2.5D Realistis"
+    tmp_dir = ROOT / "data" / "output" / "_test_round10_hyb"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        hp, _hpl = build_hybrid_25d_html(plan_45, tmp_dir / "hyb.html", out_dir=tmp_dir, allow_cloud=False)
+        hs = hp.read_text(encoding="utf-8")
+        assert len(sb) >= 12 and f'"shot_id": {len(sb) - 1}' in hs, f"Hybrid 2.5D terpotong di bawah {len(sb)} shot!"
+        for tok in ("voiceEnergy", "whip_slide", "zoom_punch", "light_sweep", "highlight_stat"):
+            assert tok in hs, f"Token Hybrid 2.5D hilang: {tok!r}"
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -2646,4 +2722,5 @@ if __name__ == "__main__":
     test_round7_3d_group_props_and_2d_empty_guards()
     test_round8_syntax_sanitizer_claude_prompt_and_guaranteed_fallback()
     test_round9_local_agent_offline_and_llm()
+    test_round10_dynamic_voice_sync_realistic_cinema()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

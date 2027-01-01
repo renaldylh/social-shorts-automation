@@ -2805,6 +2805,18 @@ var H = {
     }
     return clamp01(t / Math.max(0.5, DURATION));
   },
+  voiceEnergy: function(t){
+    var words = (DATA && Array.isArray(DATA.words)) ? DATA.words : [];
+    for (var i = 0; i < words.length; i++){
+      var w = words[i];
+      var st = Number(w.start || 0), en = Number(w.end || st + 0.2);
+      if (t >= st - 0.04 && t <= en + 0.05){
+        var u = clamp01((t - st) / Math.max(0.08, en - st));
+        return Math.sin(u * Math.PI) * 0.85 + 0.15;
+      }
+    }
+    return 0.0;
+  },
   _safeObjTarget: function(obj){
     var defX = 0, defY = H._isCozyRoom ? 1.95 : 1.9, defZ = H._isCozyRoom ? 0.8 : 0.4;
     if (!obj) return { x: defX, y: defY, z: defZ, r: 1.4 };
@@ -4631,7 +4643,7 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
         return []
 
     if duration >= 16.0:
-        target_shots = max(6, min(12, int(round(duration / 4.2))))
+        target_shots = max(8, min(16, int(round(duration / 3.0))))
     else:
         target_shots = max(3, min(len(scenes), int(round(duration / 3.5))))
     target_shots = min(len(scenes), target_shots)
@@ -4649,6 +4661,7 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
         ranges.append((s_i, e_i))
 
     cam_cycle = ["wide_to_closeup", "pan_left_zoom", "orbit_focus", "pan_right_zoom", "closeup_to_wide"]
+    stat_pat = re.compile(r"\b(?:Rp\.?\s?\d[\d.,]*|\d+(?:[.,]\d+)?\s?(?:%|x|kali|ton|kg|km|meter|m|jam|menit|detik|tahun|juta|miliar|ribu|persen))\b", re.I)
     shots_seed: list[dict] = []
     for k, (s_i, e_i) in enumerate(ranges):
         st = float(scenes[s_i].get("start", 0.0))
@@ -4656,6 +4669,8 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
         vtext = " ".join(str(scenes[j].get("text") or "").strip() for j in range(s_i, e_i + 1)).strip()
         fallback_lbl = str(scenes[s_i].get("label") or f"SHOT {k + 1}").strip()[:26]
         fallback_kw = str(scenes[s_i].get("visual_keyword") or fallback_lbl).strip()[:28]
+        m_stat = stat_pat.search(vtext)
+        highlight_stat = m_stat.group(0).strip().upper()[:18] if m_stat else ""
         # Variasi koordinat fokus 2D agar zoom/pan selalu bergerak & tidak menumpuk
         fx_2d = (360, 295, 425, 320, 400)[k % 5]
         fy_2d = (545, 505, 595, 535, 575)[k % 5]
@@ -4670,6 +4685,7 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
             "scene_title": fallback_lbl,
             "hero_object": fallback_kw,
             "props": [fallback_kw],
+            "highlight_stat": highlight_stat,
             "cam_motion": cam_cycle[k % len(cam_cycle)],
             "cam_focus_2d": {"x": fx_2d, "y": fy_2d, "z0": 0.96, "z1": 1.28},
             "cam_focus_3d": {"az": az_3d, "el": 20 if k % 2 == 0 else 28, "dist_wide": 21.0 if mode == "html_nala_3d" else 30.0, "dist_close": 9.2 if mode == "html_nala_3d" else 11.5},
@@ -4689,13 +4705,15 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
         f"TOPIK: {topic}\nMODE: {mode} ({'3D' if is_3d else '2D'})\nBAHASA LABEL: {lang_label}\n"
         f"Rancang STORYBOARD VISUAL untuk tepat {len(shots_seed)} shot berurutan berikut:\n{brief_lines}\n\n"
         "ATURAN WAJIB:\n"
-        "- Setiap `shot_id` WAJIB punya `scene_title` (2-4 kata), `hero_object` NYATA yang LITERAL disebut/diisyaratkan oleh `voice_text` shot itu, dan `props` (2-4 objek pendukung).\n"
+        "- Setiap `shot_id` WAJIB punya `scene_title` (2-4 kata), `hero_object` NYATA yang LITERAL disebut/diisyaratkan oleh `voice_text` shot itu, `props` (2-4 objek pendukung), `visual_prompt_en` (deskripsi foto konkret 4-8 kata dalam Bahasa Inggris), dan `search_query_en` (2-3 kata pencarian foto Bahasa Inggris konkret yang bisa difoto kamera).\n"
+        "- `visual_prompt_en` WAJIB menyebut subjek fotografis LITERAL terkait topik utama (jangan menerjemahkan metafora Indonesia seperti \"kunci rahasia\" menjadi kunci inggris/wrench — tulis mekanisme asli topik, misal \"commercial airplane wing cutting through clouds\").\n"
+        "- `search_query_en` WAJIB 2-3 kata benda konkret fotografis (contoh: \"boeing airplane flying\", \"airplane wing clouds\", \"jet engine turbine\", \"airport runway takeoff\", \"airplane cockpit\", \"eagle flying sky\"). DILARANG memakai kata abstrak/diagram di `search_query_en`: \"particles\", \"vector\", \"arrow\", \"cross section\", \"diagram\", \"animated character\", \"textbook\", \"formula\", \"pressure\".\n"
         "- **DILARANG mengulang `hero_object` yang sama** antar shot! Setiap shot harus menampilkan visual BARU mengikuti alur suara.\n"
         "- **DILARANG** menambah bendera/peta Indonesia jika topik BUKAN tentang Indonesia!\n"
         "- Pilih `cam_motion` dari: `wide_to_closeup`, `pan_left_zoom`, `pan_right_zoom`, `closeup_to_wide`, `orbit_focus`.\n"
         "- `cam_focus_2d`: `{x: 250..470, y: 460..660, z0: 0.95..1.01, z1: 1.22..1.38}`.\n"
         "- `cam_focus_3d`: `{az: -42..42, el: 16..34, dist_wide: 20..30, dist_close: 8.5..12.5}`.\n"
-        'Kembalikan HANYA JSON valid: {"shots": [{"shot_id": 0, "scene_title": "...", "hero_object": "...", "props": ["..."], "cam_motion": "wide_to_closeup", "cam_focus_2d": {"x": 360, "y": 540, "z0": 0.96, "z1": 1.30}, "cam_focus_3d": {"az": -24, "el": 20, "dist_wide": 22, "dist_close": 9.5}}, ...]}'
+        'Kembalikan HANYA JSON valid: {"shots": [{"shot_id": 0, "scene_title": "...", "hero_object": "...", "props": ["..."], "visual_prompt_en": "commercial airplane flying above sunset clouds", "search_query_en": "commercial airplane clouds", "cam_motion": "wide_to_closeup", "cam_focus_2d": {"x": 360, "y": 540, "z0": 0.96, "z1": 1.30}, "cam_focus_3d": {"az": -24, "el": 20, "dist_wide": 22, "dist_close": 9.5}}, ...]}'
     )
     try:
         raw, _lbl = chat_completion(
@@ -4723,6 +4741,10 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
                     sh["scene_title"] = str(ai_s["scene_title"]).strip().upper()[:26]
                 if str(ai_s.get("hero_object") or "").strip():
                     sh["hero_object"] = str(ai_s["hero_object"]).strip()[:48]
+                if str(ai_s.get("visual_prompt_en") or "").strip():
+                    sh["visual_prompt_en"] = str(ai_s["visual_prompt_en"]).strip()[:140]
+                if str(ai_s.get("search_query_en") or "").strip():
+                    sh["search_query_en"] = str(ai_s["search_query_en"]).strip()[:60]
                 if isinstance(ai_s.get("props"), list):
                     ps = [str(x).strip()[:28] for x in ai_s["props"] if str(x).strip()][:4]
                     if ps:
@@ -5146,6 +5168,8 @@ def _compile_storyboard_fallback_3d_js(mode: str, plan: dict) -> str:
             "expr": exprs[i % len(exprs)],
             "side": -1 if i % 2 == 0 else 1,
             "idx": i,
+            "motion": str(sh.get("cam_motion") or ("wide_to_closeup", "pan_right_zoom", "orbit_focus", "pan_left_zoom", "closeup_to_wide")[i % 5]),
+            "has_money": bool(re.search(r"untung|cuan|profit|modal|harga|uang|gaji|rupiah|rp|bocor|invest|bayar|hemat", hint.lower())),
         })
 
     thumb_meta = _fallback_thumb_meta(plan)
@@ -5206,7 +5230,9 @@ def _compile_storyboard_fallback_3d_js(mode: str, plan: dict) -> str:
         "    } else {",
         "      var pad = H.cyl(act, 3.2, 3.6, 0.18, 0, 0.09, 1.2, ac, { seg: 24, roughness: 0.72, cast: false });",
         "      H.tree(act, sp.side * 4.8, 0, -1.8, 0.95 + (i % 3) * 0.18, i % 2 ? 0x2f9e44 : 0x51cf66);",
-        "      H.coinStack(act, -sp.side * 3.8, 0, 2.4, 3 + (i % 3));",
+        "      if (sp.has_money) H.coinStack(act, -sp.side * 3.8, 0, 2.4, 3 + (i % 3));",
+        "      else if (i % 2 === 0) H.flowerBed(act, -sp.side * 3.6, 0, 2.4, 2.2, 0.9, 10);",
+        "      else H.lampPost(act, -sp.side * 4.2, 0, 2.2, sp.side * 0.4);",
         "      if (pad) pad.receiveShadow = true;",
         "    }",
         "    var hero = _buildHero(act, sp, isStudio, ty + (isStudio ? 0.14 : 0.18), tz);",
@@ -5223,9 +5249,16 @@ def _compile_storyboard_fallback_3d_js(mode: str, plan: dict) -> str:
         "  var sp = H.shotProgress(t);",
         "  H.setAct(shotId);",
         "  var spec = _S.specs[shotId] || _S.specs[0];",
+        "  var hero = _S.heroes[shotId];",
+        "  if (hero && hero.userData && hero.userData.__baseScale == null){ hero.userData.__baseScale = hero.scale.x || 1; }",
+        "  if (hero && hero.userData && hero.userData.__baseScale != null){",
+        "    var ve = H.voiceEnergy ? H.voiceEnergy(t) : 0;",
+        "    var bs = hero.userData.__baseScale;",
+        "    hero.scale.setScalar(bs * (1 + ve * 0.045));",
+        "  }",
         "  if (_S.host && spec) _S.host.setExpr(spec.expr, true);",
         "  if (_S.teman && spec) _S.teman.setExpr(shotId % 2 === 0 ? 'senyum' : 'pikir', false);",
-        "  H.camShot(sp, _S.heroes[shotId]);",
+        "  H.camShot(sp, hero, { motion: spec && spec.motion });",
         "};",
     ]
     return "\n".join(lines)
@@ -5434,20 +5467,23 @@ def _run_validator(html_path: Path, render_mode: str, duration: float) -> dict:
     node = shutil.which("node")
     if not node or not VALIDATOR_SCRIPT.exists():
         return {"ok": True, "thumbMeta": None, "sceneMeta": None}
-    proc = subprocess.run(
-        [
-            node, str(VALIDATOR_SCRIPT),
-            "--html", str(html_path.resolve()),
-            "--render-mode", render_mode,
-            "--duration", f"{duration:.2f}",
-        ],
-        cwd=str(ROOT / "remotion_engine"),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=45,
-    )
+    try:
+        proc = subprocess.run(
+            [
+                node, str(VALIDATOR_SCRIPT),
+                "--html", str(html_path.resolve()),
+                "--render-mode", render_mode,
+                "--duration", f"{duration:.2f}",
+            ],
+            cwd=str(ROOT / "remotion_engine"),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Validator Chromium timeout (90s)."}
     raw = (proc.stdout or "").strip().splitlines()
     last_line = raw[-1] if raw else ""
     try:
