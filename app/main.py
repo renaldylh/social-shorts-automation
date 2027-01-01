@@ -53,6 +53,8 @@ def cmd_generate(args):
         "animation_style_name": style_name,
         "script_data": script_data,
     }
+    if web_research_data is not None:
+        draft["web_research"] = web_research_data
 
     print("[2/3] Menyusun storyboard & caption media sosial...")
     draft["scenes"] = make_scenes(draft, style=style)
@@ -222,6 +224,20 @@ def cmd_auto(args):
                 "Mesin Remotion 1080p belum terpasang (node / remotion_engine/node_modules tidak ditemukan)."
             )
 
+    web_research_data = None
+    if style == 34:
+        from .web_footage import fetch_web_research_data
+        print(f"\n[Riset Web] Mengumpulkan fakta & sumber internet untuk: '{args.topic}'...")
+        web_research_data = fetch_web_research_data(args.topic, language=language)
+        if web_research_data.get("facts_text"):
+            src_names = ", ".join(s.get("source", "Web") for s in (web_research_data.get("sources") or [])[:3])
+            print(f"[Riset Web] Ditemukan fakta dari: {src_names}")
+            custom_instructions = (
+                (custom_instructions + "\n\n" if custom_instructions.strip() else "")
+                + "FAKTA INTERNET TERVERIFIKASI (gunakan sebagai landasan utama naskah):\n"
+                + web_research_data["facts_text"]
+            )
+
     if custom_script and custom_script.strip():
         print(f"\n[Langkah 1/5] Menggunakan naskah kustom pengguna untuk: '{title}'...")
         script_data = build_custom_script_data(title, custom_script, custom_hook=getattr(args, "custom_hook", ""))
@@ -253,6 +269,8 @@ def cmd_auto(args):
         "animation_style_name": style_name,
         "script_data": script_data,
     }
+    if web_research_data is not None:
+        draft["web_research"] = web_research_data
 
     print("[Langkah 2/5] Menyusun metadata scene & caption sosial media...")
     draft["scenes"] = make_scenes(draft, style=style)
@@ -272,7 +290,7 @@ def cmd_auto(args):
     out_dir, word_timings = build_output_package(
         draft,
         rate_override=rate_override,
-        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21)),
+        generate_pil_cover=(style not in (1, 2, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 33, 34)),
         language=language,
     )
 
@@ -362,6 +380,21 @@ def cmd_auto(args):
             aspect_ratio=getattr(args, "aspect_ratio", "9:16"),
             character=getattr(args, "character", "nala"),
             thumb_theme=getattr(args, "thumb_theme", "auto"),
+            language=language,
+        )
+    elif style == 34:
+        from .web_footage import assemble_web_footage_short
+        from .remotion_bridge import resolve_preset
+        preset = resolve_preset("fast" if getattr(args, "fast", False) else getattr(args, "preset", None))
+        print(f"\n[Langkah 4/5 & 5/5] Merakit Video Data Internet (klip & foto asli + riset web, preset={preset})...")
+        info = assemble_web_footage_short(
+            draft=draft,
+            out_dir=out_dir,
+            narration_path=narration_path,
+            word_timings=word_timings,
+            final_video_path=final_video,
+            preset=preset,
+            aspect_ratio=getattr(args, "aspect_ratio", "9:16"),
             language=language,
         )
     elif style == 5:

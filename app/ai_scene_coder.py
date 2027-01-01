@@ -2100,6 +2100,80 @@ var H = {
       var handH = H.group(g, 0, 0.78, 0.13);
       H.box(handH, 0.09, 0.28, 0.04, 0, 0.12, 0, 0x0f172a, { cast: false });
       _autoUpdaters.push(function(t){ handM.rotation.z = -t * 1.8; handH.rotation.z = -t * 0.25; });
+    } else if (k === "airplane" || k === "pesawat" || k === "plane"){
+      H.cyl(g, 0.18, 0.22, 1.9, 0, 0.85, 0, 0xf8fafc, { rz: Math.PI / 2, seg: 16 });
+      H.cone(g, 0.18, 0.46, 1.15, 0.85, 0, 0x0ea5e9, { rz: -Math.PI / 2, seg: 14 });
+      H.box(g, 0.48, 0.06, 2.25, 0.05, 0.82, 0, 0xe2e8f0);
+      H.box(g, 0.34, 0.52, 0.06, -0.82, 1.14, 0, 0x0284c7);
+      H.box(g, 0.24, 0.05, 0.92, -0.82, 0.88, 0, 0xcbd5e1);
+      H.cyl(g, 0.11, 0.11, 0.38, 0.14, 0.68, 0.48, 0x334155, { rz: Math.PI / 2, seg: 12 });
+      H.cyl(g, 0.11, 0.11, 0.38, 0.14, 0.68, -0.48, 0x334155, { rz: Math.PI / 2, seg: 12 });
+      _autoUpdaters.push(function(t){ g.position.y = (y || 0) + Math.sin(t * 2.1) * 0.12; g.rotation.z = Math.sin(t * 1.4) * 0.06; });
+    } else if (k === "rocket" || k === "roket"){
+      H.cyl(g, 0.28, 0.34, 1.45, 0, 0.92, 0, 0xf8fafc, { seg: 18 });
+      H.cone(g, 0.29, 0.58, 0, 1.92, 0, 0xef4444, { seg: 18 });
+      H.cyl(g, 0.14, 0.14, 0.08, 0, 1.16, 0.28, 0x38bdf8, { rx: Math.PI / 2, seg: 12, cast: false });
+      for (var fi = 0; fi < 3; fi++){
+        var fa = fi * Math.PI * 2 / 3;
+        H.box(g, 0.06, 0.48, 0.32, Math.sin(fa) * 0.34, 0.34, Math.cos(fa) * 0.34, 0xef4444, { ry: fa });
+      }
+      var rFlame = H.cone(g, 0.22, 0.62, 0, -0.02, 0, 0xf59e0b, { rx: Math.PI, emissive: 0xf97316, emissiveIntensity: 0.9, seg: 12, cast: false });
+      _autoUpdaters.push(function(t){ rFlame.scale.y = 0.78 + 0.34 * Math.sin(t * 18); g.position.y = (y || 0) + Math.abs(Math.sin(t * 2.2)) * 0.16; });
+    } else if (k === "planet" || k === "planet3d" || k === "bumi"){
+      var pl = H.sphere(g, 0.62, 0, 0.92, 0, 0x0ea5e9, { seg: 20, segY: 16 });
+      H.sphere(g, 0.26, -0.22, 1.04, 0.46, 0x22c55e, { seg: 10, segY: 8, cast: false });
+      H.sphere(g, 0.22, 0.28, 0.78, 0.44, 0x16a34a, { seg: 10, segY: 8, cast: false });
+      var ring = H.torus(g, 0.96, 0.07, 0, 0.92, 0, 0xfacc15, { rx: Math.PI * 0.42, ry: 0.22, seg: 28, cast: false });
+      _autoUpdaters.push(function(t){ pl.rotation.y = t * 0.5; ring.rotation.z = t * 0.35; });
+    } else if (k === "factory" || k === "pabrik"){
+      H.box(g, 1.65, 0.92, 1.15, 0, 0.46, 0, 0xe2e8f0);
+      H.box(g, 1.72, 0.14, 1.22, 0, 0.96, 0, 0x475569);
+      H.cyl(g, 0.16, 0.22, 1.18, 0.52, 1.38, -0.26, 0x94a3b8, { seg: 12 });
+      H.cyl(g, 0.14, 0.19, 0.92, 0.12, 1.24, -0.26, 0x64748b, { seg: 12 });
+      var fPuffs = [];
+      for (var fpi = 0; fpi < 3; fpi++){
+        fPuffs.push(H.sphere(g, 0.18, 0.52, 2.08 + fpi * 0.24, -0.26, 0xf1f5f9, { transparent: true, opacity: 0.7, seg: 10, segY: 8, cast: false }));
+      }
+      _autoUpdaters.push(function(t){
+        fPuffs.forEach(function(pf, idx){
+          var cy = (t * 0.65 + idx * 0.33) % 1;
+          pf.position.y = 2.02 + cy * 0.85;
+          pf.position.x = 0.52 + cy * 0.32;
+          pf.scale.setScalar(0.55 + cy * 0.9);
+          pf.material.opacity = Math.max(0, 0.68 * (1 - cy));
+        });
+      });
+    } else if (k === "microscope" || k === "mikroskop" || k === "lab"){
+      H.box(g, 0.82, 0.16, 0.92, 0, 0.08, 0, 0x1e293b);
+      H.box(g, 0.16, 1.02, 0.18, -0.24, 0.62, -0.18, 0x334155);
+      H.box(g, 0.58, 0.08, 0.52, 0.06, 0.56, 0.06, 0x0ea5e9);
+      H.cyl(g, 0.11, 0.13, 0.78, 0.08, 1.06, 0.02, 0xf8fafc, { rz: -0.26, seg: 14 });
+      H.cyl(g, 0.14, 0.11, 0.14, 0.18, 1.44, 0.02, 0x0f172a, { rz: -0.26, seg: 14 });
+      var glowDot = H.sphere(g, 0.09, 0.06, 0.65, 0.06, 0x22c55e, { emissive: 0x10b981, emissiveIntensity: 0.9, seg: 10, segY: 8, cast: false });
+      _autoUpdaters.push(function(t){ glowDot.scale.setScalar(0.75 + 0.35 * Math.sin(t * 5)); });
+    } else if (k === "ship" || k === "kapal"){
+      H.box(g, 1.75, 0.42, 0.76, 0, 0.28, 0, 0x1e3a8a);
+      H.box(g, 1.35, 0.26, 0.64, 0, 0.58, 0, 0xf8fafc);
+      H.box(g, 0.46, 0.42, 0.48, -0.22, 0.88, 0, 0xe2e8f0);
+      H.cyl(g, 0.09, 0.11, 0.38, -0.34, 1.24, 0, 0xef4444, { seg: 10 });
+      _autoUpdaters.push(function(t){ g.rotation.x = Math.sin(t * 1.9) * 0.05; g.position.y = (y || 0) + Math.sin(t * 2.2) * 0.08; });
+    } else if (k === "city_tower" || k === "gedung" || k === "tower"){
+      H.box(g, 0.84, 2.08, 0.84, 0, 1.04, 0, 0x3b82f6);
+      H.box(g, 0.62, 0.36, 0.62, 0, 2.26, 0, 0x1d4ed8);
+      H.cyl(g, 0.04, 0.06, 0.56, 0, 2.72, 0, 0xfacc15, { seg: 8 });
+      for (var wy = 0.38; wy <= 1.85; wy += 0.36){
+        H.box(g, 0.66, 0.12, 0.86, 0, wy, 0, 0xe0f2fe, { cast: false });
+      }
+      var beacon = H.sphere(g, 0.09, 0, 3.02, 0, 0xef4444, { emissive: 0xef4444, emissiveIntensity: 1.0, seg: 8, segY: 8, cast: false });
+      _autoUpdaters.push(function(t){ beacon.material.emissiveIntensity = 0.4 + 0.8 * Math.abs(Math.sin(t * 4)); });
+    } else if (k === "scale" || k === "timbangan" || k === "neraca"){
+      H.cyl(g, 0.28, 0.38, 0.14, 0, 0.07, 0, 0x334155, { seg: 14 });
+      H.cyl(g, 0.07, 0.09, 1.38, 0, 0.78, 0, 0xd97706, { seg: 12 });
+      var beam = H.group(g, 0, 1.42, 0);
+      H.box(beam, 1.56, 0.08, 0.08, 0, 0, 0, 0xfacc15);
+      H.cyl(beam, 0.26, 0.16, 0.10, -0.72, -0.32, 0, 0xfbbf24, { seg: 14 });
+      H.cyl(beam, 0.26, 0.16, 0.10, 0.72, -0.32, 0, 0xfbbf24, { seg: 14 });
+      _autoUpdaters.push(function(t){ beam.rotation.z = Math.sin(t * 1.8) * 0.22; });
     } else {
       H.cyl(g, 0.65, 0.65, 0.18, 0, 0.75, 0, 0xfacc15, { rx: Math.PI / 2, metalness: 0.65, roughness: 0.22, seg: 18 });
     }
@@ -3598,6 +3672,56 @@ const H2 = {
     }
     return clamp01(t / Math.max(0.5, TOTAL));
   },
+  compareSplit: function(x, y, leftLabel, rightLabel, p, t){
+    H2.focus(x, y);
+    const k = clamp01(p == null ? 1 : p);
+    ctx.save(); ctx.translate(x, y);
+    rr(-235, -130, 220, 260, 24, 'rgba(14,165,233,0.92)', '#0f172a', 5);
+    rr(15, -130, 220, 260, 24, 'rgba(249,115,22,0.92)', '#0f172a', 5);
+    circ(0, 0, 34 + Math.sin((t || 0) * 5) * 3, '#facc15', '#0f172a', 5);
+    txt('VS', 0, 2, 24, '#0f172a', 'center', 900);
+    txt(String(leftLabel || 'A').slice(0, 12).toUpperCase(), -125, -12, 24, '#ffffff', 'center', 900);
+    txt(String(rightLabel || 'B').slice(0, 12).toUpperCase(), 125, -12, 24, '#ffffff', 'center', 900);
+    rr(-205, 52, 160 * k, 18, 9, '#fef08a');
+    rr(45, 52, 160 * Math.min(1, k * 0.72), 18, 9, '#fde68a');
+    ctx.restore();
+  },
+  radarPulse: function(x, y, r, t, col){
+    H2.focus(x, y);
+    const base = r || 120, c = col || '#0ea5e9';
+    ctx.save(); ctx.translate(x, y);
+    for (let i = 0; i < 3; i++){
+      const cy = ((t || 0) * 0.7 + i / 3) % 1;
+      ctx.globalAlpha = Math.max(0, 0.75 * (1 - cy));
+      circ(0, 0, 24 + cy * base, null, c, 5);
+    }
+    ctx.globalAlpha = 1;
+    circ(0, 0, 18, c, '#0f172a', 4);
+    ctx.restore();
+  },
+  rocket2D: function(x, y, s, t){
+    H2.focus(x, y);
+    const sc = s || 1, bob = Math.sin((t || 0) * 6) * 8;
+    ctx.save(); ctx.translate(x, y + bob); ctx.scale(sc, sc);
+    H2.poly([[0, -108], [32, -46], [32, 46], [-32, 46], [-32, -46]], '#f8fafc', '#0f172a', 5);
+    H2.poly([[0, -108], [26, -56], [-26, -56]], '#ef4444', '#0f172a', 4);
+    H2.poly([[-32, 10], [-62, 56], [-32, 46]], '#ef4444', '#0f172a', 4);
+    H2.poly([[32, 10], [62, 56], [32, 46]], '#ef4444', '#0f172a', 4);
+    circ(0, -12, 16, '#38bdf8', '#0f172a', 4);
+    const fl = 28 + Math.abs(Math.sin((t || 0) * 20)) * 26;
+    H2.poly([[-18, 48], [18, 48], [0, 48 + fl]], '#f97316', '#facc15', 3);
+    ctx.restore();
+  },
+  plane2D: function(x, y, s, t){
+    H2.focus(x, y);
+    const sc = s || 1, drift = Math.sin((t || 0) * 2.4) * 10;
+    ctx.save(); ctx.translate(x, y + drift); ctx.scale(sc, sc); ctx.rotate(Math.sin((t || 0) * 1.8) * 0.06);
+    H2.poly([[-96, 6], [62, -16], [108, 0], [62, 20], [-96, 22]], '#f8fafc', '#0f172a', 5);
+    H2.poly([[-22, -4], [24, -4], [-8, -68], [-32, -64]], '#0ea5e9', '#0f172a', 4);
+    H2.poly([[-86, 6], [-108, -42], [-78, -42], [-62, 8]], '#0284c7', '#0f172a', 4);
+    for (let i = -30; i <= 42; i += 24) circ(i, 2, 6, '#38bdf8', '#0f172a', 2);
+    ctx.restore();
+  },
   blob: function(x,y,r,color,t,wobble){
     const w = wobble == null ? 6 : wobble;
     ctx.beginPath();
@@ -4722,7 +4846,7 @@ def plan_storyboard_from_voice(plan: dict, mode: str) -> list[dict]:
                 {"role": "user", "content": prompt},
             ],
             json_mode=True,
-            temperature=0.45,
+            temperature=0.55,
             timeout_base=45,
         )
         parsed = json.loads(_clean_json_response(raw))
@@ -4832,9 +4956,56 @@ def _format_storyboard_block(storyboard: list[dict], is_3d: bool) -> str:
     return "\n".join(lines)
 
 
+def _pick_creative_blueprint(topic: str, mode: str) -> dict:
+    """Pilih mood kreatif adaptif topik agar warna, kamera, dan metafora visual selalu segar & kreatif."""
+    low = (topic or "").lower()
+    if any(k in low for k in ("pesawat", "terbang", "langit", "roket", "luar angkasa", "planet", "bintang", "mars", "bulan")):
+        return {
+            "mood": "aviation_space",
+            "palette": "biru langit cerah, putih awan, emas matahari, dan aksen biru elektrik",
+            "camera": "establishing wide -> tilt-up dramatis -> tracking samping -> orbit cepat -> pull-out epik",
+            "metaphors": "pesawat/roket meluncur, awan berlapis paralaks, aliran udara dinamis, perbandingan ukuran",
+        }
+    if any(k in low for k in ("alam", "hutan", "laut", "ikan", "hewan", "kuda", "gajah", "burung", "tanaman", "hujan", "gunung")):
+        return {
+            "mood": "nature_science",
+            "palette": "hijau zamrud segar, biru laut jernih, kuning mentari, dan cokelat tanah alami",
+            "camera": "wide lanskap -> zoom-in habitat -> close-up subjek hidup -> orbit alami -> pullback luas",
+            "metaphors": "siklus alam bergerak, efek partikel air/daun, reaksi karakter penasaran, perubahan skala",
+        }
+    if any(k in low for k in ("rumah", "tanah", "hook", "tusuk sate", "kos", "ruko", "bisnis", "uang", "cuan", "modal", "harga", "investasi")):
+        return {
+            "mood": "business_property",
+            "palette": "terakota hangat, kuning emas koin, hijau profit, biru pastel kota, dan krem bersih",
+            "camera": "drone sudut jalan -> zoom-in detail bangunan -> split perbandingan -> naik ke grafik profit",
+            "metaphors": "denah 3D hidup, tumpukan koin tumbuh, grafik batang naik, lalu lintas kendaraan & keramaian warga",
+        }
+    if any(k in low for k in ("ai", "robot", "hp", "internet", "listrik", "baterai", "teknologi", "mesin", "aplikasi", "komputer")):
+        return {
+            "mood": "tech_future",
+            "palette": "kobalt bersih, cyan neon lembut, abu metalik terang, dan aksen oranye hangat",
+            "camera": "zoom-in chip/perangkat -> orbit presisi 360° -> sweep cepat -> cutaway mekanisme",
+            "metaphors": "gelombang radar, aliran data/sinyal, roda gigi berputar, perbandingan sebelum vs sesudah",
+        }
+    if any(k in low for k in ("sejarah", "kerajaan", "mesir", "piramida", "belanda", "jepang", "korea", "dunia", "indonesia", "perang")):
+        return {
+            "mood": "history_world",
+            "palette": "amber senja hangat, pasir keemasan, biru samudra, dan hijau peta klasik",
+            "camera": "peta luas -> zoom ke monumen/kota -> tracking alur peristiwa -> pull-out klimaks",
+            "metaphors": "rute perjalanan bercahaya, gedung/monumen bermunculan, perbandingan era dulu vs sekarang",
+        }
+    return {
+        "mood": "editorial_pop",
+        "palette": "pastel cerah kontras tinggi, kuning stabilo, toska segar, dan koral energik",
+        "camera": "hook close-up -> pullback cepat -> pan kiri/kanan berirama -> orbit sorotan -> closing wide",
+        "metaphors": "transisi objek memantul (pop-in), split perbandingan visual, ekspresi tokoh aktif, partikel perayaan",
+    }
+
+
 def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
     topic = str(plan.get("topic") or plan.get("title") or "").strip()
     title = str(plan.get("title") or topic).strip()
+    bp = _pick_creative_blueprint(topic, mode)
     scenes = plan.get("scenes") or []
     storyboard = plan.get("storyboard") or []
     sb_block = _format_storyboard_block(storyboard, is_3d=True)
@@ -4912,6 +5083,9 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         f"DURASI: {plan.get('duration')} detik\n"
         f"BAHASA TEKS (H.sign, SCENE_META, THUMB_META): {lang_label}\n"
         f"LATAR: {backdrop_rule}\n"
+        f"MOOD KREATIF: {bp['mood']} | PALET: {bp['palette']}\n"
+        f"RITME KAMERA: {bp['camera']}\n"
+        f"METAFORA VISUAL: {bp['metaphors']} (wajib gunakan minimal 3 metafora berbeda antar shot agar segar & kreatif!)\n"
         "</project_context>\n\n"
         f"<storyboard count=\"{n_shots}\">\n"
         f"{sb_block}\n"
@@ -4925,7 +5099,7 @@ def _build_3d_prompt(plan: dict, mode: str = "html_diorama") -> tuple[str, str]:
         "- **Storyboard & Kamera**: `H.shotIndex(si)`, `H.shotProgress(t)`, `H.camShot(shotP, heroObj, opts)`, `H.focusObj(obj, azDeg, elDeg, dist, fov)`, `H.trackCam(tx, ty, tz, azDeg, elDeg, dist, fov)`\n"
         "- **Babak**: `H.createAct(idx)` -> Group, `H.setAct(idx)`\n"
         "- **Objek Nyata**: `H.plant(p, x, y, z, s, 'pot'|'sprout'|'flower'|'bush')`, `H.bowl(p, x, y, z, s, {fill:'soup'|'rice'|'fruit'|'water'|'seeds', color, rimColor})`, `H.sun3D(p, x, y, z, s)`, `H.crowd(p, count, cx, cz, spread)`\n"
-        "- **Properti & Grafik**: `H.prop(p, 'house'|'void'|'fan'|'window'|'door'|'pan'|'thermometer'|'brain'|'clock'|'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
+        "- **Properti & Grafik**: `H.prop(p, 'house'|'void'|'fan'|'window'|'door'|'pan'|'thermometer'|'brain'|'clock'|'wallet'|'atm'|'trash'|'bag'|'laptop'|'ticket'|'cup'|'coffee'|'coin'|'phone'|'book'|'rocket'|'gear'|'gift'|'lamp'|'airplane'|'planet'|'factory'|'microscope'|'ship'|'city_tower'|'scale', x, y, z, s)`, `H.barChart3D(p, x, y, z, vals, colors)`, `H.coinStack(p, x, y, z, count)`\n"
         "- **Hewan**: `H.animal(p, 'hippo'|'whale'|'dolphin'|'horse'|'elephant'|'cat'|'bird'|'fish', x, y, z, scale, {walk, mouthOpen, color, belly})`\n"
         "- **Environment & Host**: `H.env(theme)`, `H.cozyRoom(p, 'ruang'|'dapur'|'teras')`, `H.nalaChar(p, x, y, z, {preset:'nala'|'raka'|'siti'|'prof'|'koko'|'robo', scale, expr, talking})` (`setExpr(expr, isTalk)`)\n"
         "- **Arsitektur & Dunia**: `H.narrowLot(p, lotWidth)`, `H.neighborHouse(p, x, y, z, {stories, w, d, wall, roof, ry, toren, fence})`, `H.fence(p, x1, z1, x2, z2, h, color)`, `H.gableRoof`, `H.windowUnit`, `H.doorUnit`, `H.motorbike`, `H.lampPost`, `H.flowerBed`, `H.contactShadow`, `H.wrongX`, `H.flowPath`, `H.dimLabel`, `H.tJunction`, `H.lotOutline`, `H.shop`, `H.building`, `H.car`, `H.person`, `H.flag`, `H.archipelago`, `H.island`, `H.mountain`, `H.boat`, `H.fruit`, `H.heart3D`, `H.tree`, `H.cloud`, `H.sign(p, txt, w, h, x, y, z, '#0e9594', '#ffffff')`\n"
@@ -4958,6 +5132,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
     art = STYLE_ART_DIRECTIONS.get(mode, STYLE_ART_DIRECTIONS["tpl_kartun"])
     topic = str(plan.get("topic") or plan.get("title") or "").strip()
     title = str(plan.get("title") or topic).strip()
+    bp = _pick_creative_blueprint(topic, mode)
     scenes = plan.get("scenes") or []
     storyboard = plan.get("storyboard") or []
     sb_block = _format_storyboard_block(storyboard, is_3d=False)
@@ -4993,6 +5168,8 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         f"TOPIK: {topic}\n"
         f"JUDUL: {title}\n"
         f"DURASI: {plan.get('duration')} detik\n"
+        f"MOOD KREATIF: {bp['mood']} | PALET: {bp['palette']} | METAFORA: {bp['metaphors']}\n"
+        "WAJIB masukkan minimal 3 variasi visual kreatif (split perbandingan `H2.compareSplit`, radar/gelombang `H2.radarPulse`, kendaraan bergerak `H2.plane2D`/`H2.rocket2D`, partikel, atau kartu langkah).\n"
         "</project_context>\n\n"
         f"<storyboard count=\"{n_shots}\">\n"
         f"{sb_block}\n"
@@ -5014,7 +5191,7 @@ def _build_2d_prompt(mode: str, plan: dict) -> tuple[str, str]:
         "- SVG Kustom: `H2.registerSvg(id, svgMarkup)`, `H2.drawSvg(id, x, y, w, h, t)`\n"
         "- Storyboard & Kamera: `H2.shotIndex(si)`, `H2.shotProgress(t)`, `H2.focus(x, y)`\n"
         "- Primitif Global: `W=720, H=1280, TAU`, `rr`, `circ`, `ell`, `line`, `txt`, `grad`, `clamp, clamp01, lerp, ease, pop, smooth`, `cloud(x,y,s,c)`, `tree(x,y,s,'#3fae5a')`, `house(x,y,s,wall,roof)`, `star`, `heart`, `sign(x,y,w,h,text,bg)`, `shadow`\n"
-        "- Panggung & Objek H2: `H2.skyGround(theme, t)`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`\n"
+        "- Panggung & Objek H2: `H2.skyGround(theme, t)`, `H2.seg(x, a, b)`, `H2.outBack(x)`, `H2.poly(pts, fill, stroke, lw)`, `H2.compareSplit(x, y, leftLabel, rightLabel, p, t)`, `H2.radarPulse(x, y, r, t, col)`, `H2.rocket2D(x, y, s, t)`, `H2.plane2D(x, y, s, t)`, `H2.nalaMascot2D(x, y, s, t)`, `H2.particles2D('sparks'|'bubbles'|'confetti'|'stars', t, count)`, `H2.rubeStage(ph, t)`, `H2.morphShape(phase, x, y, s, t)`, `H2.fpvStage(t, 'road'|'river'|'village')`, `H2.popupBook(x, y, flipP, t)`, `H2.origamiShape('boat'|'bird'|'plane'|'house', x, y, s, foldP, col)`, `H2.kitchenStage(x, y, s, t)`, `H2.weatherStage(t, phase)`, `H2.platformerStage(t, score)`, `H2.phoneUI(x, y, title, items, activeIdx, p, t)`, `H2.stepCard(x, y, stepNo, title, sub, p, accent)`, `H2.tJunction2D(t)`, `H2.shop2D(x, y, s, {name, stripe, wall})`, `H2.coinStack2D(x, y, s, count)`, `H2.person2D(x, y, s, {shirt, hair, hijab, skin, pose, t, flip})`, `H2.flagID(x, y, s, t)`, `H2.archipelago2D(x, y, s, t)`, `H2.mountain2D(x, y, s, {volcano, t})`, `H2.fruit2D(kind, x, y, s)`, `H2.car2D(x, y, s, col, wheelAng)`, `H2.blob`, `H2.paper`, `H2.pixelRect`, `H2.pixelSprite`, `H2.comicPanel`, `H2.burst`, `H2.markerPen`, `H2.stickman`\n"
         "</api_reference>\n\n"
         "<required_exports>\n"
         "- `window.THUMB_META = { line1: '2-3 KATA DARI JUDUL', line2: '2-3 KATA INTI', hook: 'kalimat <= 34 huruf', stat: '' };`\n"
@@ -5060,6 +5237,13 @@ def _pick_unique_3d_spec(text: str, idx: int, used: set[str], is_indonesia: bool
         {"key": "prop:gear", "kind": "prop", "name": "gear", "kw": ("mesin", "cara", "teknis", "mekanik", "proses", "kerja", "atur")},
         {"key": "prop:gift", "kind": "prop", "name": "gift", "kw": ("hadiah", "bonus", "promo", "nilai", "kejutan", "rekomendasi")},
         {"key": "prop:lamp", "kind": "prop", "name": "lamp", "kw": ("lampu", "listrik", "ide", "terang", "solusi", "hemat energi")},
+        {"key": "prop:airplane", "kind": "prop", "name": "airplane", "kw": ("pesawat", "terbang", "sayap", "bandara", "pilot", "airplane", "plane", "jet", "aviasi")},
+        {"key": "prop:planet", "kind": "prop", "name": "planet", "kw": ("planet", "saturnus", "mars", "jupiter", "tata surya", "orbit", "angkasa")},
+        {"key": "prop:factory", "kind": "prop", "name": "factory", "kw": ("pabrik", "industri", "produksi", "manufaktur", "asap", "factory")},
+        {"key": "prop:microscope", "kind": "prop", "name": "microscope", "kw": ("mikroskop", "lab", "sains", "bakteri", "sel", "virus", "penelitian", "riset")},
+        {"key": "prop:ship", "kind": "prop", "name": "ship", "kw": ("kapal", "pelabuhan", "ferry", "perahu", "ekspor", "ship", "samudra")},
+        {"key": "prop:city_tower", "kind": "prop", "name": "city_tower", "kw": ("menara", "pencakar langit", "kota besar", "tower", "kantor pusat", "metropolitan")},
+        {"key": "prop:scale", "kind": "prop", "name": "scale", "kw": ("timbangan", "neraca", "berat", "seimbang", "adil", "banding", "scale", "bobot")},
         {"key": "bowl:soup", "kind": "bowl", "name": "soup", "kw": ("makan", "sup", "kuliner", "rasa", "menu", "makanan", "nasi")},
         {"key": "bowl:fruit", "kind": "bowl", "name": "fruit", "kw": ("buah", "sehat", "vitamin", "apel", "jeruk", "pisang", "mangga")},
         {"key": "sun3D", "kind": "sun3D", "name": "sun", "kw": ("matahari", "siang", "cerah", "terik", "energi", "surya")},
@@ -5562,7 +5746,7 @@ def generate_validated_bespoke_html(
                 + "</fix_request>"
             )
         try:
-            js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.28 if attempt > 1 else 0.38)
+            js_code, used_model = ai_code_completion(sys_p, usr_p, temperature=0.30 if attempt > 1 else 0.42)
             js_code = _sanitize_meta_quote_newlines(js_code)
             last_code = js_code
             _validate_js_safety(js_code, render_mode, storyboard_len=sb_len)

@@ -109,6 +109,8 @@ BOT_COMMANDS = [
     ("bahasa", "Pilih bahasa video & suara (ID, EN, ZH, JA)"),
     ("seo", "Ide topik SEO paling viral & cepat ramai"),
     ("resolusi", "Pilih resolusi & kecepatan render (480p / 720p / 1080p)"),
+    ("hybrid", "Video Cinema 2.5D Realistis: /hybrid <topik>"),
+    ("internet", "Video klip & data asli internet (bukan animasi): /internet <topik>"),
     ("3d", "Video 3D Blender AI (ZeroGPU): /3d <topik>"),
     ("diorama", "Video 3D Diorama AI (ZeroGPU): /diorama <topik>"),
     ("anime", "Video Anime 2D AI (SFW): /anime <topik>"),
@@ -176,6 +178,7 @@ STYLE_PRESETS = {
     31: ("Game Platformer", "NALA berlari & melompat di platform paralaks mengumpulkan koin & bintang"),
     32: ("Tutorial Interaktif", "Mockup layar HP, tombol ditekan, efek ketik, dan kartu langkah demi langkah"),
     33: ("Cinema 2.5D Realistis", "Gambar realistis khusus tiap kalimat suara + animasi 2.5D parallax, transisi & waveform suara 30fps"),
+    34: ("Video Data Internet", "Bukan animasi: klip video & foto asli dari internet + riset fakta web, suara tetap natural"),
     9: ("3D Blender AI", "Render 3D Blender Cycles via ZeroGPU H200 (gaya Kalau Boleh Tau & jalanan)"),
     1: ("3D Diorama AI", "Isometric miniature diorama via ZeroGPU H200"),
     2: ("Anime 2D AI", "Anime 2D SFW via ZeroGPU H200"),
@@ -1137,7 +1140,7 @@ class TelegramShortsAgent:
             "/kartun", "/chibi", "/maskot", "/robot", "/papercut",
             "/pixel", "/clay", "/komik", "/peta", "/cerita3d", "/dinamis",
             "/rube", "/morph", "/fpv", "/popup", "/origami", "/dapur",
-            "/siklus", "/game", "/tutorial", "/hybrid",
+            "/siklus", "/game", "/tutorial", "/hybrid", "/internet",
             "/3d", "/diorama", "/anime",
         ):
             style_map = {
@@ -1166,6 +1169,7 @@ class TelegramShortsAgent:
                 "/game": 31,
                 "/tutorial": 32,
                 "/hybrid": 33,
+                "/internet": 34,
                 "/3d": 9,
                 "/diorama": 1,
                 "/anime": 2,
@@ -1409,23 +1413,25 @@ class TelegramShortsAgent:
             )
         else:
             rows = [
-                [_sbtn(33), _sbtn(22)],
-                [_sbtn(11), _sbtn(7)],
-                [_sbtn(23), _sbtn(8)],
-                [_sbtn(12), _sbtn(13)],
-                [_sbtn(14), _sbtn(15)],
-                [_sbtn(16), _sbtn(17)],
-                [_sbtn(18), _sbtn(19)],
-                [_sbtn(20), _sbtn(21)],
-                [{"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
+                [_sbtn(34), _sbtn(33)],
+                [_sbtn(22), _sbtn(11)],
+                [_sbtn(7), _sbtn(23)],
+                [_sbtn(8), _sbtn(12)],
+                [_sbtn(13), _sbtn(14)],
+                [_sbtn(15), _sbtn(16)],
+                [_sbtn(17), _sbtn(18)],
+                [_sbtn(19), _sbtn(20)],
+                [_sbtn(21), {"text": "Hal. 2: Dinamis 2 & Tutorial ->", "callback_data": "menu_html_2"}],
                 [{"text": "Semua Gaya (termasuk 3D AI)", "callback_data": "style_menu"}],
                 self._back_row(),
             ]
             body = (
-                "<b>Studio Animasi — Hal. 1/2 (24 Tema, Min 30 FPS)</b>\n"
+                "<b>Studio Animasi &amp; Data Internet — Hal. 1/2 (25 Tema, Min 30 FPS)</b>\n"
                 "<i>Setiap gaya punya kekuatan &amp; batasan topik tersendiri agar tidak gagal render.</i>\n\n"
                 f"Gaya aktif: <b>{E(cur_label)}</b>\n<i>{E(cur_desc)}</i>{guide_txt}\n"
                 "<b>Catatan cepat:</b>\n"
+                "- <b>Video Data Internet</b> = bukan animasi: klip video &amp; foto asli dari internet + riset fakta web\n"
+                "- <b>Cinema 2.5D Realistis</b> = foto realistis per kalimat + parallax &amp; waveform suara\n"
                 "- 3D Diorama = dunia luar 360° (tanah, rumah, jalan, hewan 3D)\n"
                 "- 3D Kok Bisa (Studio) = studio edukasi minimalis flat-pastel + tokoh pilihan (<code>/tokoh</code>)\n"
                 "- Whiteboard / Stickman / Infografis = konsep, psikologi, angka\n"
@@ -1575,7 +1581,7 @@ class TelegramShortsAgent:
     def show_style_menu(self, chat_id, message_id: Optional[int] = None) -> None:
         cur = self.active_style
         rows = []
-        for sid in (33, 11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
+        for sid in (34, 33, 11, 22, 23, 7, 8, 12, 9, 1, 2, 6):
             label, _desc = STYLE_PRESETS[sid]
             mark = "[Aktif] " if sid == cur else ""
             rows.append([{"text": f"{mark}{label}", "callback_data": f"style_{sid}"}])
@@ -1590,6 +1596,7 @@ class TelegramShortsAgent:
             f"<b>Cocok untuk:</b> {E(cur_guide['best_for'])}\n"
             f"<b>Hindari:</b> {E(cur_guide['avoid'])}\n\n"
             "<b>Ringkasan Kecocokan:</b>\n"
+            "- <b>Video Data Internet</b>: bukan animasi! Klip video &amp; foto asli dari internet + riset fakta web (<code>/internet</code>)\n"
             "- <b>Cinema 2.5D Realistis</b>: semua topik! Gambar sinematik realistis per kalimat + parallax &amp; waveform\n"
             "- <b>3D Diorama</b>: tanah, rumah, jalan, kota, hewan 3D luar ruangan\n"
             "- <b>3D Kok Bisa (Studio)</b>: studio edukasi minimalis flat-pastel + tokoh pilihan (<code>/tokoh</code>)\n"

@@ -2690,6 +2690,81 @@ def test_round10_dynamic_voice_sync_realistic_cinema():
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_round11_web_footage_and_creative_animations():
+    import os
+    import shutil
+    import subprocess
+    from app.ai_scene_coder import (
+        _BESPOKE_2D_HTML_HEAD,
+        _BESPOKE_3D_RUNTIME_JS,
+        _pick_creative_blueprint,
+        _pick_unique_3d_spec,
+    )
+    from app.telegram_bot import BOT_COMMANDS, STYLE_PRESETS
+    from app.video import ANIMATION_STYLES
+    from app.web_footage import assemble_web_footage_short
+
+    # 1. Style 34 wired across video, Telegram presets, and bot commands
+    assert 34 in STYLE_PRESETS and "Internet" in STYLE_PRESETS[34][0]
+    assert 34 in ANIMATION_STYLES and "Internet" in ANIMATION_STYLES[34]["name"]
+    assert any(cmd == "internet" for cmd, _ in BOT_COMMANDS)
+
+    # 2. Creative mood blueprints differ by topic
+    m_plane = _pick_creative_blueprint("Kenapa pesawat bisa terbang?", "html_diorama")["mood"]
+    m_biz = _pick_creative_blueprint("Untung ruko di tanah hook", "html_diorama")["mood"]
+    m_tech = _pick_creative_blueprint("Cara kerja AI dan robot modern", "html_diorama")["mood"]
+    assert len({m_plane, m_biz, m_tech}) == 3, (m_plane, m_biz, m_tech)
+
+    # 3. 8 new 3D props exist in runtime & catalog, and 4 new 2D helpers exist in runtime
+    for p3 in ("airplane", "rocket", "planet", "factory", "microscope", "ship", "city_tower", "scale"):
+        assert f'k === "{p3}"' in _BESPOKE_3D_RUNTIME_JS, f"3D prop hilang: {p3}"
+    assert _pick_unique_3d_spec("pesawat terbang tinggi", 0, set(), False)["name"] == "airplane"
+    assert _pick_unique_3d_spec("pabrik produksi besar", 0, set(), False)["name"] == "factory"
+    assert _pick_unique_3d_spec("mikroskop lab sains", 0, set(), False)["name"] == "microscope"
+    for h2 in ("compareSplit: function(", "radarPulse: function(", "rocket2D: function(", "plane2D: function("):
+        assert h2 in _BESPOKE_2D_HTML_HEAD, f"2D helper hilang: {h2}"
+
+    # 4. Offline assemble_web_footage_short builds valid playable MP4 + cover.jpg
+    tmp_dir = ROOT / "data" / "output" / "_test_round11_web"
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_off = os.environ.get("WEB_FOOTAGE_OFFLINE")
+    os.environ["WEB_FOOTAGE_OFFLINE"] = "1"
+    try:
+        audio = tmp_dir / "voice.mp3"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=24000:cl=mono", "-t", "3.2", str(audio)],
+            check=True,
+            timeout=20,
+        )
+        draft = {
+            "title": "Fakta Pesawat Terbang",
+            "topic": "Kenapa pesawat bisa terbang?",
+            "script_data": {"script": "Pesawat bisa terbang tinggi karena bentuk sayapnya. Aliran udara membuat gaya angkat kuat."},
+        }
+        wt = [
+            {"word": "Pesawat", "start": 0.1, "end": 0.5},
+            {"word": "terbang", "start": 0.6, "end": 1.1},
+            {"word": "karena", "start": 1.2, "end": 1.7},
+            {"word": "sayapnya.", "start": 1.8, "end": 2.3},
+            {"word": "Udara", "start": 2.4, "end": 2.8},
+            {"word": "kuat.", "start": 2.85, "end": 3.15},
+        ]
+        out_mp4 = tmp_dir / "video-final.mp4"
+        res = assemble_web_footage_short(
+            draft, tmp_dir, audio, wt, out_mp4, preset="turbo", aspect_ratio="9:16", language="id",
+        )
+        assert out_mp4.exists() and out_mp4.stat().st_size > 20_000, f"MP4 terlalu kecil: {out_mp4.stat().st_size if out_mp4.exists() else 0}"
+        assert (tmp_dir / "cover.jpg").exists() and (tmp_dir / "cover.jpg").stat().st_size > 5_000
+        assert res["shot_count"] >= 1
+    finally:
+        if old_off is None:
+            os.environ.pop("WEB_FOOTAGE_OFFLINE", None)
+        else:
+            os.environ["WEB_FOOTAGE_OFFLINE"] = old_off
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     test_captions()
     test_prompts_and_scenes()
@@ -2723,4 +2798,5 @@ if __name__ == "__main__":
     test_round8_syntax_sanitizer_claude_prompt_and_guaranteed_fallback()
     test_round9_local_agent_offline_and_llm()
     test_round10_dynamic_voice_sync_realistic_cinema()
+    test_round11_web_footage_and_creative_animations()
     print("[OK] SEMUA UNIT TESTS BERHASIL 100%!")

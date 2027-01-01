@@ -2742,6 +2742,7 @@ STYLE_GUIDES: dict[int, dict[str, str]] = {
     31: {"best_for": "Tantangan, level hidup, finansial bertahap & tips produktivitas", "avoid": "Denah properti presisi"},
     32: {"best_for": "Tutorial HP, cara daftar aplikasi, setting & panduan langkah demi langkah", "avoid": "Pemandangan alam, hewan & arsitektur 3D"},
     33: {"best_for": "Semua topik viral! Gambar AI khusus per kalimat suara + animasi 2.5D parallax 30fps (anti gagal)", "avoid": "Tidak ada — cocok untuk sains, properti, sejarah, bisnis, psikologi & cerita"},
+    34: {"best_for": "Video dokumenter fakta nyata berbasis klip video & foto asli dari internet + riset Wikipedia/web (bukan animasi)", "avoid": "Topik fiksi murni/kartun tanpa dokumentasi foto atau video nyata di internet"},
     9: {"best_for": "Visual 3D realistis sinematik ZeroGPU (butuh waktu antrean cloud)", "avoid": "Video kilat & topik teks tutorial"},
     1: {"best_for": "Miniatur 3D isometrik artistik ZeroGPU", "avoid": "Tutorial aplikasi & produksi cepat"},
     2: {"best_for": "Adegan anime 2D artistik ZeroGPU", "avoid": "Infografis angka padat"},

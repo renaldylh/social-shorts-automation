@@ -313,6 +313,10 @@ ANIMATION_STYLES = {
         "name": "Hybrid 2.5D Cinema (Gambar AI Per-Shot + Animasi 2.5D Parallax)",
         "description": "1 gambar ilustrasi penuh per kalimat suara + dolly/zoom/pan 2.5D parallax, cross-dissolve cahaya & partikel bokeh 30fps.",
     },
+    34: {
+        "name": "Video Data Internet (Klip Nyata + Riset Web)",
+        "description": "Bukan animasi: klip video & foto asli dari internet + riset fakta web real-time, suara tetap natural.",
+    },
 }
 
 
